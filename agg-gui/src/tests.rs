@@ -210,6 +210,7 @@ mod tooltip_window_hover;
 mod touch_long_press;
 mod touch_pan_fixtures;
 mod touch_scroll;
+mod touch_tap_landing_point;
 mod touch_tap_tolerance;
 mod touch_targets;
 mod touch_text_area_selection;

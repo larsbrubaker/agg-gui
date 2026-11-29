@@ -1,11 +1,14 @@
 //! agg-sharp `ScrollableTouchPanTests` (Tests/Agg.Tests/Agg.UI/
 //! ScrollableTouchPanTests.cs): a finger has no hover, so on touch the
 //! content itself is the scroll handle. A tap (released within the tap
-//! tolerance) is a click where the finger lifts; a drag past it pans the
+//! tolerance) is a click where the finger went down; a drag past it pans the
 //! nearest `ScrollView` that can scroll that way, with no press reaching
 //! anything; a drag nothing can scroll is the widget's own drag, pressed
 //! where the finger went down and never clicking. A mouse drag over the
-//! content does not pan.
+//! content does not pan. `a_touch_tap_clicks_where_the_finger_landed`
+//! asserts the click at the landing point, deliberately the opposite of the
+//! original's lift point: a fingertip rolls between landing and lifting, and
+//! a tap that rolls off a small target must still hit it.
 //!
 //! C# feeds touch-typed mouse events to a `SystemWindow`; agg-gui's touch
 //! shells call `App::on_touch_*` and `crate::touch_emulation` turns those
@@ -138,12 +141,21 @@ fn a_touch_drag_pans_by_the_fingers_travel_and_never_presses() {
 }
 
 #[test]
-fn a_touch_tap_clicks_where_the_finger_lifts() {
-    // down just below the button, lifted on it, 7 px away: the click is at the lift, as in agg-gui
+fn a_touch_tap_clicks_where_the_finger_landed() {
+    // down 1 px inside the button's bottom edge (y = 20), lifted 6 px past that edge, 7 px from
+    // where it landed: the click is where the finger landed
     let mut v = make();
+    FINGERS.down(&mut v.app, 50.0, 21.0);
+    FINGERS.move_to(&mut v.app, 50.0, 14.0);
+    assert_eq!(presses(&v), 0);
+    FINGERS.up(&mut v.app);
+    assert_eq!(presses(&v), 1);
+    assert_eq!(clicks(&v), 1);
+    assert!((v.offset.get() - 0.0).abs() <= 1e-9);
+
+    // down just below the button, lifted on it: the tap was aimed beside it
     FINGERS.down(&mut v.app, 50.0, 14.0);
     FINGERS.move_to(&mut v.app, 50.0, 21.0);
-    assert_eq!(presses(&v), 0);
     FINGERS.up(&mut v.app);
     assert_eq!(presses(&v), 1);
     assert_eq!(clicks(&v), 1);

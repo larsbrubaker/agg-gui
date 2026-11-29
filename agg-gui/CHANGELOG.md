@@ -8,6 +8,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.6]
+
+### Changed
+
+- A finger's tap clicks where the finger went down, not where it lifted. A fingertip rolls a few
+  pixels between landing and lifting, so a tap that landed just inside a small target and lifted
+  just outside it used to click beside the target, and one that landed beside it and rolled on
+  clicked it. The touch emulation now sends the tap's `MouseDown` and `MouseUp` at the landing
+  point, where its landing `MouseMove` already put the pointer, and a finger's moves within the
+  tap tolerance (`TOUCH_SCROLL_THRESHOLD`) no longer move the pointer, so hover, press and release
+  agree on one target. Once the finger moves past the tolerance it is a drag as before: the press
+  at the landing point, the moves following the finger, the release where it lifted. Long presses
+  (already at the landing point), held long presses, pinches and cancels are unchanged. A widget
+  that read the release point of a tap, or relied on hover following a finger that had not yet
+  moved past the tolerance, now sees the landing point.
+
 ## [0.7.5]
 
 ### Fixed

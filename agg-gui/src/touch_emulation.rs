@@ -15,8 +15,13 @@
 //!
 //!   - A tap (release before moving [`TOUCH_SCROLL_THRESHOLD`] points,
 //!     that many logical units times [`crate::device_scale`] in the
-//!     physical pixels touches arrive in) is a left click at the release
-//!     point.
+//!     physical pixels touches arrive in) is a left click at the point
+//!     where the finger went DOWN. A fingertip rolls a few pixels between
+//!     landing and lifting; the user aimed with the landing, so a tap that
+//!     lands just inside a small target and lifts just outside it still
+//!     clicks the target, never its neighbour. The landing moves the
+//!     pointer there, and the finger's moves within the tolerance leave it
+//!     there: hover, the press and the release all agree on one target.
 //!   - A drag past the threshold becomes a MIDDLE-button drag starting
 //!     at the touch-down point — `ScrollView` pans on middle-drag, so a
 //!     finger drag scrolls by the exact finger delta.  Canvas-style
@@ -143,10 +148,12 @@ pub struct TouchMouseEmu {
     /// The finger driving mouse emulation, if any.
     primary: Option<(TouchDeviceId, TouchId)>,
     /// Primary's touch-down position — anchor for the tap-vs-drag
-    /// threshold and the position of the synthetic middle MouseDown.
+    /// threshold and the position of the tap's click, the synthetic middle
+    /// MouseDown and the long press.
     start_pos: (f64, f64),
-    /// Primary's most recent position — used for the tap click and the
-    /// middle-button release (touch-end events carry no coordinates).
+    /// Primary's most recent position — the finger's travel and the
+    /// releases that end a drag or a held long press (touch-end events
+    /// carry no coordinates).
     last_pos: (f64, f64),
     /// True once the threshold was crossed and a middle-drag is in
     /// flight.
@@ -277,26 +284,29 @@ impl TouchMouseEmu {
             }
             return cmds;
         }
+        self.last_pos = (x, y);
         if !self.scrolling && !self.pressed {
             let dx = x - self.start_pos.0;
             let dy = y - self.start_pos.1;
             let threshold = TOUCH_SCROLL_THRESHOLD * crate::device_scale();
-            if (dx * dx + dy * dy).sqrt() >= threshold {
-                // Threshold crossed: this is a drag, not a tap.  The
-                // middle button goes down at the START point so the
-                // scroll pan covers the full finger travel.
-                self.scrolling = true;
-                self.held_since = None;
-                cmds.push(EmuCmd::MouseDown(
-                    self.start_pos.0,
-                    self.start_pos.1,
-                    MouseButton::Middle,
-                ));
+            if (dx * dx + dy * dy).sqrt() < threshold {
+                // Still a potential tap, whose target is where the finger
+                // landed: the roll of the fingertip must not move the
+                // pointer onto a neighbour.
+                return cmds;
             }
+            // Threshold crossed: this is a drag, not a tap.  The middle
+            // button goes down at the START point so the scroll pan covers
+            // the full finger travel.
+            self.scrolling = true;
+            self.held_since = None;
+            cmds.push(EmuCmd::MouseDown(
+                self.start_pos.0,
+                self.start_pos.1,
+                MouseButton::Middle,
+            ));
         }
-        // The primary finger always drives the hover position, even
-        // before the threshold — widgets show hover/pressed states.
-        self.last_pos = (x, y);
+        // Once the touch is a drag the finger drives the pointer.
         cmds.push(EmuCmd::MouseMove(x, y));
         cmds
     }
@@ -405,6 +415,9 @@ impl TouchMouseEmu {
                 cmds.push(EmuCmd::MouseUp(x, y, MouseButton::Middle));
                 cmds.push(EmuCmd::MouseLeave);
             } else if allow_tap && !self.caught {
+                // A tap clicks where the finger went down, where the pointer
+                // has stayed (see the module docs).
+                let (x, y) = self.start_pos;
                 cmds.push(EmuCmd::MouseDown(x, y, MouseButton::Left));
                 cmds.push(EmuCmd::MouseUp(x, y, MouseButton::Left));
                 cmds.push(EmuCmd::MouseLeave);
@@ -547,23 +560,60 @@ mod tests {
     const F3: TouchId = TouchId(3);
 
     #[test]
-    fn tap_is_left_click_at_release_point() {
+    fn tap_is_left_click_at_landing_point() {
         let mut emu = TouchMouseEmu::new();
         assert_eq!(
             emu.on_start(DEV, F1, 100.0, 100.0),
             vec![EmuCmd::MouseMove(100.0, 100.0)]
         );
-        // Sub-threshold jitter keeps it a tap and still tracks hover.
+        // Sub-threshold roll keeps it a tap and leaves the pointer on the
+        // target the finger landed on.
+        assert_eq!(emu.on_move(DEV, F1, 103.0, 102.0), Vec::<EmuCmd>::new());
+        assert_eq!(emu.travel(), (3.0, 2.0));
         assert_eq!(
-            emu.on_move(DEV, F1, 103.0, 102.0),
-            vec![EmuCmd::MouseMove(103.0, 102.0)]
+            emu.on_end(DEV, F1),
+            vec![
+                EmuCmd::MouseDown(100.0, 100.0, MouseButton::Left),
+                EmuCmd::MouseUp(100.0, 100.0, MouseButton::Left),
+                EmuCmd::MouseLeave,
+            ]
+        );
+    }
+
+    #[test]
+    fn still_tap_clicks_where_it_landed() {
+        let mut emu = TouchMouseEmu::new();
+        assert_eq!(
+            emu.on_start(DEV, F1, 40.0, 60.0),
+            vec![EmuCmd::MouseMove(40.0, 60.0)]
         );
         assert_eq!(
             emu.on_end(DEV, F1),
             vec![
-                EmuCmd::MouseDown(103.0, 102.0, MouseButton::Left),
-                EmuCmd::MouseUp(103.0, 102.0, MouseButton::Left),
+                EmuCmd::MouseDown(40.0, 60.0, MouseButton::Left),
+                EmuCmd::MouseUp(40.0, 60.0, MouseButton::Left),
                 EmuCmd::MouseLeave,
+            ]
+        );
+    }
+
+    #[test]
+    fn drag_that_rolled_first_still_presses_at_start_and_releases_at_lift() {
+        let mut emu = TouchMouseEmu::new();
+        emu.on_start(DEV, F1, 50.0, 50.0);
+        assert_eq!(emu.on_move(DEV, F1, 53.0, 50.0), Vec::<EmuCmd>::new());
+        assert_eq!(
+            emu.on_move(DEV, F1, 62.0, 50.0),
+            vec![
+                EmuCmd::MouseDown(50.0, 50.0, MouseButton::Middle),
+                EmuCmd::MouseMove(62.0, 50.0),
+            ]
+        );
+        assert_eq!(
+            emu.on_end(DEV, F1),
+            vec![
+                EmuCmd::MouseUp(62.0, 50.0, MouseButton::Middle),
+                EmuCmd::MouseLeave
             ]
         );
     }

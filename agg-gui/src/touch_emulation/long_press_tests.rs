@@ -74,10 +74,8 @@ fn drifting_within_the_slop_still_long_presses() {
     let (mut emu, _clock) = setup();
     emu.on_start(DEV, F1, 100.0, 100.0);
     crate::clock::advance(ms(200));
-    assert_eq!(
-        emu.on_move(DEV, F1, 109.0, 100.0),
-        vec![EmuCmd::MouseMove(109.0, 100.0)]
-    );
+    // A drift within the tap tolerance leaves the pointer where it landed.
+    assert_eq!(emu.on_move(DEV, F1, 109.0, 100.0), Vec::<EmuCmd>::new());
     crate::clock::advance(ms(300));
     assert_eq!(emu.poll(), right_click_at(100.0, 100.0));
 }
@@ -190,10 +188,8 @@ fn a_held_long_press_moves_the_pointer_and_releases_the_right_button_on_lift() {
     );
     // The next finger is a fresh gesture that holds nothing.
     emu.on_start(DEV, F2, 10.0, 10.0);
-    assert_eq!(
-        emu.on_move(DEV, F2, 12.0, 10.0),
-        vec![EmuCmd::MouseMove(12.0, 10.0)]
-    );
+    // Its roll within the tap tolerance moves nothing: it is a plain tap.
+    assert_eq!(emu.on_move(DEV, F2, 12.0, 10.0), Vec::<EmuCmd>::new());
     assert!(has_press(&emu.on_end(DEV, F2), MouseButton::Left));
 }
 
