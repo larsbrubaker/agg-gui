@@ -2,7 +2,7 @@
 //!
 //! Displays one representative instance of every interactive widget in the
 //! agg-gui library: buttons (primary / secondary / danger), checkboxes, a
-//! radio group, a segmented control, a combo box, slider, progress bar,
+//! radio group, a segmented control, an anchor picker, a combo box, slider, progress bar,
 //! spinner, toggle switches, drag values, a hyperlink, and a text input
 //! field.
 //!
@@ -16,10 +16,11 @@ use std::sync::Arc;
 
 use agg_gui::widget::{paint_subtree, CompositingLayer};
 use agg_gui::{
-    Button, Checkbox, CollapsingHeader, Color, ColorPicker, ColorWheelPicker, ComboBox,
-    Conditional, DragValue, DrawCtx, Event, EventResult, FlexColumn, FlexRow, Font, Hyperlink,
-    ImageView, Label, ProgressBar, RadioGroup, Rect, ScrollView, SegmentedControl, Separator, Size,
-    SizedBox, Slider, Spinner, TextField, ToggleSwitch, Tooltip, Widget,
+    AnchorChoice, AnchorPicker, Button, Checkbox, CollapsingHeader, Color, ColorPicker,
+    ColorWheelPicker, ComboBox, Conditional, DragValue, DrawCtx, Event, EventResult, FlexColumn,
+    FlexRow, Font, Hyperlink, ImageView, Label, ProgressBar, RadioGroup, Rect, ScrollView,
+    SegmentedControl, Separator, Size, SizedBox, Slider, Spinner, TextField, ToggleSwitch, Tooltip,
+    Widget,
 };
 
 const AGG_GUI_DOCS_URL: &str = "https://docs.rs/agg-gui/";
@@ -232,6 +233,7 @@ pub fn widget_gallery(font: Arc<Font>) -> Box<dyn Widget> {
     let color = Rc::new(Cell::new(Color::rgba(0.35, 0.55, 0.90, 0.50)));
     let custom_toggle = Rc::new(Cell::new(false));
     let segment_size = Rc::new(Cell::new(1_usize));
+    let anchor = Rc::new(Cell::new(AnchorChoice::CENTER));
     let visible = Rc::new(Cell::new(true));
     let interactive = Rc::new(Cell::new(true));
     let opacity = Rc::new(Cell::new(1.0_f64));
@@ -401,6 +403,20 @@ pub fn widget_gallery(font: Arc<Font>) -> Box<dyn Widget> {
                         .with_segment_enabled_fn(|i| i != 1),
                     )),
             ),
+        ),
+        0.0,
+    );
+
+    // AnchorPicker: one cell picks a horizontal and a vertical anchor; each
+    // cell tips its name (row first, as an app would word "Back Left").
+    let mut picker = AnchorPicker::new(Rc::clone(&anchor));
+    for cell in AnchorChoice::ALL {
+        picker = picker.with_cell_tooltip(cell, format!("{:?} {:?}", cell.v, cell.h));
+    }
+    col.push(
+        grid_row(
+            doc_link("AnchorPicker", "AnchorPicker", &font),
+            Box::new(picker),
         ),
         0.0,
     );

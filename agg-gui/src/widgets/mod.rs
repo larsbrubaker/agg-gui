@@ -18,6 +18,7 @@ macro_rules! widget_as_any {
 pub(crate) use widget_as_any;
 
 pub mod absolute_layout;
+pub mod anchor_picker;
 pub mod button;
 pub mod button_theme;
 pub mod checkbox;
@@ -96,6 +97,7 @@ pub mod window;
 pub mod window_title_bar;
 
 pub use absolute_layout::AbsoluteLayout;
+pub use anchor_picker::{AnchorChoice, AnchorPicker, AnchorSide};
 pub use button::{Button, ButtonIcon, ButtonTheme};
 pub use checkbox::Checkbox;
 pub use chevron::{ChevronWidget, CHEVRON_SIZE};

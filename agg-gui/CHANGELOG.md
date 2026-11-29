@@ -8,6 +8,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.7]
+
+### Added
+
+- `AnchorPicker`: a compact 3 x 3 grid of small cells, the selected one filled with the theme's
+  accent, that picks a horizontal and a vertical anchor at once (`AnchorChoice { h, v }`, each an
+  `AnchorSide` of `Start`, `Center` or `End`) — which side or corner of a part stays put, or how
+  text aligns. Columns run left to right from `h = Start`; rows follow the Y-up convention, so
+  `v = Start` is the bottom row and `v = End` the top. It binds an `Rc<Cell<AnchorChoice>>` like
+  `SegmentedControl`, reports user changes through `on_change(FnMut(AnchorChoice))`, picks a cell
+  on release over the cell pressed, moves with the arrow keys when focused (clamped at the edges),
+  tips each cell with the caller's `with_cell_tooltip` text and lets GUI automation find a cell by
+  `with_cell_name` or its tooltip. Its default side, 24, fits a property row (`with_side`). The
+  demo gallery shows one.
+
 ## [0.7.6]
 
 ### Changed
