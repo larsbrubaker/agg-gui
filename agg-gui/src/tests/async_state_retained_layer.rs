@@ -1,14 +1,17 @@
 //! `Widget::depends_on_async_state` on the retained GL layer path
 //! (`paint_subtree_gl_backbuffer` in `widget/paint/offscreen.rs`): a layer
 //! whose widget answers `false` is composited as it is after an async-state
-//! change, while a default one is painted again.
+//! change, while a default one is painted again. A `QrView` (which answers
+//! `false`) under a default layer shows a text source written outside event
+//! dispatch once the writer signals the change: the layer paints again and the
+//! view's own raster decision finds the new text.
 //!
 //! Uses the retained-layer test context from `retained_layers.rs`, which keeps
 //! a layer as a GPU backend would. Each test thread is a UI thread on a queue
 //! of its own, and the worker signals through that queue's handle, so no other
 //! test's wake reaches it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::retained_layers::RetainedLayerCtx;
@@ -123,5 +126,60 @@ fn a_default_retained_layer_repaints_after_an_async_state_change() {
         paints_after_a_wake(true),
         2,
         "a default layer is painted once more after a wake, then reused"
+    );
+}
+
+/// The backbuffer rasters one `paint_subtree` of `layer` does.
+fn rasters_of(layer: &mut LayerProbe, ctx: &mut RetainedLayerCtx) -> u64 {
+    let before = crate::paint_work::paint_work();
+    paint_subtree(layer, ctx);
+    crate::paint_work::paint_work()
+        .since(before)
+        .backbuffer_rasters
+}
+
+#[test]
+fn a_qr_view_text_written_under_a_retained_layer_shows_after_a_signal() {
+    let _ui = OwnUiThread::new();
+    let source = Rc::new(RefCell::new("https://example.com/?host=first".to_string()));
+    let mut view = crate::widgets::QrView::new("").with_text_source(Rc::clone(&source));
+    view.set_bounds(Rect::new(0.0, 0.0, 80.0, 80.0));
+    let paints = Rc::new(Cell::new(0));
+    let mut layer = LayerProbe {
+        bounds: Rect::new(0.0, 0.0, 80.0, 80.0),
+        children: vec![Box::new(view)],
+        backbuffer: BackbufferState::new(),
+        paints: Rc::clone(&paints),
+        depends: true,
+    };
+    let mut ctx = RetainedLayerCtx::new();
+    assert_eq!(
+        rasters_of(&mut layer, &mut ctx),
+        1,
+        "setup: the view rasters once"
+    );
+    assert_eq!(
+        rasters_of(&mut layer, &mut ctx),
+        0,
+        "setup: the clean layer is reused"
+    );
+
+    // The shell learns its URL outside event dispatch and writes the cell.
+    *source.borrow_mut() = "https://example.com/?host=a-peer-id-known-later".to_string();
+    assert_eq!(
+        rasters_of(&mut layer, &mut ctx),
+        0,
+        "setup: a write alone leaves the clean layer composited, the view unvisited"
+    );
+    crate::animation::signal_async_state_change();
+    assert_eq!(
+        rasters_of(&mut layer, &mut ctx),
+        1,
+        "after the writer signals, the layer paints again and the view re-rasters its new text"
+    );
+    assert_eq!(
+        paints.get(),
+        2,
+        "the layer painted once more for the signal"
     );
 }

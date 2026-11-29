@@ -8,6 +8,30 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.5]
+
+### Fixed
+
+- A `QrView` on a text source (`with_text_source`) shows a new value of the shared string on the
+  next frame that paints the view, with no other invalidation of the view. Before, the string was
+  compared only inside `paint`, which does not run while the cached bitmap is clean, so a URL the
+  shell wrote later showed only after something else dropped the cache. The view now compares the
+  string, and the size, with those its bitmap was painted for when the framework asks for its
+  cache before deciding whether to raster. Writing the string still requests no frame and dirties
+  no ancestor: a clean retained layer above the view (a `Window` on a GPU backend) is composited
+  without visiting it, and `animation::request_draw` outside event dispatch dirties no layer. A
+  writer outside dispatch calls `animation::signal_async_state_change()` after writing; its walk
+  marks that layer dirty, and the view's own comparison then finds the new text.
+- A `QrView` resized by less than half a pixel shows its modules at the new size; before, a size
+  `layout` set, or a change under half a pixel through `set_bounds`, kept the old bitmap while its
+  pixel size stayed the same.
+
+### Changed
+
+- A cached `QrView` answers `Widget::depends_on_async_state` with `false` while it has no
+  children: its text and size are compared at the raster decision and its colours and quiet zone
+  never change, so a worker's result or queued idle work no longer re-rasters it.
+
 ## [0.7.4]
 
 ### Fixed

@@ -11,7 +11,21 @@
 //! once it has served its purpose.
 //!
 //! Opts into agg-gui's per-widget backbuffer so the modules are rasterised
-//! once and reused as a cached bitmap on subsequent frames.
+//! once and reused as a cached bitmap on subsequent frames.  `paint` records
+//! the text and size it draws, and `backbuffer_cache_mut`, which the framework
+//! calls before deciding whether to raster (`widget/paint/offscreen.rs`),
+//! drops the bitmap when the current ones differ.  The comparison sits there,
+//! not in `paint` (which does not run while the bitmap is clean) or `layout`
+//! (a host may paint without laying out), so a text source written with no
+//! other invalidation shows on the next frame that paints the view.  A clean
+//! retained layer above it (a `Window` on a GPU backend) is composited without
+//! visiting it, and a draw request outside event dispatch dirties no layer, so
+//! a writer outside dispatch signals `animation::signal_async_state_change`:
+//! the async-state walk marks that layer dirty, it paints again, and the
+//! view's comparison finds the new text.  Text and size are
+//! everything the pixels depend on (the colours are fixed and the quiet zone
+//! is set at construction), so the view answers
+//! `Widget::depends_on_async_state` with `false` while it has no children.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,9 +45,13 @@ pub struct QrView {
     text: String,
     /// Optional live text source. When present its value wins over `text`.
     text_source: Option<Rc<RefCell<String>>>,
-    /// Last text the cached bitmap was painted for. If the live text diverges,
-    /// the cache is invalidated so the next paint re-rasterises.
+    /// Text the cached bitmap was painted for. If the live text diverges,
+    /// `backbuffer_cache_mut` invalidates the cache so the frame re-rasterises.
     rasterised_text: String,
+    /// Size (width, height) the cached bitmap was painted at, `None` before
+    /// the first paint; compared exactly, as a sub-pixel change that keeps the
+    /// bitmap's pixel size still moves the modules.
+    rasterised_size: Option<(f64, f64)>,
     cache: crate::widget::BackbufferCache,
     /// Optional visibility flag; `None` means always visible.
     visible: Option<Rc<Cell<bool>>>,
@@ -50,14 +68,21 @@ impl QrView {
             text: text.into(),
             text_source: None,
             rasterised_text: String::new(),
+            rasterised_size: None,
             cache: crate::widget::BackbufferCache::new(),
             visible: None,
             quiet_zone: 0.08,
         }
     }
 
-    /// Pull the encoded text from a shared cell each paint. Updates to the
-    /// cell are picked up automatically (the cache invalidates on change).
+    /// Pull the encoded text from a shared cell. A new value shows on the next
+    /// frame that paints the view: the cell is compared with the text the
+    /// cached bitmap shows when the framework decides whether to raster.
+    /// Writing the cell requests no frame and dirties no ancestor layer, so a
+    /// writer outside event dispatch, whose view may sit under a clean
+    /// retained layer (a `Window` on a GPU backend), calls
+    /// [`animation::signal_async_state_change`](crate::animation::signal_async_state_change)
+    /// after writing: it wakes the host and marks that layer dirty.
     pub fn with_text_source(mut self, source: Rc<RefCell<String>>) -> Self {
         self.text_source = Some(source);
         self
@@ -95,6 +120,21 @@ impl QrView {
     fn is_shown(&self) -> bool {
         self.visible.as_ref().map(|c| c.get()).unwrap_or(true)
     }
+
+    /// Whether the cached bitmap shows the text and size the view would paint
+    /// now. Borrows the text source rather than cloning it, as the framework
+    /// asks several times a frame; a source borrowed for writing right now
+    /// (this is also reached from `mark_dirty` during event dispatch) counts
+    /// as changed.
+    fn raster_is_current(&self) -> bool {
+        let text_current = match &self.text_source {
+            Some(src) => src
+                .try_borrow()
+                .is_ok_and(|text| *text == self.rasterised_text),
+            None => self.text == self.rasterised_text,
+        };
+        text_current && self.rasterised_size == Some((self.bounds.width, self.bounds.height))
+    }
 }
 
 impl Widget for QrView {
@@ -108,11 +148,9 @@ impl Widget for QrView {
     }
 
     fn set_bounds(&mut self, bounds: Rect) {
-        if (bounds.width - self.bounds.width).abs() > 0.5
-            || (bounds.height - self.bounds.height).abs() > 0.5
-        {
-            self.cache.invalidate();
-        }
+        // The size the bitmap was painted at is compared at the raster
+        // decision (`backbuffer_cache_mut`), which also sees the size
+        // `layout` sets without coming through here.
         self.bounds = bounds;
     }
 
@@ -152,8 +190,8 @@ impl Widget for QrView {
         if text != self.rasterised_text {
             self.rasterised_text.clear();
             self.rasterised_text.push_str(&text);
-            self.cache.invalidate();
         }
+        self.rasterised_size = Some((self.bounds.width, self.bounds.height));
 
         let w = self.bounds.width;
         let h = self.bounds.height;
@@ -218,6 +256,19 @@ impl Widget for QrView {
         if !self.is_shown() {
             return None;
         }
+        // Asked before the raster decision: a text source written or a size
+        // changed since the last paint drops the bitmap here.
+        if !self.raster_is_current() {
+            self.cache.invalidate();
+        }
         Some(&mut self.cache)
+    }
+
+    /// Its pixels are its text and size, both compared at the raster
+    /// decision, so a worker's result or queued idle work leaves its bitmap
+    /// cached, unless a child was pushed into it, which would paint into that
+    /// bitmap too.
+    fn depends_on_async_state(&self) -> bool {
+        !self.children.is_empty()
     }
 }
