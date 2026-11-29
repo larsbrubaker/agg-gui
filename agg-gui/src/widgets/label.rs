@@ -14,17 +14,18 @@
 //!
 //! # Backbuffer
 //!
-//! When `buffered` is `true` AND the active `DrawCtx` supports image blitting
-//! (`ctx.has_image_blit()` returns `true`, i.e. the software `GfxCtx` path),
-//! the label pre-renders its glyphs into an offscreen `Framebuffer` on the
-//! first `paint()` call — or whenever `text`, `font_size`, `color`, or `bounds`
-//! change — and blits the cached pixels every subsequent frame via
-//! `ctx.draw_image_rgba()`.  No font shaping or rasterisation occurs on cache
-//! hits.
-//!
-//! On the GL path (`has_image_blit()` → false) the label falls back to the
-//! direct `fill_text()` call; the GL path's `GlyphCache` provides equivalent
-//! glyph-level savings there.
+//! While `buffered` is `true` (the default) the label paints into a CPU
+//! backbuffer on every backend (`widget/backbuffer.rs`): an `LcdCoverage`
+//! buffer while LCD text is on, an `Rgba` one otherwise (`backbuffer_mode`).
+//! It rasters on the first paint — and again whenever `text`, `font_size`,
+//! `color`, the size or the wrapped lines change — and every other frame
+//! blits the cached pixels (`draw_lcd_backbuffer_arc` / `draw_image_rgba_arc`),
+//! with no font shaping or rasterisation.  The size and wrapped lines are
+//! judged against what the bitmap was painted with when the framework decides
+//! whether to raster (`label/raster_state.rs`), not as each layout pass sets
+//! them, so a parent that measures its label at trial sizes leaves the cache
+//! alone.  With `buffered` `false` the label draws through `fill_text` onto
+//! its parent every paint.
 
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ mod ellipsis;
 mod font_choice;
 mod line_box;
 mod line_spacing;
+mod raster_state;
 
 /// Break `text` into lines that each fit within `max_width` pixels at the given
 /// font size.  Explicit `\n` characters always produce a new line.  Returns at
@@ -190,6 +192,9 @@ pub struct Label {
     wrap_at_width: f64,
     /// Lines produced by the last word-wrap computation.
     wrapped_lines: Vec<String>,
+    /// The size and wrapped lines the latest paint drew with, and those the
+    /// cached bitmap shows; see `label/raster_state.rs`.
+    raster_record: raster_state::RasterRecord,
 }
 
 impl Label {
@@ -205,20 +210,10 @@ impl Label {
             dim: false,
             strong: false,
             align: LabelAlign::Left,
-            // Default: backbuffer only when grayscale.  Rationale:
-            //   - Grayscale on GL direct-to-surface goes through
-            //     tessellated glyph outlines, which are visibly thinner
-            //     than AGG's subpixel-accurate scanline coverage.
-            //     Routing grayscale through a software backbuffer gives
-            //     AGG-quality rasterisation blitted as a texture.
-            //   - LCD on GL direct-to-surface uses dual-source blend on
-            //     the cached LCD mask — identical quality to AGG.
-            //     Adding a backbuffer here would force the sub-ctx into
-            //     `Rgba` mode (Label has no opaque bg for `LcdCoverage`)
-            //     and lose the subpixel result.
-            // `buffered` stores the user's opt-out; the actual decision
-            // happens in `backbuffer_cache_mut` based on the global
-            // LCD flag.
+            // Cached by default, on every backend: the text is rastered by
+            // AGG into the label's own buffer and blitted until it changes.
+            // `buffered` is the opt-out; `backbuffer_mode` picks LCD or
+            // grayscale coverage from the global LCD flag.
             buffered: true,
             cache: crate::widget::BackbufferCache::new(),
             wrap: false,
@@ -235,6 +230,7 @@ impl Label {
             layout_font_id: 0,
             wrap_at_width: -1.0,
             wrapped_lines: Vec::new(),
+            raster_record: raster_state::RasterRecord::default(),
         }
     }
 
@@ -460,14 +456,11 @@ impl Widget for Label {
         self.bounds
     }
     fn set_bounds(&mut self, b: Rect) {
-        // Only invalidate on SIZE change — position doesn't affect
-        // cached bitmap (painted at local origin, blitted at parent's
-        // choice of translation).  Framework also invalidates via
-        // `cache.width != w || cache.height != h` in
-        // `paint_subtree_backbuffered`, so this is defence in depth.
-        if self.bounds.width != b.width || self.bounds.height != b.height {
-            self.cache.invalidate();
-        }
+        // No invalidation here: a parent measuring at trial sizes passes
+        // through sizes that are never painted. The size the bitmap was
+        // painted at is compared with the current one at the raster decision
+        // (`backbuffer_cache_mut`, `label/raster_state.rs`); the position
+        // never matters (the bitmap is painted at the local origin).
         self.bounds = b;
     }
     fn children(&self) -> &[Box<dyn Widget>] {
@@ -496,8 +489,10 @@ impl Widget for Label {
         // unpainted pixels stay `alpha = 0` and blit leaves parent
         // unchanged there, so no scroll-stale cache problem (that
         // was a dead end from the seed-from-parent approach we ripped
-        // out).
+        // out).  The framework asks for the cache before deciding whether
+        // to raster, so this is where a size or line change is noticed.
         if self.buffered {
+            self.invalidate_if_raster_state_moved();
             Some(&mut self.cache)
         } else {
             None
@@ -505,8 +500,9 @@ impl Widget for Label {
     }
 
     /// A label's bitmap shows only its own text and styling: every setter
-    /// invalidates it, `layout` drops it on a font or size swap, and the
-    /// theme and typography epochs and its size cover the rest. A worker's
+    /// invalidates it, `layout` drops it on a font or size swap, the raster
+    /// decision compares its size and wrapped lines, and the theme and
+    /// typography epochs cover the rest. A worker's
     /// result or queued idle work therefore leaves it cached, unless a child
     /// was pushed into it, which would paint into that bitmap too.
     fn depends_on_async_state(&self) -> bool {
@@ -553,8 +549,8 @@ impl Widget for Label {
         // text edit happens to invalidate the cache.  DragValue hits this
         // hardest: its `value_label` often measures the same width for two
         // different fonts ("14.0" in Arial vs the default is identical
-        // within a pixel), so the size-based invalidation in `set_bounds`
-        // never fires and the stale bitmap lingers until the user hovers
+        // within a pixel), so the size comparison at the raster decision
+        // (`label/raster_state.rs`) never fires and the stale bitmap lingers until the user hovers
         // (which triggers some other layout-affecting update).
         let font_changed = font.id() != self.layout_font_id;
         let size_changed = (self.layout_font_size - size).abs() > 0.01;
@@ -600,6 +596,7 @@ impl Widget for Label {
     }
 
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+        self.record_painted_state();
         let w = self.bounds.width;
         let h = self.bounds.height;
 

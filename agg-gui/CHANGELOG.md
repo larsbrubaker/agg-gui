@@ -8,6 +8,26 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.4]
+
+### Fixed
+
+- A cached `Label` that its parent lays out at trial sizes before sizing it (at width 0, then at a
+  huge width, then at the room it gets, calling `set_bounds` after each pass) keeps its cached
+  bitmap when it ends each frame at the size and with the lines it was rastered with. Before,
+  `set_bounds` dropped the bitmap on every size change, so the trial sizes re-rastered the label
+  on every frame its parent laid out: during a part drag in MatterCAD, six tab labels re-rastered
+  on each of its 62 frames. The label now notes the size and wrapped lines its bitmap was
+  rastered with, and compares them with the current ones when the framework asks for its cache
+  before deciding whether to raster; a paint that did not fill the bitmap (while `buffered` is
+  `false`, or a parent painting the label by hand) does not count as the bitmap's. The size is
+  compared exactly, so a sub-pixel change that keeps the bitmap's pixel size (which moves centred
+  text, an ellipsis cut or the ink overhang's clip) still re-rasters. Setters still invalidate as
+  before.
+- A wrapped `Label` laid out at a new width inside a box that keeps its size shows its new line
+  breaks on the next frame; before, the cached bitmap kept the old breaks until something else
+  re-rastered it.
+
 ## [0.7.3]
 
 ### Fixed
