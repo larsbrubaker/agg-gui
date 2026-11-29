@@ -99,6 +99,23 @@ write or edit code directly. All implementation is delegated to the `implementer
 subagent, one scoped step at a time. All post-change review is delegated to the
 `reviewer` subagent. The main session handles only planning, architecture decisions,
 and synthesizing subagent results.
+
+## Disk space
+
+A build target fills the drive without warning. This checkout's `target/` grew to 41 GB, mostly
+incremental caches in `target/debug`, and every worktree builds its own `target/`. When the drive
+fills, builds and git fail partway, and other sessions on the machine fail with them. So before
+dispatching an implementer, creating a worktree or starting a cold build, look at free disk
+(`df -h /System/Volumes/Data` on the Mac, `Get-PSDrive C` on Windows) and at what is building
+(`pgrep -fl 'cargo|rustc'`, `Get-Process cargo,rustc` on Windows). Other sessions' builds count
+as well as this session's.
+
+- Under 20 GB free: make room before building. Remove finished worktrees (see below) and
+  `cargo clean` any `target/` that no running build is using. This checkout's `target/` comes
+  first once it is past 30 GB. Sibling repos' targets under `rust-apps/` count too.
+- If cleaning leaves less than 20 GB free, stop and tell Lars instead of building.
+- An implementer that hits "No space left on device" stops and reports it. It does not retry.
+
 ## Branches and worktrees
 
 When a task is complete, commit it, land it on `main` and push, then delete its branch and
