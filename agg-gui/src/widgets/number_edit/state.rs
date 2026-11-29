@@ -138,6 +138,17 @@ impl NumberState {
             || self.reads_as_number(text)
     }
 
+    /// Whether a step (Up / Down) has a value in `text` to step from: the
+    /// parser's spelling or a plain number. An expression (with expression
+    /// entry on) is the owner's to read, and anything else would step from
+    /// the error value and commit a number the user never asked for, so
+    /// neither steps.
+    pub(super) fn step_is_readable(&self, text: &str) -> bool {
+        !(self.allow_expression_entry && text.trim_start().starts_with('='))
+            && (self.parser.as_ref().and_then(|parse| parse(text)).is_some()
+                || self.reads_as_number(text))
+    }
+
     /// C# `ReadsAsNumber`: `text` read in the box's number format.
     pub(super) fn reads_as_number(&self, text: &str) -> bool {
         display_number::try_read_in(text, &self.number_format).is_some()

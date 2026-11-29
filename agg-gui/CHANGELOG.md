@@ -8,6 +8,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.3]
+
+### Fixed
+
+- `NumberEdit`'s Up / Down step does nothing on text the box cannot read as a number (a number
+  still being typed such as `"-"`, `"."` or `"-."`, letters, a half-typed parser entry such as
+  `"2i"`) or on an expression (`"=10*2"` with expression entry on): no value change, no
+  `on_edit_complete`, and the text stays as typed. An empty or whitespace-only box steps from its
+  last good value, the one Enter and focus loss put back, so clearing a box holding 5 and pressing
+  Up commits 6. Before, the step read all such text as the error value (0 under the default range)
+  and committed 1 or -1, skipping the put-back to the last good value that Enter and focus loss
+  apply. A step on readable text, the parser's included, is unchanged.
+
 ## [0.7.2]
 
 ### Added

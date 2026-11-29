@@ -232,3 +232,108 @@ fn rust_only_commit_hands_the_parsed_entry_to_the_callback() {
     assert_eq!(commit.text, "50.8");
     assert_eq!(commit.last_parsed_text.as_deref(), Some("2in"));
 }
+
+fn inch_parser(text: &str) -> Option<f64> {
+    text.strip_suffix("in")
+        .and_then(|n| n.parse::<f64>().ok())
+        .map(|n| n * 25.4)
+}
+
+/// Up then Down on `edit`, asserting neither commits nor touches the text.
+fn assert_steps_do_nothing(edit: &mut NumberEdit, commits: &Rc<RefCell<Vec<NumberCommit>>>) {
+    let typed = edit.text();
+    key(edit, Key::ArrowUp);
+    assert_eq!(edit.text(), typed, "Up left the text as typed");
+    key(edit, Key::ArrowDown);
+    assert_eq!(edit.text(), typed, "Down left the text as typed");
+    assert!(
+        commits.borrow().is_empty(),
+        "a step on {typed:?} committed {:?}",
+        commits.borrow()
+    );
+}
+
+/// Text the box cannot read would step from the error value (0) and commit
+/// 1 or -1, a value the user never asked for; the step waits for an entry
+/// it can read instead, leaving the text to keep editing.
+#[test]
+fn rust_only_a_step_on_letters_does_nothing() {
+    let (mut edit, commits) = record_commits(decimal_edit(4.0).with_text_value_parser(inch_parser));
+    clear(&mut edit);
+    type_text(&mut edit, "abc");
+    assert_eq!(edit.text(), "abc");
+    assert_steps_do_nothing(&mut edit, &commits);
+}
+
+#[test]
+fn rust_only_a_step_on_a_half_typed_parser_entry_does_nothing() {
+    let (mut edit, commits) = record_commits(decimal_edit(4.0).with_text_value_parser(inch_parser));
+    clear(&mut edit);
+    type_text(&mut edit, "2i");
+    assert_eq!(edit.text(), "2i");
+    assert_steps_do_nothing(&mut edit, &commits);
+}
+
+#[test]
+fn rust_only_a_step_on_an_expression_does_nothing() {
+    let (mut edit, commits) = record_commits(decimal_edit(4.0).with_allow_expression_entry(true));
+    clear(&mut edit);
+    type_text(&mut edit, "=10*2");
+    assert_eq!(edit.text(), "=10*2");
+    assert_steps_do_nothing(&mut edit, &commits);
+}
+
+#[test]
+fn rust_only_a_step_on_a_parser_entry_steps_its_reading() {
+    let (mut edit, commits) = record_commits(decimal_edit(0.0).with_text_value_parser(inch_parser));
+    clear(&mut edit);
+    type_text(&mut edit, "1in");
+    key(&mut edit, Key::ArrowUp);
+    assert_eq!(edit.text(), "26.4");
+    assert_eq!(commits.borrow().last().map(|c| c.value), Some(26.4));
+}
+
+#[test]
+fn rust_only_a_step_on_a_typed_number_commits_the_next_value() {
+    let (mut edit, commits) = record_commits(decimal_edit(0.0));
+    clear(&mut edit);
+    type_text(&mut edit, "5");
+    key(&mut edit, Key::ArrowUp);
+    assert_eq!(edit.text(), "6");
+    let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
+    assert_eq!(values, vec![6.0]);
+}
+
+/// A cleared box still holds its last good value (Enter or focus loss would
+/// put it back), so a step nudges that value rather than doing nothing.
+#[test]
+fn rust_only_a_step_on_a_cleared_box_steps_the_last_good_value() {
+    let (mut edit, commits) = record_commits(decimal_edit(5.0));
+    clear(&mut edit);
+    key(&mut edit, Key::ArrowUp);
+    assert_eq!(edit.text(), "6");
+    let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
+    assert_eq!(values, vec![6.0]);
+}
+
+#[test]
+fn rust_only_a_step_on_whitespace_steps_the_last_good_value() {
+    let (mut edit, commits) = record_commits(decimal_edit(5.0));
+    edit.text_field_mut().expect("field").set_text("  ");
+    key(&mut edit, Key::ArrowUp);
+    assert_eq!(edit.text(), "6");
+    let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
+    assert_eq!(values, vec![6.0]);
+}
+
+/// "-", "." and "-." are numbers still being typed: a step there waits.
+#[test]
+fn rust_only_a_step_on_the_start_of_a_number_does_nothing() {
+    for start in ["-", ".", "-."] {
+        let (mut edit, commits) = record_commits(decimal_edit(5.0));
+        clear(&mut edit);
+        type_text(&mut edit, start);
+        assert_eq!(edit.text(), start);
+        assert_steps_do_nothing(&mut edit, &commits);
+    }
+}

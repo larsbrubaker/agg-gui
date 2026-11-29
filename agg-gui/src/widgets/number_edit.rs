@@ -9,7 +9,9 @@
 //!   ([`TextField::with_text_filter`]) refuses any insertion that would leave
 //!   text the box cannot read (C# `OnKeyPress` / `CanType`, `state.rs`);
 //! - **Up / Down** step the value by the increment and commit, seen in
-//!   [`Widget::preview_event`] before the field's own caret handling;
+//!   [`Widget::preview_event`] before the field's own caret handling; an
+//!   empty box steps its last good value, and on other text the box cannot
+//!   read as a number, or an expression, they do nothing;
 //! - **commit** — Enter, or focus loss with changed text — writes the value
 //!   back as a number, or falls back to the last good value when the text is
 //!   unreadable (C# `OnEditComplete`), then fires `on_edit_complete`.
@@ -351,7 +353,7 @@ impl NumberEdit {
     }
 
     /// C# `EditComplete`: called after every commit (Enter, focus loss with
-    /// changed text, Up / Down).
+    /// changed text, Up / Down on a value it can step).
     pub fn on_edit_complete(mut self, cb: impl FnMut(&NumberCommit) + 'static) -> Self {
         self.on_edit_complete = Some(Box::new(cb));
         self
@@ -397,10 +399,24 @@ impl NumberEdit {
         }
     }
 
-    /// Up / Down: C# `Value = Value ± increment; OnEditComplete`.
+    /// Up / Down: C# `Value = Value ± increment; OnEditComplete`, on text
+    /// the box can read. An empty or whitespace-only box steps its last good
+    /// value, the one Enter or focus loss would put back. Other text it
+    /// cannot read (a number still being typed such as `"-"`, `"."` or
+    /// `"-."`, letters, a half-typed parser entry such as `"2i"`, an
+    /// expression) would step from the error value and commit a number
+    /// nobody typed, so the step does nothing there: no commit, and the text
+    /// stays as typed to keep editing.
     fn step(&mut self, up: bool) {
+        let text = self.text();
+        let value = if text.trim().is_empty() {
+            self.state.borrow().last_value
+        } else if self.state.borrow().step_is_readable(&text) {
+            self.value()
+        } else {
+            return;
+        };
         let increment = self.increment();
-        let value = self.value();
         self.set_value(if up {
             value + increment
         } else {
