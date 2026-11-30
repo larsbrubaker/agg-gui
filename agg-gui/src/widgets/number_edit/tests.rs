@@ -337,3 +337,41 @@ fn rust_only_a_step_on_the_start_of_a_number_does_nothing() {
         assert_steps_do_nothing(&mut edit, &commits);
     }
 }
+
+/// A step selects the whole new value, as a number spinner does: a digit typed next replaces it
+/// rather than going in front of it ("5", not "521"), and the caret keys still move from there.
+#[test]
+fn rust_only_a_step_selects_the_whole_value_so_a_digit_replaces_it() {
+    let mut edit = decimal_edit(20.0);
+    key(&mut edit, Key::ArrowUp);
+    assert_eq!(edit.text(), "21");
+    let field = edit.text_field().expect("field");
+    assert_eq!(field.selection(), "21", "the stepped value is selected");
+    type_text(&mut edit, "5");
+    assert_eq!(edit.text(), "5", "the digit replaces the stepped value");
+}
+
+#[test]
+fn rust_only_steps_go_on_from_each_stepped_value_and_end_then_a_digit_appends() {
+    let mut edit = decimal_edit(20.0);
+    for _ in 0..3 {
+        key(&mut edit, Key::ArrowUp);
+    }
+    assert_eq!(edit.text(), "23", "three steps from 20");
+    key(&mut edit, Key::ArrowDown);
+    assert_eq!(edit.text(), "22");
+    key(&mut edit, Key::End);
+    type_text(&mut edit, "5");
+    assert_eq!(edit.text(), "225", "End then a digit appends");
+}
+
+/// `select_all` selects the whole text of a box refilled from outside, so typing replaces it.
+#[test]
+fn rust_only_select_all_selects_the_whole_refilled_value() {
+    let mut edit = decimal_edit(20.0);
+    edit.set_value(42.0);
+    edit.select_all();
+    assert_eq!(edit.text_field().expect("field").selection(), "42");
+    type_text(&mut edit, "7");
+    assert_eq!(edit.text(), "7");
+}

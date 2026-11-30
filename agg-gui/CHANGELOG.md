@@ -8,6 +8,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.8]
+
+### Added
+
+- `TextField::select_all()` and `NumberEdit::select_all()`: select the whole text, caret at its end,
+  as Ctrl+A does. A caller that refills a field (`set_text`, `set_value`, which put the caret at the
+  start) calls it so the user's next keystroke replaces the new value.
+
+### Changed
+
+- Up / Down in a `NumberEdit` leave the whole stepped value selected, as a number spinner does. A
+  digit typed after a step replaces the value: from 20, Up then 5 reads "5", where it read "521"
+  (writing the stepped text put the caret at the start). The next Up / Down steps on from the
+  stepped value, and the caret keys (End, arrows) move from the selection as before.
+
 ## [0.7.7]
 
 ### Added

@@ -404,6 +404,14 @@ impl TextField {
         st.text[lo..hi].to_string()
     }
 
+    /// Selects the whole text, caret at its end, as Ctrl+A does: what a caller that refills the
+    /// field calls so the user's next keystroke replaces the new value ([`Self::set_text`] puts
+    /// the caret at the start).
+    pub fn select_all(&mut self) {
+        self.select_all_text();
+        crate::animation::request_draw();
+    }
+
     /// Replace the text programmatically (C# agg-sharp's `Text` setter):
     /// new text puts the caret at its start and shows its beginning; setting
     /// the text the field already holds leaves caret and selection alone.

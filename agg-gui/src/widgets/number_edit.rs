@@ -9,7 +9,8 @@
 //!   ([`TextField::with_text_filter`]) refuses any insertion that would leave
 //!   text the box cannot read (C# `OnKeyPress` / `CanType`, `state.rs`);
 //! - **Up / Down** step the value by the increment and commit, seen in
-//!   [`Widget::preview_event`] before the field's own caret handling; an
+//!   [`Widget::preview_event`] before the field's own caret handling, and
+//!   leave the whole new value selected so a digit typed next replaces it; an
 //!   empty box steps its last good value, and on other text the box cannot
 //!   read as a number, or an expression, they do nothing;
 //! - **commit** — Enter, or focus loss with changed text — writes the value
@@ -221,6 +222,14 @@ impl NumberEdit {
         }
     }
 
+    /// Selects the whole text ([`TextField::select_all`]), so the next keystroke replaces it: for a
+    /// caller that refills the box with [`Self::set_value`], which leaves the caret at the start.
+    pub fn select_all(&mut self) {
+        if let Some(field) = self.text_field_mut() {
+            field.select_all();
+        }
+    }
+
     /// C# `MinValue`.
     pub fn min_value(&self) -> f64 {
         self.state.borrow().min_value
@@ -423,6 +432,10 @@ impl NumberEdit {
             value - increment
         });
         self.commit();
+        // the whole stepped value selected, as a number spinner leaves it: a digit typed next
+        // replaces it, and the next Up / Down steps on from it (writing the text put the caret
+        // at the start, where a digit would go in front of the number)
+        self.select_all();
     }
 
     /// Deliver `event` to the field directly, then run a commit it asked for.
