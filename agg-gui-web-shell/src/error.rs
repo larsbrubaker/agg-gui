@@ -50,6 +50,11 @@ pub enum WebShellError {
     /// The app's adapter check ([`crate::WebShellConfig::with_adapter_check`])
     /// refused the adapter; the message is the app's own, shown as it is.
     AdapterRejected(String),
+    /// A tick or work run of the frame loop stopped partway: a JavaScript
+    /// exception or a WebAssembly trap cut it short. The shell stops ticking
+    /// and touches the GPU no more; the error that cut it short is the
+    /// page's own (the console, a page `error` event).
+    FrameFailed,
 }
 
 impl WebShellError {
@@ -85,6 +90,11 @@ impl std::fmt::Display for WebShellError {
             Self::AlreadyStarted => write!(f, "agg-gui-web-shell was already started on this page"),
             Self::DeviceLost(e) => write!(f, "the GPU was lost and could not be recovered: {e}"),
             Self::AdapterRejected(why) => f.write_str(why),
+            Self::FrameFailed => write!(
+                f,
+                "an error stopped the app while it was drawing, so it cannot go on; \
+                 reload the page to start it again"
+            ),
         }
     }
 }
@@ -392,5 +402,8 @@ mod tests {
             WebShellError::AdapterRejected("Needs float targets.".into()).to_string(),
             "Needs float targets."
         );
+        assert!(WebShellError::FrameFailed
+            .to_string()
+            .contains("reload the page"));
     }
 }

@@ -8,6 +8,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.8.1]
+
+### Fixed
+
+- A frame cut short by an error (a JavaScript exception thrown by a browser call, or a WebAssembly
+  trap such as running out of memory) now stops the app cleanly: the shell reports it once through
+  the fatal path as the new `WebShellError::FrameFailed` (the console, the app's `on_fatal` hook,
+  and the panel, which reads "… stopped: …" and asks the user to reload the page), then stops
+  ticking and stops touching the GPU. Before, the frame left the shell's GPU state borrowed for good,
+  and the next GPU completion panicked with "RefCell already mutably borrowed", a second error that
+  hid the first (seen on Chrome's WebGPU, from the check of how late the browser reports finished
+  frames).
+- GPU completions and that check borrow nothing they cannot get, so a completion arriving while a
+  frame holds the GPU state (wgpu's WebGL2 backend runs them inside `queue.submit`) can never panic.
+
 ## [0.8.0]
 
 ### Changed

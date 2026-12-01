@@ -182,8 +182,12 @@ pub struct WebShellConfig {
     /// page's own CSS owns the look.
     pub fatal_panel_class: Option<String>,
     /// Called for every fatal error, with or without the panel — the way
-    /// asynchronous start-up failures and an unrecoverable device loss reach
-    /// the app (they happen after [`crate::start`] has returned).
+    /// asynchronous start-up failures, an unrecoverable device loss and a
+    /// frame cut short by an exception or trap
+    /// ([`crate::WebShellError::FrameFailed`]) reach the app (they happen
+    /// after [`crate::start`] has returned). After `FrameFailed` the app and
+    /// host may still be borrowed by the frame that never finished, so the
+    /// hook should only report and offer a reload, not reach into the app.
     pub on_fatal: Option<FatalHook>,
     /// Keys and the clipboard reach the app only while the canvas (or the
     /// shell's IME input) has focus, and a press on the canvas focuses it.

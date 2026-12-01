@@ -16,6 +16,15 @@
 //! `policy`, `frames_in_flight`, `recovery`, `frame_schedule`) that is unit
 //! tested.
 //!
+//! Each tick and work run is bracketed by [`crate::frame_guard`]: one that a
+//! JavaScript exception or a WebAssembly trap cut short is found by the
+//! microtask queued when it began (or by the next tick), reported once
+//! through the fatal path as [`WebShellError::FrameFailed`], and from then on
+//! nothing ticks or touches the GPU. GPU completions never borrow state
+//! blindly: on wgpu's WebGL2 backend they run inside `queue.submit`, in the
+//! middle of a painted frame that holds the GPU state, and after a failed
+//! frame that state stays borrowed for good.
+//!
 //! A frame the app asked to capture (`agg_gui::frame_capture`) is the one
 //! frame rendered offscreen (the canvas can never be copied from) and blitted
 //! onto the canvas; the frames after render straight into the canvas again
@@ -28,7 +37,8 @@ use std::time::Duration;
 
 use agg_gui::App;
 use agg_gui_wgpu::{FrameCaptureService, SsaaFramebuffer, WgpuGfxCtx};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 
 use super::gpu::{Acquire, WebGpu};
 use super::{lifecycle, mark_dirty, report_fatal, INPUT_SINCE_FRAME, POINTERS, POLICY, PRESENTED};
@@ -37,6 +47,7 @@ use crate::backing_resize::{plan_backing, Backing, PaintReadiness};
 use crate::config::RedrawPolicy;
 use crate::dom_math::{fit_backing, sanitize_dpr};
 use crate::error::WebShellError;
+use crate::frame_guard::{Entry, FrameGuard};
 use crate::frame_schedule::{next_tick, LoopDemand, NextTick};
 use crate::frames_in_flight::{
     tick_paint, Expired, FramesInFlight, TickPaint, MAX_FRAMES_IN_FLIGHT,
@@ -85,6 +96,11 @@ thread_local! {
     /// Physical px per CSS px of the current backing store — the DPR, or less
     /// when the texture limit forced a smaller surface. Input maps with it.
     static SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+    /// Notices a tick or work run that never finished ([`crate::frame_guard`]).
+    static FRAME_GUARD: FrameGuard = const { FrameGuard::new() };
+    /// The microtask queued as each run begins to check that it finished,
+    /// made once and reused.
+    static SETTLE: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
 }
 
 fn new_ctx(gpu: &WebGpu) -> WgpuGfxCtx {
@@ -201,14 +217,68 @@ fn paint_readiness() -> PaintReadiness {
 pub(super) fn start_frame_loop() {
     super::schedule::install(
         || {
-            tick();
-            decide()
+            guarded(|| {
+                tick();
+                decide()
+            })
         },
         || {
-            work_run();
-            decide()
+            guarded(|| {
+                work_run();
+                decide()
+            })
         },
     );
+}
+
+/// Runs one tick or work run inside [`FRAME_GUARD`]: nothing runs once a run
+/// has failed, and the loop sleeps for good.
+fn guarded(run: impl FnOnce() -> NextTick) -> NextTick {
+    match FRAME_GUARD.with(|g| g.begin()) {
+        Entry::Run => {}
+        Entry::PreviousFailed => {
+            report_failed_frame();
+            return NextTick::Sleep;
+        }
+        Entry::Stopped => return NextTick::Sleep,
+    }
+    queue_settle_check();
+    let next = run();
+    FRAME_GUARD.with(|g| g.end());
+    next
+}
+
+/// Queues the microtask that checks the run now starting finished
+/// ([`crate::frame_guard`]). Without a window to queue it on, the next run's
+/// `begin` does the check instead.
+fn queue_settle_check() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    SETTLE.with(|s| {
+        let Ok(mut settle) = s.try_borrow_mut() else {
+            return;
+        };
+        let callback = settle.get_or_insert_with(|| {
+            Closure::new(|| {
+                if FRAME_GUARD.with(|g| g.settle()) {
+                    report_failed_frame();
+                }
+            })
+        });
+        window.queue_microtask(callback.as_ref().unchecked_ref());
+    });
+}
+
+/// A run was cut short: report it once. Touches neither the GPU nor
+/// anything the run may still hold borrowed.
+fn report_failed_frame() {
+    report_fatal(&WebShellError::FrameFailed);
+}
+
+/// Whether completions and a rebuilt device may still touch the GPU.
+fn gpu_usable() -> bool {
+    FRAME_GUARD.with(|g| g.gpu_usable())
 }
 
 /// One work run between frames: queued work that needs no frame woke the
@@ -422,7 +492,13 @@ fn service_device_loss() -> bool {
                 .capture
                 .device_lost("the graphics device was lost before the frame was read");
             wasm_bindgen_futures::spawn_local(async move {
-                match painter.gpu.rebuild().await {
+                let rebuilt = painter.gpu.rebuild().await;
+                // A frame failed while the device was rebuilt: the page has
+                // stopped, and the new device is never installed.
+                if !gpu_usable() {
+                    return;
+                }
+                match rebuilt {
                     Ok(gpu) => {
                         BACKOFF.with(|b| b.borrow_mut().record_success());
                         let info = gpu.info();
@@ -479,14 +555,24 @@ fn wait_for_gpu() {
 /// Count a presented frame until the GPU has finished every submission so
 /// far (the completion attaches to the queue's latest submission, which is
 /// this frame's last).
+///
+/// The completion may run inside a later frame's `queue.submit` (wgpu's
+/// WebGL2 backend fires completions there), or after a frame failed with
+/// state left borrowed, so it borrows nothing it cannot get and does nothing
+/// once the page has stopped.
 fn track_in_flight(queue: &wgpu::Queue) {
     let ticket = IN_FLIGHT.with(|f| f.borrow_mut().submitted(web_time::Instant::now()));
     queue.on_submitted_work_done(move || {
-        let (recovered, ask) = IN_FLIGHT.with(|f| {
-            let mut f = f.borrow_mut();
+        if !gpu_usable() {
+            return;
+        }
+        let Some((recovered, ask)) = IN_FLIGHT.with(|f| {
+            let mut f = f.try_borrow_mut().ok()?;
             let recovered = f.finished(ticket, web_time::Instant::now());
-            (recovered, f.wants_report_probe())
-        });
+            Some((recovered, f.wants_report_probe()))
+        }) else {
+            return;
+        };
         if recovered {
             web_sys::console::info_1(&JsValue::from_str(
                 "agg-gui-web-shell: the GPU is finishing frames again",
@@ -503,17 +589,38 @@ fn track_in_flight(queue: &wgpu::Queue) {
 /// with nothing on the GPU, sent straight from the completion that raised the
 /// question (or the answer that needs confirming), so the time it takes is
 /// the browser's own. No submit: a page counting submissions sees none.
+///
+/// Probes run only on the browser's WebGPU, whose completions arrive from a
+/// promise, never inside a frame. A GPU state or gate still borrowed means a
+/// frame failed ([`crate::frame_guard`]): no probe is sent, and the gate gives
+/// up on the question by itself ([`FramesInFlight::expire`]).
 fn send_report_probe() {
+    if !gpu_usable() {
+        return;
+    }
     GPU.with(|g| {
-        let GpuState::Ready(p) = &*g.borrow() else {
+        let Ok(state) = g.try_borrow() else {
             return;
         };
-        let ticket = IN_FLIGHT.with(|f| f.borrow_mut().report_probe_sent(web_time::Instant::now()));
+        let GpuState::Ready(p) = &*state else {
+            return;
+        };
+        let Some(ticket) = IN_FLIGHT.with(|f| {
+            f.try_borrow_mut()
+                .ok()
+                .map(|mut f| f.report_probe_sent(web_time::Instant::now()))
+        }) else {
+            return;
+        };
         p.gpu.queue.on_submitted_work_done(move || {
+            if !gpu_usable() {
+                return;
+            }
             let again = IN_FLIGHT.with(|f| {
-                let mut f = f.borrow_mut();
-                f.report_probe_answered(ticket, web_time::Instant::now());
-                f.wants_report_probe()
+                f.try_borrow_mut().is_ok_and(|mut f| {
+                    f.report_probe_answered(ticket, web_time::Instant::now());
+                    f.wants_report_probe()
+                })
             });
             if again {
                 send_report_probe();

@@ -345,8 +345,10 @@ async fn boot(
 }
 
 /// Report a fatal error with the live config (async failures).
+/// Reads the config without panicking: a frame cut short
+/// ([`WebShellError::FrameFailed`]) may have left it borrowed.
 pub(crate) fn report_fatal(err: &WebShellError) {
-    let config = CONFIG.with(|c| c.borrow().clone());
+    let config = CONFIG.with(|c| c.try_borrow().ok().and_then(|c| c.clone()));
     match config {
         Some(config) => report_fatal_with(&config, err),
         None => report_fatal_with(&WebShellConfig::new(""), err),

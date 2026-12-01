@@ -30,7 +30,8 @@ background:#3a2320;border-color:#7a4a40}}";
 pub type FatalMessageFn = fn(&WebShellError) -> String;
 
 /// App callback run for every fatal error — synchronous start failures, async
-/// GPU/builder failures, and a device loss the shell gave up on. Set with
+/// GPU/builder failures, a device loss the shell gave up on, and a frame cut
+/// short by an exception or trap ([`WebShellError::FrameFailed`]). Set with
 /// [`crate::WebShellConfig::with_on_fatal`].
 #[derive(Clone)]
 pub struct FatalHook(pub(crate) Rc<dyn Fn(&WebShellError)>);
@@ -43,14 +44,17 @@ impl std::fmt::Debug for FatalHook {
 
 /// The text the panel shows (and the console logs) for `err`: the app's
 /// [`FatalMessageFn`] when set, else the error prefixed with the app name
-/// when one is configured, else the bare error.
+/// when one is configured ("could not start", or "stopped" for a frame that
+/// failed while the app ran), else the bare error.
 pub(crate) fn fatal_message(config: &WebShellConfig, err: &WebShellError) -> String {
     if let Some(compose) = config.fatal_message {
         return compose(err);
     }
-    match &config.app_name {
-        Some(name) => format!("{name} could not start: {err}"),
-        None => err.to_string(),
+    match (&config.app_name, err) {
+        // The app was running: it stopped, it did not fail to start.
+        (Some(name), WebShellError::FrameFailed) => format!("{name} stopped: {err}"),
+        (Some(name), _) => format!("{name} could not start: {err}"),
+        (None, _) => err.to_string(),
     }
 }
 
@@ -78,6 +82,14 @@ mod tests {
         let msg = fatal_message(&cfg, &WebShellError::CanvasNotFound("x".into()));
         assert!(msg.starts_with("COLMAP could not start: "), "{msg}");
         assert!(msg.contains("#x"));
+    }
+
+    #[test]
+    fn a_failed_frame_says_the_app_stopped() {
+        let cfg = WebShellConfig::new("c").with_app_name("COLMAP");
+        let msg = fatal_message(&cfg, &WebShellError::FrameFailed);
+        assert!(msg.starts_with("COLMAP stopped: "), "{msg}");
+        assert!(shows_panel(&cfg, &WebShellError::FrameFailed));
     }
 
     #[test]

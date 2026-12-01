@@ -22,6 +22,11 @@
 //!   ticks keep running, a skipped redraw paints as soon as the GPU catches
 //!   up, and a frame whose completion never arrives stops being waited for
 //!   after at most 10 s;
+//! - **a frame that fails stops the page cleanly**: a tick cut short by a
+//!   JavaScript exception or a WebAssembly trap is reported once through the
+//!   fatal path ([`WebShellError::FrameFailed`]) and nothing ticks or touches
+//!   the GPU after it, rather than a later callback panicking on the state the
+//!   cut-short frame left borrowed;
 //! - canvas backing-store sizing (`clientSize × devicePixelRatio`, with the
 //!   scale reduced uniformly when that would exceed the device's texture
 //!   limit) and DPR tracking every tick, woken by a canvas `ResizeObserver`
@@ -122,7 +127,7 @@
 //! `web_sys` are re-exported so an app's versions always match the shell's.
 
 // The crate-internal decision modules (dom_math, pointer, recovery, fatal,
-// frames_in_flight, held_input, event_time, most of policy) are consumed only by the wasm runtime; natively they are
+// frames_in_flight, frame_guard, held_input, event_time, most of policy) are consumed only by the wasm runtime; natively they are
 // exercised by the unit tests alone.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
@@ -137,6 +142,7 @@ mod fatal;
 // Native only: it paints on a headless GPU frame.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod frame_clear_tests;
+mod frame_guard;
 mod frame_schedule;
 mod frames_in_flight;
 mod held_input;
