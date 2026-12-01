@@ -42,8 +42,12 @@
 //!   canvas can't wedge the pointer-idle guard, and `visibilitychange` /
 //!   `pagehide` flush hooks ([`WebShellHost::on_page_hide`]);
 //! - surface-acquire recovery and WebGPU **device-loss** rebuild (backed
-//!   off, then the fatal panel); a lost WebGL2 context is reported as fatal
-//!   rather than rebuilt;
+//!   off, then the fatal panel), for every loss the browser reports, a
+//!   device it destroyed included; a lost WebGL2 context is reported as fatal
+//!   rather than rebuilt. A browser call that throws before its device-lost
+//!   promise has resolved (Safari's `createTexture` refusing a texture once
+//!   its GPU process is gone) panics inside wgpu, which unwraps every such
+//!   call; that frame is reported as [`WebShellError::FrameFailed`];
 //! - `agg_gui::fullscreen`, `agg_gui::tilt` and `agg_gui::gamepad` plumbing;
 //! - optional `localStorage` settings ([`LocalStorageSettings`] +
 //!   [`SettingsAutoSave`]).

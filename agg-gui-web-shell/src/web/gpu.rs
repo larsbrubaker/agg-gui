@@ -294,18 +294,21 @@ async fn request_device(
             "wgpu uncaptured error: {message}"
         )));
     });
+    // Every loss counts, "destroyed" included: the shell never destroys its
+    // own device (wgpu's web device does nothing when dropped), so a device
+    // reported destroyed was destroyed under the page, by the browser giving
+    // up on it or by app code, and is as unusable as one lost for any other
+    // reason. Left installed, every later frame would paint into nothing.
     let lost = Arc::new(AtomicBool::new(false));
     {
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |reason, message| {
-            if reason != wgpu::DeviceLostReason::Destroyed {
-                web_sys::console::warn_1(&JsValue::from_str(&format!(
-                    "agg-gui-web-shell: GPU device lost ({reason:?}): {message}"
-                )));
-                flag.store(true, Ordering::Relaxed);
-                // The tick it wakes starts the rebuild.
-                super::schedule::wake();
-            }
+            web_sys::console::warn_1(&JsValue::from_str(&format!(
+                "agg-gui-web-shell: GPU device lost ({reason:?}): {message}"
+            )));
+            flag.store(true, Ordering::Relaxed);
+            // The tick it wakes starts the rebuild.
+            super::schedule::wake();
         });
     }
     Ok((device, queue, adapter, lost, errors))

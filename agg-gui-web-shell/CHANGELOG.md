@@ -8,6 +8,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.8.2]
+
+### Fixed
+
+- A WebGPU device the browser reports destroyed (`GPUDeviceLostReason` "destroyed") is now
+  rebuilt like any other lost device: the host gets `WebShellHost::on_gpu_rebuilt`, the app is
+  kept, and the page paints again. Before, a destroyed device stayed installed and every later
+  frame painted into nothing. The shell never destroys its own device, so every loss it hears of
+  happened under the page.
+- Still uncatchable: a browser that throws from a GPU call (Safari's `GPUDevice.createTexture:
+  Unable to create texture`, seen once its GPU process is gone) before its device-lost promise
+  has resolved. wgpu's WebGPU backend unwraps every such call, so the frame panics; the shell
+  reports it once as `WebShellError::FrameFailed` and stops, and the user is asked to reload.
+
 ## [0.8.1]
 
 ### Fixed
