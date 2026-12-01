@@ -415,6 +415,14 @@ impl TextField {
     /// Replace the text programmatically (C# agg-sharp's `Text` setter):
     /// new text puts the caret at its start and shows its beginning; setting
     /// the text the field already holds leaves caret and selection alone.
+    ///
+    /// Text the owner writes is text the owner holds, so new text is also the
+    /// baseline `on_edit_complete` measures against (as
+    /// [`mark_text_committed`](Self::mark_text_committed) makes it): Enter or
+    /// focus loss fires only for what the user changes after the write, and
+    /// typing back the text the field was focused on is a change. Writing
+    /// the text the field already holds moves nothing, so an owner echoing
+    /// the user's own uncommitted text back does not swallow the commit.
     pub fn set_text(&mut self, s: impl Into<String>) {
         let t = s.into();
         let mut st = self.edit.borrow_mut();
@@ -423,6 +431,7 @@ impl TextField {
             st.cursor = 0;
             st.anchor = 0;
             self.scroll_x = 0.0;
+            self.text_on_focus.clone_from(&t);
         }
         drop(st);
         if let Some(cell) = &self.text_cell {

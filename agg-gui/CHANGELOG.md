@@ -8,6 +8,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.10]
+
+### Fixed
+
+- Text the owner writes into a `TextField` (`set_text`, a text-cell write the field takes up,
+  a `with_key_intercept` rewrite) is now the baseline `on_edit_complete` measures against, as
+  `mark_text_committed` makes it. Before, the baseline stayed the text the field was focused on,
+  so typing that text back after an owner's write committed nothing: from 20, an owner's Up step
+  to 21, then typing 20 and Enter left the owner at 21 while the box read 20. Enter or focus loss
+  after an owner's write with nothing typed since now commits nothing (the owner holds that
+  text). Writing the text the field already holds moves nothing, so an owner echoing the user's
+  uncommitted text back keeps the commit.
+- Ctrl+Z / Ctrl+Y with nothing to undo or redo no longer call `on_change`.
+
 ## [0.7.9]
 
 ### Changed

@@ -376,10 +376,9 @@ fn rust_only_select_all_selects_the_whole_refilled_value() {
     assert_eq!(edit.text(), "7");
 }
 
-/// An owner that steps the box itself (stepping off, the field's key interceptor writing its text
-/// cell) gets the same spinner result as the box's own stepping: from 20, Up then 5 reads "5".
-#[test]
-fn rust_only_an_owner_step_through_the_key_intercept_selects_the_value() {
+/// A box at 20 whose owner steps it (stepping off, the field's key interceptor writing its text
+/// cell, as an owner that commits each step to its own model does), laid out and focused.
+fn owner_stepped_edit() -> NumberEdit {
     let cell = Rc::new(RefCell::new(String::from("20")));
     let mut edit = NumberEdit::new(
         font(),
@@ -408,10 +407,31 @@ fn rust_only_an_owner_step_through_the_key_intercept_selects_the_value() {
     });
     edit.layout(Size::new(200.0, 32.0));
     send(&mut edit, &Event::FocusGained);
+    edit
+}
+
+/// An owner that steps the box itself gets the same spinner result as the box's own stepping:
+/// from 20, Up then 5 reads "5".
+#[test]
+fn rust_only_an_owner_step_through_the_key_intercept_selects_the_value() {
+    let mut edit = owner_stepped_edit();
     key(&mut edit, Key::ArrowUp);
     edit.layout(Size::new(200.0, 32.0));
     assert_eq!(edit.text(), "21");
     assert_eq!(edit.text_field().expect("field").selection(), "21");
     type_text(&mut edit, "5");
     assert_eq!(edit.text(), "5", "the digit replaces the stepped value");
+}
+
+/// The owner's step took the value to 21, so typing 20 back and pressing Enter commits 20: the box
+/// does not mistake the text it was focused on for nothing changed.
+#[test]
+fn rust_only_typing_the_focus_value_back_after_an_owner_step_commits_it() {
+    let (mut edit, commits) = record_commits(owner_stepped_edit());
+    key(&mut edit, Key::ArrowUp);
+    edit.layout(Size::new(200.0, 32.0));
+    type_text(&mut edit, "20");
+    key(&mut edit, Key::Enter);
+    let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
+    assert_eq!(values, vec![20.0]);
 }

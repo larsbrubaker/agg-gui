@@ -190,4 +190,21 @@ mod tests {
         field.on_event(&Event::FocusLost);
         assert_eq!(*commits.borrow(), 0);
     }
+
+    /// An owner that writes back the very text the user typed (echoing its
+    /// own copy) has not taken that text: leaving the field still commits it.
+    #[test]
+    fn rust_only_an_owner_echoing_the_typed_text_keeps_the_commit() {
+        let commits = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&commits);
+        let mut field = TextField::new(Arc::new(Font::from_slice(FONT_BYTES).expect("font")))
+            .with_text("20")
+            .on_edit_complete(move |t| sink.borrow_mut().push(t.to_string()));
+        field.on_event(&Event::FocusGained);
+        typed(&mut field, '5');
+        assert_eq!(field.text(), "205", "the caret starts at the end");
+        field.set_text(field.text());
+        field.on_event(&Event::FocusLost);
+        assert_eq!(*commits.borrow(), vec!["205".to_string()]);
+    }
 }

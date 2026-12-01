@@ -55,8 +55,10 @@ impl TextField {
             // selection set here is on the text the user sees; that layout
             // then finds the cell matching and leaves the selection alone.
             // The sync goes through `set_text`, which re-seats the caret and
-            // scroll on the new text and drops the undo history and the
-            // pending typing run, as any outside write of the text does.
+            // scroll on the new text, drops the undo history and the pending
+            // typing run, and makes the new text the edit-complete baseline,
+            // as any owner write of the text does: the owner holds it, so
+            // only what the user types after it is an edit to commit.
             self.sync_from_text_cell();
             if self.text() != before {
                 self.select_all();
@@ -317,6 +319,42 @@ mod tests {
         assert!(key(&mut f, Key::Char('5'), Modifiers::default()).is_consumed());
         assert_eq!(f.text(), "5", "the digit replaces the stepped value");
         assert_eq!(*cell.borrow(), "5");
+    }
+
+    /// `stepping_field` stepping "20" to "21", recording what edit-complete
+    /// reports.
+    fn stepped_field_recording_commits() -> (TextField, Rc<RefCell<Vec<String>>>) {
+        let cell = Rc::new(RefCell::new(String::from("20")));
+        let commits = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&commits);
+        let f = stepping_field(&cell, |t| *t = "21".into())
+            .on_edit_complete(move |t| sink.borrow_mut().push(t.to_string()));
+        (f, commits)
+    }
+
+    /// The owner holds the stepped "21", so typing back the text the field
+    /// was focused on ("20") is a change to commit, not a return to nothing.
+    #[test]
+    fn typing_the_focus_text_back_after_an_intercept_rewrite_commits_it() {
+        let (mut f, commits) = stepped_field_recording_commits();
+        key(&mut f, Key::ArrowUp, Modifiers::default());
+        for c in ['2', '0'] {
+            key(&mut f, Key::Char(c), Modifiers::default());
+        }
+        assert_eq!(f.text(), "20");
+        key(&mut f, Key::Enter, Modifiers::default());
+        assert_eq!(*commits.borrow(), vec!["20".to_string()]);
+    }
+
+    /// Text the owner wrote is what it holds: Enter or leaving the field with
+    /// nothing typed since commits nothing.
+    #[test]
+    fn an_intercept_rewrite_alone_is_not_an_edit_to_commit() {
+        let (mut f, commits) = stepped_field_recording_commits();
+        key(&mut f, Key::ArrowUp, Modifiers::default());
+        key(&mut f, Key::Enter, Modifiers::default());
+        f.on_event(&Event::FocusLost);
+        assert!(commits.borrow().is_empty(), "got {:?}", commits.borrow());
     }
 
     /// An interceptor that uses a key up without changing the text (a value
