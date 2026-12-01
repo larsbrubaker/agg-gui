@@ -11,8 +11,27 @@
 //! Run as the crate's library browser tests are (`src/web/frame_wasm_tests.rs`'s
 //! header): `cargo test --target wasm32-unknown-unknown -p agg-gui-web-shell
 //! --test device_destroyed` with the test runner and a matching chromedriver.
-//! Needs a browser with WebGPU: without one `start` reports
-//! `WebGpuUnavailable` and the test fails on the first frame it waits for.
+//!
+//! Needs a browser with WebGPU. Headless Chrome has none unless it is started
+//! with `--headless=new --enable-unsafe-webgpu`, passed through a capabilities
+//! file named by `WASM_BINDGEN_TEST_WEBDRIVER_JSON`; without them `start`
+//! reports `WebGpuUnavailable` and the test fails waiting for its first frame,
+//! which is the browser's setup, not a shell bug. The recipe it passes with:
+//! Chrome for Testing 156, chromedriver 156 and wasm-bindgen-test-runner
+//! 0.2.130 (matching the lockfile's wasm-bindgen), with
+//!
+//! ```text
+//! CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=<path>/wasm-bindgen-test-runner
+//! CHROMEDRIVER=<path>/chromedriver
+//! WASM_BINDGEN_TEST_WEBDRIVER_JSON=<path>/webdriver.json
+//! ```
+//!
+//! and `webdriver.json` holding
+//!
+//! ```text
+//! {"goog:chromeOptions":{"binary":"<path to Chrome for Testing 156>",
+//!   "args":["--headless=new","--enable-unsafe-webgpu"]}}
+//! ```
 
 #![cfg(target_arch = "wasm32")]
 
