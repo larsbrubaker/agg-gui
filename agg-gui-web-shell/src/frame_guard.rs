@@ -16,11 +16,14 @@
 //! microtask whose only job is [`FrameGuard::settle`]. A microtask runs only
 //! once the JavaScript call stack is empty, after the animation-frame or
 //! message callback has returned or thrown, never inside it, so a settle that
-//! still finds the run unfinished knows it did not finish. The next `begin`
-//! finds it as well, for a page where no microtask could be queued. Whichever
-//! finds it first reports it, and from then on no tick runs and nothing
-//! touches the GPU: after a trap, the less Rust runs in the instance the
-//! better.
+//! still finds the run unfinished knows it did not finish. Should the check
+//! not have been queued, a later `begin` finds it instead, but only a run
+//! that was already on its way (an animation frame or work run requested
+//! before the failure, a deadline timer): the scheduler's "in a tick" flag
+//! stays set by the cut-short tick, so no wake asks for a new frame.
+//! Whichever finds it first reports it, and from then on no tick runs and
+//! nothing touches the GPU: after a trap, the less Rust runs in the instance
+//! the better.
 //!
 //! A run that is merely in progress is not a failure. wgpu's WebGL2 backend
 //! runs `on_submitted_work_done` callbacks inside `queue.submit`, so a

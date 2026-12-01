@@ -40,7 +40,11 @@ pub(super) fn install(canvas: &web_sys::HtmlCanvasElement) {
 }
 
 fn observe_canvas_size(canvas: &web_sys::HtmlCanvasElement) {
-    let cb = Closure::<dyn FnMut()>::new(mark_dirty);
+    let cb = Closure::<dyn FnMut()>::new(|| {
+        if super::frame_run::running() {
+            mark_dirty();
+        }
+    });
     match web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
         Ok(observer) => {
             observer.observe(canvas);
@@ -72,6 +76,9 @@ fn watch_device_pixel_ratio() {
     let on_change = Closure::once_into_js(move || {
         // The old query would fire again if the ratio came back to it.
         watched.set_onchange(None);
+        if !super::frame_run::running() {
+            return;
+        }
         mark_dirty();
         watch_device_pixel_ratio();
     });

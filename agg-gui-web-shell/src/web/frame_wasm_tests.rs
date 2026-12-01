@@ -1,0 +1,143 @@
+//! Browser-runtime tests of the frame loop's failed-frame handling, through
+//! the production wiring in `frame.rs` and `frame_run.rs`: a run that throws
+//! partway, leaving the GPU state and the canvas cursor borrowed as a trap
+//! does, is reported once by the microtask queued as it began; afterwards no
+//! run runs, no listener runs, and a GPU completion, the report probe and a
+//! cursor sync all return without panicking.
+//!
+//! wasm32 only (`#[wasm_bindgen_test]`). The crate's library tests run in a
+//! browser (`viewport_fit`'s test configures it): `wasm-pack test --headless
+//! --chrome agg-gui-web-shell --lib`, or `cargo test --target
+//! wasm32-unknown-unknown -p agg-gui-web-shell --lib` with
+//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER` set to `wasm-bindgen-test-runner`
+//! and `CHROMEDRIVER` to a chromedriver matching the Chrome it drives. The
+//! failure leaves the page stopped for good, so it is one test, in order.
+
+use std::cell::Cell;
+
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_test::wasm_bindgen_test;
+
+use super::super::frame_run::{running, stopped};
+use super::super::input::add_listener;
+use super::super::{sync_cursor, CONFIG, CURSOR};
+use super::*;
+use crate::config::WebShellConfig;
+
+thread_local! {
+    static FATAL_REPORTS: Cell<u32> = const { Cell::new(0) };
+    static FRAME_FAILED_REPORTS: Cell<u32> = const { Cell::new(0) };
+    static RUNS: Cell<u32> = const { Cell::new(0) };
+    static LISTENER_CALLS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The fatal path counts its reports; no panel (there is no document).
+fn install_counting_config() {
+    let config = WebShellConfig::new("c")
+        .with_fatal_panel(false)
+        .with_on_fatal(|err| {
+            FATAL_REPORTS.with(|c| c.set(c.get() + 1));
+            if matches!(err, WebShellError::FrameFailed) {
+                FRAME_FAILED_REPORTS.with(|c| c.set(c.get() + 1));
+            }
+        });
+    CONFIG.with(|c| *c.borrow_mut() = Some(config));
+}
+
+/// Calls `f` from JavaScript, so an exception it throws is caught there, as
+/// the browser catches one thrown out of an animation-frame callback.
+fn call_from_js(f: impl FnMut() + 'static) -> Result<JsValue, JsValue> {
+    let callback = Closure::<dyn FnMut()>::new(f);
+    let function: &js_sys::Function = callback.as_ref().unchecked_ref();
+    function.call0(&JsValue::NULL)
+}
+
+/// Lets the microtasks queued so far run.
+async fn drain_microtasks() {
+    wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::NULL))
+        .await
+        .expect("a resolved promise");
+}
+
+fn count_run() -> NextTick {
+    RUNS.with(|r| r.set(r.get() + 1));
+    NextTick::Sleep
+}
+
+#[wasm_bindgen_test]
+async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
+    install_counting_config();
+    let target = web_sys::EventTarget::new().expect("EventTarget");
+    add_listener(&target, "probe", |_: web_sys::Event| {
+        LISTENER_CALLS.with(|c| c.set(c.get() + 1));
+    });
+    let event = web_sys::Event::new("probe").expect("Event");
+
+    // A run that finishes is no failure.
+    assert_eq!(guarded(count_run), NextTick::Sleep);
+    drain_microtasks().await;
+    assert_eq!(RUNS.with(Cell::get), 1);
+    assert_eq!(FATAL_REPORTS.with(Cell::get), 0);
+    assert!(running());
+    target.dispatch_event(&event).expect("dispatch");
+    assert_eq!(
+        LISTENER_CALLS.with(Cell::get),
+        1,
+        "listeners run while the page runs"
+    );
+
+    // A frame submitted before the failure, whose completion comes after it.
+    let ticket = IN_FLIGHT.with(|f| {
+        let mut f = f.borrow_mut();
+        f.reset();
+        f.enable_report_probes(true);
+        f.submitted(web_time::Instant::now())
+    });
+
+    // A run that throws partway, holding the GPU state and the cursor as
+    // `paint` and the tick's cursor refresh do: a JavaScript exception (or a
+    // trap) skips the destructors, so both stay borrowed for good.
+    let thrown = call_from_js(|| {
+        guarded(|| {
+            GPU.with(|g| std::mem::forget(g.borrow_mut()));
+            CURSOR.with(|c| std::mem::forget(c.borrow_mut()));
+            wasm_bindgen::throw_str("a frame threw partway")
+        });
+    });
+    assert!(thrown.is_err(), "the run threw");
+    assert_eq!(
+        FATAL_REPORTS.with(Cell::get),
+        0,
+        "found after the callback, not in it"
+    );
+
+    drain_microtasks().await;
+    assert_eq!(FATAL_REPORTS.with(Cell::get), 1, "reported once");
+    assert_eq!(FRAME_FAILED_REPORTS.with(Cell::get), 1, "as a failed frame");
+    assert!(stopped());
+
+    // Nothing runs again, and nothing reports again.
+    assert_eq!(guarded(count_run), NextTick::Sleep);
+    drain_microtasks().await;
+    assert_eq!(RUNS.with(Cell::get), 1, "no run after a failed one");
+    assert_eq!(FATAL_REPORTS.with(Cell::get), 1);
+
+    // Late callbacks do nothing and never panic on the borrowed state.
+    frame_finished(ticket);
+    assert_eq!(
+        IN_FLIGHT.with(|f| f.borrow().in_flight()),
+        1,
+        "a completion after a failed frame changes nothing"
+    );
+    send_report_probe();
+    target.dispatch_event(&event).expect("dispatch");
+    assert_eq!(
+        LISTENER_CALLS.with(Cell::get),
+        1,
+        "listeners do nothing once stopped"
+    );
+    let not_a_canvas: web_sys::HtmlCanvasElement = js_sys::Object::new().unchecked_into();
+    sync_cursor(&not_a_canvas);
+    assert_eq!(FATAL_REPORTS.with(Cell::get), 1);
+}

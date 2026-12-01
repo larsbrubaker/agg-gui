@@ -39,7 +39,7 @@ pub(super) fn touch_up(pointer_id: i32) {
 }
 
 fn listen(target: &web_sys::EventTarget, event: &str, f: impl FnMut(web_sys::Event) + 'static) {
-    let cb = Closure::<dyn FnMut(web_sys::Event)>::new(f);
+    let cb = Closure::<dyn FnMut(web_sys::Event)>::new(super::input::while_running(f));
     if target
         .add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())
         .is_ok()

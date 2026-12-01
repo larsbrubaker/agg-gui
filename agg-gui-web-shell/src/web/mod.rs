@@ -6,6 +6,8 @@
 //!   device-loss rebuild;
 //! - [`frame`] — one tick of the frame loop: sizing, the paint decision,
 //!   one painted frame, and the end-of-tick decision to run on or sleep;
+//! - [`frame_run`] — the bracket around each tick and work run that stops
+//!   the page cleanly once one fails, and that every listener asks first;
 //! - [`schedule`] — the `requestAnimationFrame` callback, the deadline timer,
 //!   the work runs between frames and [`request_tick`]: the loop sleeps while
 //!   nothing needs a frame;
@@ -45,6 +47,7 @@ use crate::policy::FirstPaintGate;
 
 mod file_drop;
 mod frame;
+mod frame_run;
 mod gpu;
 mod haptics;
 mod ime;
@@ -104,9 +107,11 @@ fn write_cursor(canvas: &web_sys::HtmlCanvasElement, icon: Option<agg_gui::Curso
 }
 
 /// After an input event or a paint: show the current cursor on the canvas
-/// if it changed.
+/// if it changed. Skipped while the cursor is borrowed: a tick holds it
+/// across the app's cursor refresh, and a tick cut short leaves it held.
 fn sync_cursor(canvas: &web_sys::HtmlCanvasElement) {
-    write_cursor(canvas, CURSOR.with(|c| c.borrow_mut().after_input()));
+    let icon = CURSOR.with(|c| c.try_borrow_mut().ok().and_then(|mut c| c.after_input()));
+    write_cursor(canvas, icon);
 }
 
 /// Request a repaint on the next animation frame (waking the loop if it is

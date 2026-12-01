@@ -22,6 +22,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   frames).
 - GPU completions and that check borrow nothing they cannot get, so a completion arriving while a
   frame holds the GPU state (wgpu's WebGL2 backend runs them inside `queue.submit`) can never panic.
+- After a failed frame the shell's DOM listeners (pointer, wheel, touch, keys, IME, file drop,
+  resize, visibility, device tilt) do nothing, and keys stay with the page, so a pointer move over
+  a canvas the app left on screen (with the fatal panel turned off) no longer panics on the cursor
+  the failed frame held.
 
 ## [0.8.0]
 

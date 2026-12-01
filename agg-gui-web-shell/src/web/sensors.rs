@@ -39,6 +39,9 @@ fn install_tilt_listener() {
     };
     let cb = Closure::<dyn FnMut(web_sys::DeviceOrientationEvent)>::new(
         |e: web_sys::DeviceOrientationEvent| {
+            if !super::frame_run::running() {
+                return;
+            }
             let (Some(beta), Some(gamma)) = (e.beta(), e.gamma()) else {
                 return;
             };

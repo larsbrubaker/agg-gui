@@ -54,7 +54,10 @@ pub(super) fn install_keyboard(canvas: &web_sys::HtmlCanvasElement, needs_focus:
         let _ = canvas.set_attribute("tabindex", tabindex);
     }
     let canvas = canvas.clone();
-    let belongs = move || keyboard_belongs_to_app(needs_focus, page_focus(&canvas));
+    // After a failed frame no key belongs to the app: the page keeps them.
+    let belongs = move || {
+        super::frame_run::running() && keyboard_belongs_to_app(needs_focus, page_focus(&canvas))
+    };
     agg_gui::web_adapter::install_keyboard_listeners_while(belongs, |key, mods, pressed| {
         let modifiers = Some(mods);
         // A typed character the app now owns; the hidden IME input's `input`
@@ -103,6 +106,16 @@ fn take_focus_on_press(canvas: &web_sys::HtmlCanvasElement) {
     let _ = canvas.focus_with_options(&options);
 }
 
+/// `handler`, run only while the page runs ([`super::frame_run::running`]):
+/// after a failed frame the cells it would borrow may stay borrowed.
+pub(super) fn while_running<E>(mut handler: impl FnMut(E)) -> impl FnMut(E) {
+    move |event| {
+        if super::frame_run::running() {
+            handler(event);
+        }
+    }
+}
+
 pub(super) fn add_listener<E>(
     target: &web_sys::EventTarget,
     event: &str,
@@ -110,7 +123,7 @@ pub(super) fn add_listener<E>(
 ) where
     E: wasm_bindgen::convert::FromWasmAbi + 'static,
 {
-    let cb = Closure::<dyn FnMut(E)>::new(handler);
+    let cb = Closure::<dyn FnMut(E)>::new(while_running(handler));
     if target
         .add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())
         .is_ok()
@@ -131,7 +144,7 @@ fn add_cancelling_listener<E>(
 ) where
     E: wasm_bindgen::convert::FromWasmAbi + 'static,
 {
-    let cb = Closure::<dyn FnMut(E)>::new(handler);
+    let cb = Closure::<dyn FnMut(E)>::new(while_running(handler));
     let options = web_sys::AddEventListenerOptions::new();
     options.set_passive(false);
     if target
