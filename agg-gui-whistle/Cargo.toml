@@ -12,7 +12,7 @@
 #   module can't use; see that crate).
 [package]
 name = "agg-gui-whistle"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 # agg-rust (through agg-gui) requires 1.88.
 rust-version = "1.88"
@@ -109,6 +109,10 @@ web-sys = { version = "0.3.82", features = [
     "SubtleCrypto",
     "Performance",
 ] }
+
+# The browser tests of the web host's promises (`src/web/mic_wasm_tests.rs`).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
 
 # No unsafe code in this crate: the compiler refuses it. The workspace's
 # rule on unsafe is in agg-os (its src/lib.rs).

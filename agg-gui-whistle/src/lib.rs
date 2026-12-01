@@ -65,7 +65,9 @@
 //!   the model and its stream, answering them (web worker and native thread
 //!   alike); `resample.rs`: the device's audio to the model's 16 kHz, one
 //!   whistle `StreamResampler` per session; `text_map.rs`: stream updates to the keyboard's committed and
-//!   pending text; `model_check.rs`: the model's size and checksum.
+//!   pending text; `model_check.rs`: the model's size and checksum;
+//!   `settle.rs`: a rejection handler on every promise the web code starts
+//!   and doesn't await, so none reaches the page as an unhandled rejection.
 //! - `machine.rs`: the provider's state machine, shared by both hosts;
 //!   `dictation.rs`: the public [`Dictation`] over it; `provider.rs`: the
 //!   keyboard's `VoiceInput` over that.
@@ -111,6 +113,8 @@ mod provider;
     all(feature = "provider", not(target_arch = "wasm32"))
 ))]
 mod resample;
+#[cfg(all(target_arch = "wasm32", any(feature = "provider", feature = "worker")))]
+mod settle;
 #[cfg(feature = "provider")]
 mod text_map;
 #[cfg(all(feature = "provider", target_arch = "wasm32"))]

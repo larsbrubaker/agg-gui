@@ -206,7 +206,7 @@ async fn download(
             .dyn_into()
             .map_err(|_| fail(format!("{url}: bad chunk")))?;
         if bytes.len() + value.length() as usize > expected {
-            let _ = reader.cancel();
+            crate::settle::settle_quietly("cancelling the model download", Ok(reader.cancel()));
             return Err(Failed::TooLarge(format!(
                 "{url} is larger than whistle.cact"
             )));

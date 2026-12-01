@@ -42,7 +42,10 @@
 //! they are dropped, closes the worklet's port, stops the tracks and closes
 //! the context ([`Mic`]'s and [`Live`]'s `Drop`); a stop drains the capture
 //! node first (`drain.rs`), so the audio it already holds reaches the
-//! engine.
+//! engine. A session can end while the tap's resume is pending or after
+//! its context closed: the resumes and closes nothing awaits settle through
+//! `settle.rs`, so neither leaves the page an unhandled rejection
+//! (`mic_wasm_tests.rs`).
 //!
 //! A microphone that goes away while it is wired (unplugged, switched off,
 //! its permission revoked) ends its tracks, which fire `ended` (a track the
@@ -77,6 +80,7 @@ use super::{ask, dispatch, drain, post, worklet_module, Shared};
 use crate::machine::MicError;
 use crate::processor_clock::ProcessorClock;
 use crate::protocol::ToWorker;
+use crate::settle;
 
 /// Audio per push, in seconds.
 const CHUNK_SECONDS: f64 = 0.25;
@@ -109,7 +113,7 @@ impl Drop for Mic {
     fn drop(&mut self) {
         // The graph and the tracks first, then the context they ran in.
         drop(self.live.take());
-        let _ = self.ctx.close();
+        close_context(&self.ctx);
     }
 }
 
@@ -261,19 +265,36 @@ fn model_rate_context() -> Option<AudioContext> {
     new_context(Some(MODEL_RATE)).or_else(|| new_context(None))
 }
 
+/// The session's context, made and started inside the user's tap (the only
+/// place a page may start audio). Its resume may still be pending when the
+/// session ends and closes it.
+fn tap_context() -> Option<AudioContext> {
+    let ctx = model_rate_context()?;
+    settle::settle_quietly("starting the microphone's audio", ctx.resume());
+    Some(ctx)
+}
+
+/// Close `ctx`, unawaited: it may still be resuming, or already closed
+/// (`settle.rs`).
+fn close_context(ctx: &AudioContext) {
+    settle::settle_quietly("closing the microphone's audio", ctx.close());
+}
+
 /// Open the microphone for `session` (the machine's `OpenMic`).
 pub(crate) fn open(shared: &Rc<Shared>, session: u32) {
     let old = shared.mic.borrow_mut().take();
     drop(old);
-    let Some(ctx) = model_rate_context() else {
-        report_failure(shared, session, MicError::Unsupported);
-        return;
-    };
     // Inside the user's tap: allowed to start. The capture module's load
     // starts here too (`worklet_module.rs`), and the microphone request
     // with the session's task below (`connect`).
-    let _ = ctx.resume();
+    let Some(ctx) = tap_context() else {
+        report_failure(shared, session, MicError::Unsupported);
+        return;
+    };
     let module = worklet_module::start(&ctx, shared);
+    // `connect` reports its failure where it waits for it, but may end
+    // before that (a denial, a cancel during the prompt).
+    settle::mark_handled(&module);
     let chunker = Rc::new(RefCell::new(Chunker {
         shared: Rc::downgrade(shared),
         session,
@@ -412,7 +433,8 @@ async fn runs(ctx: &AudioContext) -> bool {
             let _ =
                 window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, RESUME_MS);
         });
-        // A rejected resume is a context that doesn't run.
+        // A rejected resume is a context that doesn't run. The race handles
+        // the resume's rejection even after the timeout wins it.
         let _ = JsFuture::from(Promise::race(&Array::of2(&resume, &timeout))).await;
     }
     ctx.state() == AudioContextState::Running
@@ -479,9 +501,9 @@ async fn connect(
                 stop_tracks(&stream);
                 return Err(MicError::Unsupported);
             };
-            let _ = device_rate.resume();
+            settle::settle_quietly("starting the microphone's audio", device_rate.resume());
             if let Some(mic) = shared.mic.borrow_mut().as_mut() {
-                let _ = mic.ctx.close();
+                close_context(&mic.ctx);
                 mic.ctx = device_rate.clone();
                 let mut chunker = mic.chunker.borrow_mut();
                 chunker.rate = device_rate.sample_rate() as u32;
@@ -719,3 +741,7 @@ pub(crate) fn close(shared: &Rc<Shared>, session: u32, flush: bool) {
     }
     drop(mic);
 }
+
+#[cfg(test)]
+#[path = "mic_wasm_tests.rs"]
+mod wasm_tests;
