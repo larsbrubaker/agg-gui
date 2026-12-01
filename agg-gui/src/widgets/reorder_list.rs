@@ -143,9 +143,9 @@ pub struct ReorderList {
     settling: bool,
     /// When the last slide step ran.
     last_slide: Option<Instant>,
-    /// The row a key on its way through the list is going to
-    /// (`Widget::preview_event`).
-    key_row: Cell<Option<usize>>,
+    /// The row a key on its way through the list is going to, with the
+    /// serial of that key's dispatch (`Widget::preview_event`).
+    key_row: Cell<Option<(usize, u64)>>,
 }
 
 impl ReorderList {
@@ -402,9 +402,17 @@ impl Widget for ReorderList {
         // Rows are placed at the list's width before the parent sets it.
         self.bounds.width = width;
         self.bounds.height = cursor;
-        // A drag whose row went away (the caller rebuilt the rows) ends.
-        if self.drag.is_some_and(|d| d.from >= self.children.len()) {
-            self.cancel_drag();
+        // A drag whose row went away (the caller rebuilt the rows) ends; one
+        // whose row is still there lands among the rows measured now.
+        if let Some(mut d) = self.drag {
+            if d.from >= self.children.len() {
+                self.cancel_drag();
+            } else {
+                let max_top = (cursor - self.heights[d.from]).max(0.0);
+                d.lifted_top = d.lifted_top.clamp(0.0, max_top);
+                d.target = landing_index(&self.heights, self.gap, d.from, d.lifted_top);
+                self.drag = Some(d);
+            }
         }
         self.slide_rows();
         Size::new(width, cursor)

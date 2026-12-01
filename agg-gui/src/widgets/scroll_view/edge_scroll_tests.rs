@@ -284,3 +284,107 @@ fn only_the_innermost_view_that_can_scroll_takes_it() {
     assert_eq!(outer_offset.get(), 0.0, "the outer view left it alone");
     app.on_mouse_up(50.0, 98.0, MouseButton::Left, Modifiers::default());
 }
+
+/// Two children side by side, each filling half the width.
+struct Side {
+    bounds: Rect,
+    children: Vec<Box<dyn Widget>>,
+}
+
+impl Widget for Side {
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, b: Rect) {
+        self.bounds = b;
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        &mut self.children
+    }
+    fn layout(&mut self, available: Size) -> Size {
+        let half = available.width / 2.0;
+        for (i, c) in self.children.iter_mut().enumerate() {
+            c.layout(Size::new(half, available.height));
+            c.set_bounds(Rect::new(half * i as f64, 0.0, half, available.height));
+        }
+        available
+    }
+    fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, _event: &Event) -> EventResult {
+        EventResult::Ignored
+    }
+}
+
+/// An app of `left` and `right` side by side, laid out at `W x H`.
+fn side_by_side(left: Box<dyn Widget>, right: Box<dyn Widget>) -> App {
+    end_edge_scroll();
+    crate::set_device_scale(1.0);
+    crate::ux_scale::set_ux_scale(1.0);
+    let mut app = App::new(Box::new(Side {
+        bounds: Rect::default(),
+        children: vec![left, right],
+    }));
+    app.layout(Size::new(W, H));
+    app
+}
+
+/// The pointer rests in `(hover_x, hover_y)`, then a drag starts at the
+/// middle of the right half and is held there for ten frames.
+fn hover_then_drag_on_the_right(app: &mut App, hover: (f64, f64)) {
+    app.on_mouse_move(hover.0, hover.1);
+    app.on_mouse_move(150.0, 50.0);
+    app.on_mouse_down(150.0, 50.0, MouseButton::Left, Modifiers::default());
+    app.on_mouse_move(150.0, 52.0);
+    for _ in 0..10 {
+        crate::clock::advance(FRAME);
+        app.layout(Size::new(W, H));
+        app.paint(&mut PaintRecorder::new());
+    }
+}
+
+#[test]
+fn a_sideways_view_the_pointer_left_does_not_scroll_for_a_drag_beside_it() {
+    let _clock = crate::clock::scoped_virtual(None);
+    let quiet = Rc::new(Heard::default());
+    let heard = Rc::new(Heard::default());
+    // Scrolled partway, so a stray scroll either way shows.
+    let sideways = Rc::new(Cell::new(500.0));
+    let page = Rc::new(Cell::new(0.0));
+    let left = ScrollView::new(probe(false, &quiet))
+        .horizontal(true)
+        .vertical(false)
+        .with_h_offset_cell(Rc::clone(&sideways));
+    let right = ScrollView::new(probe(true, &heard)).with_offset_cell(Rc::clone(&page));
+    let mut app = side_by_side(Box::new(left), Box::new(right));
+    // Last seen inside the sideways view's right-edge zone.
+    hover_then_drag_on_the_right(&mut app, (95.0, 50.0));
+    assert_eq!(
+        sideways.get(),
+        500.0,
+        "the view off the drag's path stays put"
+    );
+    assert_eq!(page.get(), 0.0, "the drag rests mid-page");
+    app.on_mouse_up(150.0, 52.0, MouseButton::Left, Modifiers::default());
+}
+
+#[test]
+fn a_view_the_pointer_left_does_not_scroll_for_a_drag_in_no_view() {
+    let _clock = crate::clock::scoped_virtual(None);
+    let quiet = Rc::new(Heard::default());
+    let heard = Rc::new(Heard::default());
+    // Scrolled partway, so a stray scroll either way shows.
+    let offset = Rc::new(Cell::new(300.0));
+    let left = ScrollView::new(probe(false, &quiet)).with_offset_cell(Rc::clone(&offset));
+    let mut app = side_by_side(Box::new(left), probe(true, &heard));
+    // Last seen inside the view's bottom-edge zone.
+    hover_then_drag_on_the_right(&mut app, (50.0, 95.0));
+    assert_eq!(
+        offset.get(),
+        300.0,
+        "the view off the drag's path stays put"
+    );
+    app.on_mouse_up(150.0, 52.0, MouseButton::Left, Modifiers::default());
+}

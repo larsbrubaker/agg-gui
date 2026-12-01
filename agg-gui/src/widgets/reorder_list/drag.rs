@@ -23,7 +23,11 @@ impl ReorderList {
     /// take the moves and release of a press the list holds.
     pub(super) fn preview(&mut self, event: &Event) -> EventResult {
         if matches!(event, Event::KeyDown { .. }) {
-            self.key_row.set(crate::widget::previewed_child());
+            // Tagged with this dispatch, so a key a row's control consumes
+            // cannot leave its row behind for a later key.
+            let serial = crate::widget::event_root::dispatch_serial();
+            self.key_row
+                .set(crate::widget::previewed_child().zip(serial));
         }
         if self.press.is_none() && self.drag.is_none() {
             return EventResult::Ignored;
@@ -59,7 +63,11 @@ impl ReorderList {
                 EventResult::Consumed
             }
             Event::KeyDown { key, modifiers } => {
-                let row = self.key_row.take();
+                let row = self
+                    .key_row
+                    .take()
+                    .filter(|&(_, s)| Some(s) == crate::widget::event_root::dispatch_serial())
+                    .map(|(row, _)| row);
                 if *key == Key::Escape && (self.drag.is_some() || self.press.is_some()) {
                     self.cancel_drag();
                     return EventResult::Consumed;
@@ -234,10 +242,11 @@ impl ReorderList {
         self.settling = true;
         crate::animation::request_layout();
         let (from, to) = (drag.from, drag.target);
-        if from == to || from >= self.children.len() {
+        // Rows the caller removed since the last layout can leave either
+        // index past the end: the drop then puts nothing anywhere.
+        if from == to || !self.move_child(from, to) {
             return;
         }
-        self.move_child(from, to);
         if let Some(cb) = self.on_reorder.as_mut() {
             cb(from, to);
         }
@@ -256,7 +265,9 @@ impl ReorderList {
 
     /// Alt+Up / Alt+Down: move row `from` to `to` (a neighbour).
     fn key_move(&mut self, from: usize, to: usize) -> EventResult {
-        self.move_child(from, to);
+        if !self.move_child(from, to) {
+            return EventResult::Ignored;
+        }
         self.settling = true;
         crate::animation::request_layout();
         if let Some(cb) = self.on_reorder.as_mut() {
@@ -267,7 +278,12 @@ impl ReorderList {
 
     /// Remove the child at `from` and insert it at `to`, with its measured
     /// height and top, so the rows keep their sizes until the next layout.
-    fn move_child(&mut self, from: usize, to: usize) {
+    /// `false` (and nothing moves) when either index is past the end.
+    fn move_child(&mut self, from: usize, to: usize) -> bool {
+        let len = self.children.len();
+        if from >= len || to >= len {
+            return false;
+        }
         let child = self.children.remove(from);
         self.children.insert(to, child);
         if from < self.heights.len() && to < self.heights.len() {
@@ -279,5 +295,6 @@ impl ReorderList {
                 cursor += h + self.gap;
             }
         }
+        true
     }
 }

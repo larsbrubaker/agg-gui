@@ -28,6 +28,11 @@
 //! window's title bar) places that sub-root at its `bounds()` origin inside
 //! the calling widget's local space — the same convention its callers use
 //! when they localise the position they pass in.
+//!
+//! Each outermost dispatch also takes a fresh serial number
+//! ([`dispatch_serial`]), so state a widget records while one event passes
+//! through it (a `ScrollView`'s edge auto-scroll claim, a list's note of the
+//! row a key is going to) can be told apart from what an earlier event left.
 
 use std::cell::RefCell;
 
@@ -37,6 +42,15 @@ use crate::TransAffine;
 
 std::thread_local! {
     static EVENT_ROOT_STACK: RefCell<Vec<TransAffine>> = const { RefCell::new(Vec::new()) };
+    static DISPATCH_SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The serial number of the outermost dispatch running now, or `None`
+/// outside event dispatch. Every outermost dispatch takes a new one; a
+/// dispatch nested inside a handler shares its caller's.
+pub(crate) fn dispatch_serial() -> Option<u64> {
+    event_root_transform()?;
+    Some(DISPATCH_SERIAL.with(|c| c.get()))
 }
 
 /// The transform from the local space of the widget whose `on_event` is
@@ -112,7 +126,10 @@ fn push(t: TransAffine) -> EventRootGuard {
 /// handler) places `root` at its `bounds()` origin in the caller's space.
 pub(crate) fn enter_dispatch(root: &dyn Widget) -> EventRootGuard {
     let t = match event_root_transform() {
-        None => TransAffine::new(),
+        None => {
+            DISPATCH_SERIAL.with(|c| c.set(c.get().wrapping_add(1)));
+            TransAffine::new()
+        }
         Some(caller) => {
             let b = root.bounds();
             let mut t = TransAffine::new_translation(b.x, b.y);

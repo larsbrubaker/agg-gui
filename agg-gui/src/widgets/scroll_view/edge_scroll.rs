@@ -16,7 +16,15 @@
 //!   the view itself, so that position stays right while the pointer rests.
 //!   Previews run root first, so the innermost view on the pointer's path
 //!   that can scroll along an axis claims that axis last
-//!   ([`EdgeScrollState::note_pointer`]); only the claimant scrolls it.
+//!   (`ScrollView::note_edge_pointer`); only the claimant scrolls it.
+//! - A claim counts only for the drag whose event made it: claims and the
+//!   request each carry the serial of the dispatch they were made in
+//!   (`crate::widget::event_root::dispatch_serial`), and a view scrolls an
+//!   axis only when its claim was made in the dispatch that last renewed the
+//!   request. A view the pointer merely passed through earlier (a sideways
+//!   carousel beside the page, a page the drag is not even in) holds a claim
+//!   from an older dispatch and stays put. So the request must be made while
+//!   the drag handles its pointer event, as `ReorderList` does.
 //! - At each layout, while a request stands, the claiming view measures how
 //!   deep into the [`EdgeScroll::zone`] at an edge of its viewport the
 //!   pointer is and scrolls toward that edge at up to
@@ -78,19 +86,30 @@ impl Default for EdgeScroll {
 }
 
 thread_local! {
-    static REQUEST: Cell<Option<EdgeScroll>> = const { Cell::new(None) };
-    /// The view that scrolls each axis: the innermost one on the last
-    /// pointer event's path that can scroll along it (0: none).
-    static CLAIM_V: Cell<u64> = const { Cell::new(0) };
-    static CLAIM_H: Cell<u64> = const { Cell::new(0) };
+    /// The standing request and the dispatch that last renewed it.
+    static REQUEST: Cell<Option<(EdgeScroll, u64)>> = const { Cell::new(None) };
+    /// The view that scrolls each axis, `(view id, dispatch serial)`: the
+    /// innermost one on that dispatch's pointer path that can scroll along
+    /// it (id 0: none).
+    static CLAIM_V: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    static CLAIM_H: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
 
 /// A drag wants the `ScrollView`s around the pointer to scroll when it nears
 /// their edges. Call when the drag starts and on each of its moves (it asks
 /// for a layout, where the views step); [`end_edge_scroll`] stops it.
+///
+/// Call it while handling the drag's pointer event: only the views that
+/// event passed through may scroll for it (see the module docs). A call
+/// outside event dispatch keeps the serial of the request it renews.
 pub fn request_edge_scroll(request: EdgeScroll) {
-    REQUEST.with(|r| r.set(Some(request)));
+    REQUEST.with(|r| {
+        let serial = crate::widget::event_root::dispatch_serial()
+            .or_else(|| r.get().map(|(_, s)| s))
+            .unwrap_or(0);
+        r.set(Some((request, serial)));
+    });
     crate::animation::request_layout();
 }
 
@@ -101,7 +120,7 @@ pub fn end_edge_scroll() {
 
 /// The standing request, if a drag wants edge auto-scroll.
 pub fn edge_scroll_request() -> Option<EdgeScroll> {
-    REQUEST.with(|r| r.get())
+    REQUEST.with(|r| r.get()).map(|(request, _)| request)
 }
 
 /// One `ScrollView`'s side of the auto-scroll: its claim id, the last pointer
@@ -146,32 +165,38 @@ impl ScrollView {
             _ => return,
         };
         self.edge.pointer = Some(pos);
+        let Some(serial) = crate::widget::event_root::dispatch_serial() else {
+            return;
+        };
+        let claim = (self.edge.id, serial);
         let (vw, vh) = self.viewport();
         if self.v.can_scroll(vh) {
-            CLAIM_V.with(|c| c.set(self.edge.id));
+            CLAIM_V.with(|c| c.set(claim));
         }
         if self.h.can_scroll(vw) {
-            CLAIM_H.with(|c| c.set(self.edge.id));
+            CLAIM_H.with(|c| c.set(claim));
         }
     }
 
     /// One layout's auto-scroll step (see the module docs). Returns whether
     /// the offsets moved.
     pub(super) fn step_edge_scroll(&mut self, vw: f64, vh: f64) -> bool {
-        let (Some(request), Some(p)) = (edge_scroll_request(), self.edge.pointer) else {
+        let (Some((request, serial)), Some(p)) = (REQUEST.with(|r| r.get()), self.edge.pointer)
+        else {
             self.edge.rest();
             return false;
         };
-        let id = self.edge.id;
+        // Only a claim made in the dispatch that renewed the request counts.
+        let mine = (self.edge.id, serial);
         let top = self.bounds.height;
         let bottom = top - vh;
         // Offsets grow toward the bottom and the right: the content's end.
-        let v_speed = if CLAIM_V.with(|c| c.get()) == id && self.v.can_scroll(vh) {
+        let v_speed = if CLAIM_V.with(|c| c.get()) == mine && self.v.can_scroll(vh) {
             -edge_speed(p.y, bottom, top, request)
         } else {
             0.0
         };
-        let h_speed = if CLAIM_H.with(|c| c.get()) == id && self.h.can_scroll(vw) {
+        let h_speed = if CLAIM_H.with(|c| c.get()) == mine && self.h.can_scroll(vw) {
             edge_speed(p.x, 0.0, vw, request)
         } else {
             0.0

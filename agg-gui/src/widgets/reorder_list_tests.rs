@@ -356,3 +356,110 @@ fn the_rows_open_a_gap_at_the_landing_slot() {
     assert_eq!(tops_with_gap_at(&h, 10.0, 2, 0), vec![50.0, 100.0, 0.0]);
     assert_eq!(tops_with_gap_at(&h, 10.0, 1, 2), vec![0.0, 100.0, 50.0]);
 }
+
+/// Rows named `names`, each with a focusable button at its right end.
+fn button_tiles(names: &[&str]) -> Vec<Box<dyn Widget>> {
+    let font = Arc::new(Font::from_slice(FONT_BYTES).expect("font"));
+    names
+        .iter()
+        .map(|n| {
+            let button = Button::new("x", Arc::clone(&font));
+            Box::new(Tile::new(*n).with_control(Box::new(button))) as Box<dyn Widget>
+        })
+        .collect()
+}
+
+fn alt() -> Modifiers {
+    Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    }
+}
+
+#[test]
+fn rows_removed_before_the_drop_cancel_it_rather_than_panic() {
+    let mut r = rig();
+    // A lifted to slot 3, then the caller drops two rows before any layout.
+    drag(&mut r, 100.0, 20.0, 170.0);
+    list(&mut r.app).children_mut().truncate(2);
+    up(&mut r, 100.0, 170.0);
+    assert!(r.reports.reorders.borrow().is_empty());
+    assert_eq!(order(list(&mut r.app)), ["A", "B"]);
+    for _ in 0..30 {
+        frame(&mut r);
+    }
+    assert_eq!(shown_top(&mut r, 0), 0.0);
+    assert_eq!(shown_top(&mut r, 1), 50.0);
+}
+
+#[test]
+fn rows_removed_mid_drag_with_a_layout_between_keep_the_drag_in_range() {
+    let mut r = rig();
+    drag(&mut r, 100.0, 20.0, 170.0);
+    list(&mut r.app).children_mut().truncate(2);
+    frame(&mut r);
+    up(&mut r, 100.0, 170.0);
+    // The drop lands within the two rows that are left.
+    let reports = r.reports.reorders.borrow().clone();
+    assert!(reports.iter().all(|&(f, t)| f < 2 && t < 2), "{reports:?}");
+    assert_eq!(list(&mut r.app).row_count(), 2);
+}
+
+#[test]
+fn a_key_a_row_control_took_leaves_no_row_behind_for_a_later_key() {
+    let mut r = rig_with(button_tiles(&["A", "B", "C"]), |l| l);
+    down(&mut r, 270.0, 70.0);
+    up(&mut r, 270.0, 70.0);
+    // The button in row 1 consumes Space on its way through the list.
+    r.app.on_key_down(Key::Char(' '), Modifiers::default());
+    // An Alt+Up delivered to the list itself, not through a row.
+    let key = Event::KeyDown {
+        key: Key::ArrowUp,
+        modifiers: alt(),
+    };
+    crate::widget::dispatch_event_dyn(r.app.root_mut(), &[0], &key, Point::ORIGIN);
+    assert!(r.reports.reorders.borrow().is_empty());
+    assert_eq!(order(list(&mut r.app)), ["A", "B", "C"]);
+}
+
+#[test]
+fn alt_arrows_stop_at_the_ends() {
+    let mut r = rig_with(button_tiles(&["A", "B", "C"]), |l| l);
+    down(&mut r, 270.0, 20.0);
+    up(&mut r, 270.0, 20.0);
+    r.app.on_key_down(Key::ArrowUp, alt());
+    down(&mut r, 270.0, 120.0);
+    up(&mut r, 270.0, 120.0);
+    r.app.on_key_down(Key::ArrowDown, alt());
+    assert!(r.reports.reorders.borrow().is_empty());
+    assert_eq!(order(list(&mut r.app)), ["A", "B", "C"]);
+}
+
+#[test]
+fn an_empty_list_takes_nothing() {
+    let mut r = rig_with(Vec::new(), |l| l);
+    assert_eq!(list(&mut r.app).bounds().height, 0.0);
+    drag(&mut r, 100.0, 20.0, 125.0);
+    up(&mut r, 100.0, 125.0);
+    r.app.on_key_down(Key::ArrowUp, alt());
+    frame(&mut r);
+    assert!(r.reports.reorders.borrow().is_empty());
+    assert!(r.reports.taps.borrow().is_empty());
+}
+
+#[test]
+fn a_single_row_drags_but_never_reorders() {
+    let mut r = rig_with(tiles(&["A"]), |l| l);
+    drag(&mut r, 100.0, 20.0, 125.0);
+    assert!(list(&mut r.app).is_dragging());
+    frame(&mut r);
+    up(&mut r, 100.0, 125.0);
+    assert!(r.reports.reorders.borrow().is_empty());
+    for _ in 0..30 {
+        frame(&mut r);
+    }
+    assert_eq!(shown_top(&mut r, 0), 0.0);
+    down(&mut r, 100.0, 20.0);
+    up(&mut r, 100.0, 20.0);
+    assert_eq!(*r.reports.taps.borrow(), vec![0]);
+}

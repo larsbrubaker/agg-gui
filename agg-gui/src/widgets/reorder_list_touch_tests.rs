@@ -197,3 +197,40 @@ fn a_finger_drag_on_the_handle_auto_scrolls_too() {
     let expected = expected_landing(195.0, offset);
     assert_eq!(*p.reports.reorders.borrow(), vec![(0, expected)]);
 }
+
+#[test]
+fn a_real_mouse_middle_drag_on_the_handle_pans_the_page() {
+    let mut p = page();
+    p.app.on_mouse_move(20.0, 150.0);
+    p.app
+        .on_mouse_down(20.0, 150.0, MouseButton::Middle, Modifiers::default());
+    p.app.on_mouse_move(20.0, 50.0);
+    assert!(!list(&mut p.app).is_dragging());
+    p.app
+        .on_mouse_up(20.0, 50.0, MouseButton::Middle, Modifiers::default());
+    assert_eq!(p.offset.get(), 100.0, "the page panned");
+    assert!(p.reports.reorders.borrow().is_empty());
+}
+
+#[test]
+fn a_list_dropped_mid_drag_stops_the_auto_scroll() {
+    let mut p = page();
+    p.app.on_mouse_move(100.0, 20.0);
+    p.app
+        .on_mouse_down(100.0, 20.0, MouseButton::Left, Modifiers::default());
+    p.app.on_mouse_move(100.0, 30.0);
+    p.app.on_mouse_move(100.0, 190.0);
+    frame(&mut p);
+    assert!(p.offset.get() > 0.0, "auto-scroll started");
+    // The caller rebuilds the page without the list.
+    p.app.root_mut().children_mut()[0].children_mut().clear();
+    assert!(crate::widgets::scroll_view::edge_scroll::edge_scroll_request().is_none());
+    frame(&mut p);
+    let after = p.offset.get();
+    for _ in 0..10 {
+        frame(&mut p);
+    }
+    assert_eq!(p.offset.get(), after, "nothing keeps scrolling");
+    p.app
+        .on_mouse_up(100.0, 190.0, MouseButton::Left, Modifiers::default());
+}

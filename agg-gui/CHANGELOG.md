@@ -26,7 +26,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   (`widgets::scroll_view::edge_scroll`): a dragging widget calls `request_edge_scroll` while its
   drag lasts and `end_edge_scroll` when it ends, and the innermost `ScrollView` on the pointer's
   path that can scroll scrolls itself while the pointer is near (or past) a visible edge, faster
-  the closer it is. The view re-delivers the pointer to the drag as the content moves, through
+  the closer it is. Only views the drag's own pointer events pass through take part, so a view
+  the pointer merely crossed earlier never scrolls for it; make the request while handling the
+  drag's pointer event. The view re-delivers the pointer to the drag as the content moves, through
   `invalidate_cursor`, so the drag needs no wiring to the view. `ReorderList` uses it.
 
 ## [0.7.10]
