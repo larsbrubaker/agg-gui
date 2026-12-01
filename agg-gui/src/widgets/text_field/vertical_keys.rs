@@ -14,7 +14,9 @@
 //! Widgets that want those keys for themselves (a number box that steps its
 //! value on Up / Down, as MatterCAD's `NumberField.SetupUpAndDownArrows` does
 //! by subscribing to the edit widget's `KeyDown` event, which fires before
-//! the built-in handling) install [`TextField::with_key_intercept`].
+//! the built-in handling) install [`TextField::with_key_intercept`]. A key the
+//! interceptor consumes after rewriting the field's text leaves the new text
+//! wholly selected, so a digit typed after a step replaces the stepped value.
 
 use super::*;
 
@@ -25,8 +27,12 @@ impl TextField {
     ///
     /// This is how a wrapper claims keys the field would otherwise consume
     /// (e.g. Up / Down stepping a number). The callback may write the field's
-    /// bound text cell ([`with_text_cell`](Self::with_text_cell)); the field
-    /// picks the new text up on its next layout.
+    /// bound text cell ([`with_text_cell`](Self::with_text_cell)). When it
+    /// consumes the key and its write changed the text, the field shows the
+    /// new text at once with all of it selected ([`select_all`](Self::select_all)),
+    /// as a number spinner leaves a stepped value: the next typed character
+    /// replaces it. A consumed key that leaves the text as it was leaves the
+    /// caret and selection as they were.
     pub fn with_key_intercept(
         mut self,
         cb: impl FnMut(&Key, &Modifiers) -> bool + 'static,
@@ -42,7 +48,20 @@ impl TextField {
         let Some(cb) = self.on_key_intercept.clone() else {
             return false;
         };
+        let before = self.text();
         let consumed = (cb.borrow_mut())(key, mods);
+        if consumed {
+            // Take the hook's text now rather than at the next layout, so the
+            // selection set here is on the text the user sees; that layout
+            // then finds the cell matching and leaves the selection alone.
+            // The sync goes through `set_text`, which re-seats the caret and
+            // scroll on the new text and drops the undo history and the
+            // pending typing run, as any outside write of the text does.
+            self.sync_from_text_cell();
+            if self.text() != before {
+                self.select_all();
+            }
+        }
         consumed
     }
 
@@ -259,6 +278,62 @@ mod tests {
         // keys the interceptor declines get the built-in handling
         assert!(key(&mut f, Key::Char('x'), Modifiers::default()).is_consumed());
         assert_eq!(seen.get(), 1);
+    }
+
+    /// A focused field bound to `cell` whose interceptor runs `hook` on Up
+    /// and consumes it.
+    fn stepping_field(cell: &Rc<RefCell<String>>, hook: fn(&mut String)) -> TextField {
+        let font = Arc::new(Font::from_slice(FONT_BYTES).expect("font"));
+        let mut f = TextField::new(font)
+            .with_text_cell(Rc::clone(cell))
+            .with_key_intercept({
+                let cell = Rc::clone(cell);
+                move |k, _| {
+                    if matches!(k, Key::ArrowUp) {
+                        hook(&mut cell.borrow_mut());
+                        return true;
+                    }
+                    false
+                }
+            });
+        f.layout(Size::new(400.0, 32.0));
+        f.on_event(&Event::FocusGained);
+        f
+    }
+
+    /// A number box that steps its value through the interceptor: from 20,
+    /// Up then 5 reads "5", not "521". The stepped value is shown and
+    /// selected as soon as the key is handled, and the next layout keeps it.
+    #[test]
+    fn key_intercept_that_rewrites_the_text_selects_it_so_a_digit_replaces_it() {
+        let cell = Rc::new(RefCell::new(String::from("20")));
+        let mut f = stepping_field(&cell, |t| *t = "21".into());
+        select(&mut f, 2, 2);
+        assert!(key(&mut f, Key::ArrowUp, Modifiers::default()).is_consumed());
+        assert_eq!(f.text(), "21", "the stepped text is shown at once");
+        assert_eq!(f.selection(), "21", "the stepped text is selected");
+        f.layout(Size::new(400.0, 32.0));
+        assert_eq!(f.selection(), "21", "a layout keeps the selection");
+        assert!(key(&mut f, Key::Char('5'), Modifiers::default()).is_consumed());
+        assert_eq!(f.text(), "5", "the digit replaces the stepped value");
+        assert_eq!(*cell.borrow(), "5");
+    }
+
+    /// An interceptor that uses a key up without changing the text (a value
+    /// already at the end of its range) leaves caret and selection alone.
+    #[test]
+    fn key_intercept_that_keeps_the_text_leaves_caret_and_selection() {
+        let cell = Rc::new(RefCell::new(String::from("hello")));
+        let mut f = stepping_field(&cell, |_| {});
+        select(&mut f, 1, 4);
+        assert!(key(&mut f, Key::ArrowUp, Modifiers::default()).is_consumed());
+        assert_eq!(caret(&f), (4, 1), "the selection is untouched");
+        select(&mut f, 2, 2);
+        assert!(key(&mut f, Key::ArrowUp, Modifiers::default()).is_consumed());
+        f.layout(Size::new(400.0, 32.0));
+        assert_eq!(caret(&f), (2, 2), "the caret is untouched");
+        assert!(key(&mut f, Key::Char('x'), Modifiers::default()).is_consumed());
+        assert_eq!(f.text(), "hexllo", "typing goes in at the caret");
     }
 
     #[test]

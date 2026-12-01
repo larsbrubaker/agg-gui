@@ -8,6 +8,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.9]
+
+### Changed
+
+- A `TextField::with_key_intercept` callback that consumes a key after writing the field's text
+  cell to a different text now leaves that text shown at once and wholly selected, as
+  `NumberEdit`'s own stepping does. An owner that steps a number through the intercept (a
+  `NumberEdit` built `with_arrow_stepping(false)`) gets the spinner behaviour with no extra call:
+  from 20, Up then 5 reads "5", where it read "521" (the field took the new text on its next
+  layout, caret at the start). A consumed key that leaves the text as it was leaves the caret and
+  selection where they were. Taking the new text drops the field's undo history, as any outside
+  write of the text does.
+
 ## [0.7.8]
 
 ### Added

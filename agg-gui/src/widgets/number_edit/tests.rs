@@ -375,3 +375,43 @@ fn rust_only_select_all_selects_the_whole_refilled_value() {
     type_text(&mut edit, "7");
     assert_eq!(edit.text(), "7");
 }
+
+/// An owner that steps the box itself (stepping off, the field's key interceptor writing its text
+/// cell) gets the same spinner result as the box's own stepping: from 20, Up then 5 reads "5".
+#[test]
+fn rust_only_an_owner_step_through_the_key_intercept_selects_the_value() {
+    let cell = Rc::new(RefCell::new(String::from("20")));
+    let mut edit = NumberEdit::new(
+        font(),
+        NumberEditOptions {
+            starting_value: 20.0,
+            allow_decimals: true,
+            ..NumberEditOptions::default()
+        },
+    )
+    .expect("valid options")
+    .with_arrow_stepping(false)
+    .map_field(|field| {
+        let step = Rc::clone(&cell);
+        field
+            .with_text_cell(Rc::clone(&cell))
+            .with_key_intercept(move |key, _| {
+                if !matches!(key, Key::ArrowUp) {
+                    return false;
+                }
+                let next = step.borrow().parse::<f64>().map(|v| v + 1.0);
+                if let Ok(next) = next {
+                    *step.borrow_mut() = format_display_number(next, 0);
+                }
+                true
+            })
+    });
+    edit.layout(Size::new(200.0, 32.0));
+    send(&mut edit, &Event::FocusGained);
+    key(&mut edit, Key::ArrowUp);
+    edit.layout(Size::new(200.0, 32.0));
+    assert_eq!(edit.text(), "21");
+    assert_eq!(edit.text_field().expect("field").selection(), "21");
+    type_text(&mut edit, "5");
+    assert_eq!(edit.text(), "5", "the digit replaces the stepped value");
+}
