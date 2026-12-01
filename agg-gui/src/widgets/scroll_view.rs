@@ -403,6 +403,8 @@ pub struct ScrollView {
     fling_enabled: bool,
     velocity: fling::VelocityTracker,
     fling: Option<fling::Fling>,
+    /// Edge auto-scroll for a descendant's drag (`edge_scroll.rs`).
+    edge: edge_scroll::EdgeScrollState,
 }
 
 impl ScrollView {
@@ -439,6 +441,7 @@ impl ScrollView {
             fling_enabled: true,
             velocity: fling::VelocityTracker::new(),
             fling: None,
+            edge: edge_scroll::EdgeScrollState::new(),
         }
     }
 
@@ -731,6 +734,7 @@ impl ScrollView {
 }
 
 mod bar_properties;
+pub mod edge_scroll;
 pub mod fling;
 mod widget_impl;
 

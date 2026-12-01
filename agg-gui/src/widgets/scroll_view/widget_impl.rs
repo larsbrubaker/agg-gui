@@ -196,8 +196,10 @@ impl Widget for ScrollView {
         // may reserve different space once we know overflow).
         let (vw, vh) = self.viewport();
 
-        // A flick's throw moves on against the content just measured.
+        // A flick's throw moves on against the content just measured, and a
+        // descendant's drag held at an edge scrolls toward it.
         self.step_fling(vw, vh);
+        self.step_edge_scroll(vw, vh);
 
         if self.stick_to_bottom && self.was_at_bottom {
             self.v.offset = self.v.max_scroll(vh);
@@ -286,6 +288,13 @@ impl Widget for ScrollView {
         {
             paint_prepared_scrollbar(ctx, bar);
         }
+    }
+
+    /// Pointer events on their way to the content tell the edge auto-scroll
+    /// where the pointer is (`edge_scroll.rs`); they are never taken here.
+    fn preview_event(&mut self, event: &Event) -> EventResult {
+        self.note_edge_pointer(event);
+        EventResult::Ignored
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {

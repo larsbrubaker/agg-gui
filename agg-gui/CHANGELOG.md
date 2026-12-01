@@ -8,6 +8,27 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.11]
+
+### Added
+
+- `ReorderList`: a vertical list of caller rows the user reorders by dragging. Rows stack top to
+  bottom with a gap (`with_gap`), each at the list's full width and its own height. A mouse press
+  that moves past a few px lifts the row (only within `with_handle_width(px)` of the left edge
+  when set); a finger drags from the handle strip (`with_handle_width`, default
+  `DEFAULT_TOUCH_HANDLE_WIDTH` = 48 px), so a finger elsewhere still scrolls the page. The lifted
+  row follows the pointer on a shadow (`with_lift_fill` sets its card colour) while the others
+  slide aside; a drop in a new slot reorders the list's own rows and calls
+  `on_reorder(from, to)` (remove at `from`, insert at `to`). Escape, a lost pointer capture, or a
+  second finger puts the row back. A press that does not drag is a tap (`on_tap(index)`), and
+  controls inside a row keep their own clicks. Alt+Up / Alt+Down move the row holding focus.
+- Edge auto-scroll for drags inside a `ScrollView`
+  (`widgets::scroll_view::edge_scroll`): a dragging widget calls `request_edge_scroll` while its
+  drag lasts and `end_edge_scroll` when it ends, and the innermost `ScrollView` on the pointer's
+  path that can scroll scrolls itself while the pointer is near (or past) a visible edge, faster
+  the closer it is. The view re-delivers the pointer to the drag as the content moves, through
+  `invalidate_cursor`, so the drag needs no wiring to the view. `ReorderList` uses it.
+
 ## [0.7.10]
 
 ### Fixed
