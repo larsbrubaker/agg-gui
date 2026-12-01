@@ -9,7 +9,11 @@
 //! After a run fails, the cells it held (the GPU state, the app and host, the
 //! canvas cursor, the frames-in-flight gate, the scheduler's "in a tick"
 //! flag) may stay borrowed for good, so nothing reaches them again: a
-//! listener returns at once, and the loop asks for no further frame.
+//! listener returns at once, and the loop asks for no further frame. The one
+//! exception is the page-hide flush ([`super::lifecycle::install_page_hide`]):
+//! it reaches the app and host only through `try_borrow_mut`, and it is the
+//! host's last chance to save settings before the reload the failure asks
+//! for.
 
 use std::cell::RefCell;
 

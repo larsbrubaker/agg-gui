@@ -59,6 +59,11 @@ pub(super) fn install_keyboard(canvas: &web_sys::HtmlCanvasElement, needs_focus:
         super::frame_run::running() && keyboard_belongs_to_app(needs_focus, page_focus(&canvas))
     };
     agg_gui::web_adapter::install_keyboard_listeners_while(belongs, |key, mods, pressed| {
+        // The release of a key held across a failed frame comes here
+        // whatever `belongs` says; after the failure nothing reaches the app.
+        if !super::frame_run::running() {
+            return;
+        }
         let modifiers = Some(mods);
         // A typed character the app now owns; the hidden IME input's `input`
         // event for it must not insert it a second time.

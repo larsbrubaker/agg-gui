@@ -23,9 +23,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - GPU completions and that check borrow nothing they cannot get, so a completion arriving while a
   frame holds the GPU state (wgpu's WebGL2 backend runs them inside `queue.submit`) can never panic.
 - After a failed frame the shell's DOM listeners (pointer, wheel, touch, keys, IME, file drop,
-  resize, visibility, device tilt) do nothing, and keys stay with the page, so a pointer move over
-  a canvas the app left on screen (with the fatal panel turned off) no longer panics on the cursor
-  the failed frame held.
+  resize, device tilt) do nothing, and keys stay with the page, so a pointer move over a canvas the
+  app left on screen (with the fatal panel turned off) no longer panics on the cursor the failed
+  frame held. The page-hide flush still runs (`WebShellHost::on_page_hide`, skipped while the app
+  or host is borrowed), so a host's settings survive the reload.
 
 ## [0.8.0]
 

@@ -38,8 +38,21 @@ pub(super) fn touch_up(pointer_id: i32) {
     POINTERS.with(|p| p.borrow_mut().touch_up(pointer_id));
 }
 
+/// A listener that does nothing once a frame has failed
+/// ([`super::frame_run::running`]).
 fn listen(target: &web_sys::EventTarget, event: &str, f: impl FnMut(web_sys::Event) + 'static) {
-    let cb = Closure::<dyn FnMut(web_sys::Event)>::new(super::input::while_running(f));
+    listen_always(target, event, super::input::while_running(f));
+}
+
+/// A listener that runs even after a failed frame: only the page-hide flush,
+/// which borrows the app and host with `try_borrow_mut` and is the host's
+/// last chance to write before the reload the failure asks for.
+fn listen_always(
+    target: &web_sys::EventTarget,
+    event: &str,
+    f: impl FnMut(web_sys::Event) + 'static,
+) {
+    let cb = Closure::<dyn FnMut(web_sys::Event)>::new(f);
     if target
         .add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())
         .is_ok()
@@ -95,25 +108,30 @@ fn page_hide() {
 
 /// `visibilitychange` → hidden and `pagehide` are the documented teardown
 /// hooks; they fire where `beforeunload`/`unload` famously don't (a mobile tab
-/// backgrounded by the OS, a page frozen into the back/forward cache).
+/// backgrounded by the OS, a page frozen into the back/forward cache). The
+/// flush still runs after a failed frame, so the host's settings survive the
+/// reload; the rest of what these do (pointer state, a repaint) stops.
 pub(super) fn install_page_hide() {
     let Some(window) = web_sys::window() else {
         return;
     };
     if let Some(document) = window.document() {
         let doc = document.clone();
-        listen(document.as_ref(), "visibilitychange", move |_| {
+        listen_always(document.as_ref(), "visibilitychange", move |_| {
+            let running = super::frame_run::running();
             if doc.hidden() {
-                // No release will be delivered to a hidden page.
-                POINTERS.with(|p| p.borrow_mut().clear());
+                if running {
+                    // No release will be delivered to a hidden page.
+                    POINTERS.with(|p| p.borrow_mut().clear());
+                }
                 page_hide();
-            } else {
+            } else if running {
                 // Back from hidden: repaint whatever changed meanwhile.
                 mark_dirty();
             }
         });
     }
-    listen(window.as_ref(), "pagehide", |_| page_hide());
+    listen_always(window.as_ref(), "pagehide", |_| page_hide());
 }
 
 /// `blur` / `focus` on `window`: the page losing or regaining focus — the

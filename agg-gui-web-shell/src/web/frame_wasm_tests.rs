@@ -3,7 +3,9 @@
 //! partway, leaving the GPU state and the canvas cursor borrowed as a trap
 //! does, is reported once by the microtask queued as it began; afterwards no
 //! run runs, no listener runs, and a GPU completion, the report probe and a
-//! cursor sync all return without panicking.
+//! cursor sync all return without panicking. The page-hide flush alone still
+//! reaches the host (its last chance to save before the reload), and skips
+//! it without panicking while the app or host is borrowed.
 //!
 //! wasm32 only (`#[wasm_bindgen_test]`). The crate's library tests run in a
 //! browser (`viewport_fit`'s test configures it): `wasm-pack test --headless
@@ -21,6 +23,7 @@ use wasm_bindgen_test::wasm_bindgen_test;
 
 use super::super::frame_run::{running, stopped};
 use super::super::input::add_listener;
+use super::super::lifecycle::install_page_hide;
 use super::super::{sync_cursor, CONFIG, CURSOR};
 use super::*;
 use crate::config::WebShellConfig;
@@ -30,6 +33,30 @@ thread_local! {
     static FRAME_FAILED_REPORTS: Cell<u32> = const { Cell::new(0) };
     static RUNS: Cell<u32> = const { Cell::new(0) };
     static LISTENER_CALLS: Cell<u32> = const { Cell::new(0) };
+    static PAGE_HIDE_FLUSHES: Cell<u32> = const { Cell::new(0) };
+}
+
+/// A host that counts its page-hide flushes.
+struct FlushCounter;
+
+impl WebShellHost for FlushCounter {
+    fn on_page_hide(&mut self, _app: &mut App) {
+        PAGE_HIDE_FLUSHES.with(|c| c.set(c.get() + 1));
+    }
+}
+
+/// An app and a counting host, as `boot` installs them.
+fn install_app_and_host() {
+    let app = App::new(Box::new(agg_gui::Container::new()));
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    HOST.with(|h| *h.borrow_mut() = Some(Box::new(FlushCounter)));
+}
+
+/// Dispatches `pagehide` on the window, as the browser does on teardown.
+fn dispatch_page_hide() {
+    let window = web_sys::window().expect("window");
+    let event = web_sys::Event::new("pagehide").expect("Event");
+    window.dispatch_event(&event).expect("dispatch");
 }
 
 /// The fatal path counts its reports; no panel (there is no document).
@@ -68,6 +95,8 @@ fn count_run() -> NextTick {
 #[wasm_bindgen_test]
 async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
     install_counting_config();
+    install_app_and_host();
+    install_page_hide();
     let target = web_sys::EventTarget::new().expect("EventTarget");
     add_listener(&target, "probe", |_: web_sys::Event| {
         LISTENER_CALLS.with(|c| c.set(c.get() + 1));
@@ -86,6 +115,8 @@ async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
         1,
         "listeners run while the page runs"
     );
+    dispatch_page_hide();
+    assert_eq!(PAGE_HIDE_FLUSHES.with(Cell::get), 1, "the host flushes");
 
     // A frame submitted before the failure, whose completion comes after it.
     let ticket = IN_FLIGHT.with(|f| {
@@ -136,6 +167,28 @@ async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
         LISTENER_CALLS.with(Cell::get),
         1,
         "listeners do nothing once stopped"
+    );
+
+    // The page-hide flush still reaches the host after the failure, and is
+    // skipped, without panicking, while the app or the host is borrowed.
+    dispatch_page_hide();
+    assert_eq!(
+        PAGE_HIDE_FLUSHES.with(Cell::get),
+        2,
+        "the host still flushes after a failed frame"
+    );
+    APP.with(|a| {
+        let _held = a.borrow_mut();
+        dispatch_page_hide();
+    });
+    HOST.with(|h| {
+        let _held = h.borrow_mut();
+        dispatch_page_hide();
+    });
+    assert_eq!(
+        PAGE_HIDE_FLUSHES.with(Cell::get),
+        2,
+        "skipped while borrowed"
     );
     let not_a_canvas: web_sys::HtmlCanvasElement = js_sys::Object::new().unchecked_into();
     sync_cursor(&not_a_canvas);
