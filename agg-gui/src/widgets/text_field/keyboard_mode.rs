@@ -80,7 +80,9 @@ impl TextField {
     /// its Enter key as that action (a magnifier for
     /// [`EnterAction::Search`], an arrow for [`EnterAction::Next`], …).
     /// Defaults to [`EnterAction::Done`]. The field still receives
-    /// `Key::Enter`; this changes only the key's icon.
+    /// `Key::Enter` whatever the action; for Done, Search and Go the
+    /// keyboard's Enter key then also puts the keyboard away, the field
+    /// losing its focus ([`EnterAction::puts_keyboard_away`]).
     pub fn with_enter_action(mut self, action: EnterAction) -> Self {
         self.keyboard_hints.enter_action = action;
         self

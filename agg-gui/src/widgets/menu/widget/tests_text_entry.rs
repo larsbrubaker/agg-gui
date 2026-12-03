@@ -29,13 +29,13 @@ const VIEWPORT: Size = Size {
     height: 400.0,
 };
 
-fn reset_env() {
+pub(super) fn reset_env() {
     crate::input_profile::set_input_profile(crate::input_profile::InputProfile::Desktop);
     crate::touch_state::clear_last_touch_event_for_testing();
     crate::ux_scale::set_ux_scale(1.0);
 }
 
-fn test_font() -> Arc<Font> {
+pub(super) fn test_font() -> Arc<Font> {
     const FONT_BYTES: &[u8] = include_bytes!("../../../../../demo/assets/CascadiaCode.ttf");
     Arc::new(Font::from_slice(FONT_BYTES).expect("font"))
 }
@@ -43,11 +43,11 @@ fn test_font() -> Arc<Font> {
 /// What the field has seen: its text, whether it has the focus, and the
 /// keys it took that are not typing.
 #[derive(Default)]
-struct FieldLog {
-    text: String,
+pub(super) struct FieldLog {
+    pub(super) text: String,
     preedit: String,
-    focused: bool,
-    other_keys: Vec<Key>,
+    pub(super) focused: bool,
+    pub(super) other_keys: Vec<Key>,
 }
 
 /// A search field stand-in: characters and Backspace edit its text, Escape
@@ -130,7 +130,7 @@ fn key(key: Key) -> Event {
 }
 
 /// The field's row (id 0), then the rows under it.
-fn rows(labels: &[&str]) -> Vec<MenuEntry> {
+pub(super) fn rows(labels: &[&str]) -> Vec<MenuEntry> {
     let mut items: Vec<MenuEntry> = vec![MenuItem::widget_row(0, 30.0).takes_text().into()];
     items.extend(
         labels
@@ -258,7 +258,7 @@ fn a_menu_without_a_text_entry_opens_as_before() {
     assert!(!menu.text_row_highlighted());
 }
 
-fn press(bar: &mut MenuBar, pos: Point) {
+pub(super) fn press(bar: &mut MenuBar, pos: Point) {
     bar.on_event(&Event::MouseDown {
         pos,
         button: MouseButton::Left,
@@ -358,6 +358,17 @@ impl Widget for EnterlessField {
         }
         self.0.on_event(event)
     }
+}
+
+/// A field that leaves Enter to the menu, and its log.
+pub(super) fn enterless_field() -> (Box<dyn Widget>, Rc<RefCell<FieldLog>>) {
+    let log = Rc::new(RefCell::new(FieldLog::default()));
+    let field = EnterlessField(Field {
+        bounds: Rect::default(),
+        children: Vec::new(),
+        log: Rc::clone(&log),
+    });
+    (Box::new(field), log)
 }
 
 #[test]
@@ -483,7 +494,7 @@ fn field_and_plain_bar() -> (MenuBar, FieldLogs) {
     (bar, logs)
 }
 
-fn centre(r: Rect) -> Point {
+pub(super) fn centre(r: Rect) -> Point {
     Point::new(r.x + r.width * 0.5, r.y + r.height * 0.5)
 }
 
@@ -612,7 +623,7 @@ impl Drop for MouseOpenedSearch {
     }
 }
 
-fn keyboard_up() -> bool {
+pub(super) fn keyboard_up() -> bool {
     crate::widgets::on_screen_keyboard::state::with_state_ref(|s| {
         s.text_input_focused && s.slide.target() > 0.5
     })

@@ -428,6 +428,8 @@ mod tests_style;
 #[cfg(test)]
 mod tests_text_entry;
 #[cfg(test)]
+mod tests_text_entry_tick;
+#[cfg(test)]
 mod tests_tooltip;
 #[cfg(test)]
 mod tests_tooltip_show_menu;
