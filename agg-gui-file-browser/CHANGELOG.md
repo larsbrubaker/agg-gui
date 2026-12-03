@@ -25,15 +25,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   activated (a folder opens), and of several every selected item is, in the list's order, the
   folders among them left. With nothing it opens, Enter is left to the app (a dialog's own
   Enter). `BrowserState::activate_selection` does it for an app's own key.
+- `BrowserOptions::open_many` ([`OpenMany`]): Enter asks before opening more items than the app
+  allows at once, through the app's `BrowserDialogs::confirm` (as Remove asks). Open opens them all
+  in the list's order; Cancel opens none and leaves the selection. The question is the browser's
+  own ("Open {0} items?", in `ENGLISH_TEXTS`) or the app's (`OpenMany::with_question`, made from
+  the count). The default, `None`, never asks.
 - `Activation::Enter`, how `BrowserActions::activate` hears an item opened by Enter. `Activation`
   is `#[non_exhaustive]`, so an app's existing match keeps compiling; an app that treats a
   double click and a tap differently decides which Enter is like.
 
 ### Changed
 
-- **Breaking:** `BrowserNames` has a new field, `try_again_button`, and `ListingMessage` a new
-  field, `retry`. An app that builds either without `..Default::default()` (or, for
-  `ListingMessage`, at all) adds the field.
+- **Breaking:** `BrowserNames` has a new field, `try_again_button`, `BrowserOptions` a new field,
+  `open_many`, and `ListingMessage` a new field, `retry`. An app that builds any of them without
+  `..Default::default()` (or, for `ListingMessage`, at all) adds the field.
 
 ## [0.0.17]
 

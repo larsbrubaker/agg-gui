@@ -13,14 +13,19 @@
 //! [`BrowserConfig::builder`] sets only what the app has; its `build` fills the rest, the
 //! default spawner reporting through the report the builder was given, or to standard error
 //! without one.
+//!
+//! Enter opens every selected item (`BrowserState::activate_selection`); an app that would rather
+//! ask before opening many at once sets [`OpenMany`] (`BrowserOptions::open_many`), and the
+//! browser asks through the app's dialogs (`BrowserDialogs::confirm`), as it asks before a
+//! Remove. Without it Enter never asks.
 
 use std::fmt;
 use std::rc::Rc;
 
-use agg_gui_files::{FolderLink, Item, Spawner};
+use agg_gui_files::{tr, FolderLink, Item, Spawner};
 
 use crate::actions::{BrowserActions, NoActions};
-use crate::dialogs::{BrowserDialogs, NoDialogs};
+use crate::dialogs::{BrowserDialogs, Confirmation, NoDialogs};
 use crate::drops::OutsideDrops;
 use crate::history::BrowserHistory;
 use crate::local_spawner::LocalSpawner;
@@ -92,6 +97,54 @@ pub struct BrowserOptions {
     /// arrows, Escape). Off, a press leaves the focus where it is (a dialog's name field keeps
     /// its keys while a click on a row fills it in) and the list takes no key.
     pub list_takes_keys: bool,
+    /// Ask before Enter opens more items than this at once; `None` (the default) never asks.
+    pub open_many: Option<OpenMany>,
+}
+
+/// The question a browser asks before Enter opens more than `above` items at once
+/// ([`BrowserOptions::open_many`]): `question` makes it from the count, already translated. The
+/// answer comes through the app's `BrowserDialogs::confirm`: yes opens them all, no opens none
+/// and leaves the selection as it was.
+#[derive(Clone)]
+pub struct OpenMany {
+    /// The most items Enter opens without asking.
+    pub above: usize,
+    /// The question for a count of items.
+    pub question: Rc<dyn Fn(usize) -> Confirmation>,
+}
+
+impl OpenMany {
+    /// Asks before opening more than `above` items, in the browser's own words ("Open 11
+    /// items?", with Open and Cancel).
+    pub fn new(above: usize) -> Self {
+        Self {
+            above,
+            question: Rc::new(open_many_question),
+        }
+    }
+
+    /// The same, asking `question` instead (an app's own words: "Open 37 designs?").
+    pub fn with_question(mut self, question: Rc<dyn Fn(usize) -> Confirmation>) -> Self {
+        self.question = question;
+        self
+    }
+}
+
+impl fmt::Debug for OpenMany {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenMany")
+            .field("above", &self.above)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The browser's own question before opening `count` items.
+fn open_many_question(count: usize) -> Confirmation {
+    Confirmation::new(
+        tr("Open Items?"),
+        tr("Open {0} items?").replace("{0}", &count.to_string()),
+        tr("Open"),
+    )
 }
 
 impl Default for BrowserOptions {
@@ -107,6 +160,7 @@ impl Default for BrowserOptions {
             multi_select: true,
             thumb_size: ViewMode::Icons.thumb_size(),
             list_takes_keys: true,
+            open_many: None,
         }
     }
 }
@@ -124,6 +178,7 @@ impl fmt::Debug for BrowserOptions {
             .field("multi_select", &self.multi_select)
             .field("thumb_size", &self.thumb_size)
             .field("list_takes_keys", &self.list_takes_keys)
+            .field("open_many", &self.open_many)
             .finish()
     }
 }

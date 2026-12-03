@@ -6,8 +6,8 @@
 //! (Command+A on a Mac) selects every row, Escape empties the selection, Delete and Backspace run
 //! the selection menu's Remove (the built-in's with its question, or the app's own row marked
 //! `as_remove`; nothing when it can't run), Enter opens the selection as a double click on it
-//! would (`BrowserState::activate_selection`; left to the app when there is nothing it opens,
-//! and with Control, Command or Alt held), and the arrow keys move it (Shift extends it from the
+//! would (`BrowserState::activate_selection`, asking first above the options' `open_many`; left
+//! to the app when there is nothing it opens, and with Control, Command or Alt held), and the arrow keys move it (Shift extends it from the
 //! anchor), Up and Down to the nearest row or tile in the line above or below. Row rectangles are read from the list's own
 //! widgets in the scrolled content's coordinates, which the band is kept in, so it stays on its
 //! rows as the list scrolls. A folder's message (`list/message.rs`) stands alone in the list's

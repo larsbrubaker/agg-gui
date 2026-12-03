@@ -3,7 +3,9 @@
 //! through the app's hook (as `Activation::Enter`), a folder by opening it; with several rows
 //! selected every selected item, in the list's order, the folders among them left (one list shows
 //! one folder); and with nothing selected Enter is left to the app (`activate_selection` answers
-//! false), so a dialog's own Enter still reaches it.
+//! false), so a dialog's own Enter still reaches it. A host that sets a limit
+//! (`BrowserOptions::open_many`) is asked through its dialogs before Enter opens more items than
+//! that: Open opens them all in the list's order, Cancel opens none and keeps the selection.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,8 +14,9 @@ use std::sync::Arc;
 use agg_gui::text::Font;
 use agg_gui::{App, Key, Modifiers, MouseButton, Point, Rect, Size, Widget};
 use agg_gui_file_browser::{
-    Activation, BrowserActions, BrowserConfig, BrowserList, BrowserOptions, BrowserRef,
-    BrowserState, DoubleClickTarget, Entry, ItemEvent, ViewMode,
+    Activation, BrowserActions, BrowserConfig, BrowserDialogs, BrowserList, BrowserOptions,
+    BrowserRef, BrowserState, Confirmation, DialogKind, DoubleClickTarget, Entry, ItemEvent,
+    OpenMany, ViewMode,
 };
 use agg_gui_files::{Folder, MemoryFolder};
 
@@ -206,4 +209,136 @@ fn a_host_hears_enter_on_an_item_as_its_activation() {
         })
         .collect();
     assert_eq!(seen, ["activate a.txt"]);
+}
+
+/// A folder of `count` files, f01.txt onwards.
+fn many(count: usize) -> MemoryFolder {
+    let folder = MemoryFolder::new("Many");
+    for i in 1..=count {
+        folder.add_file(&format!("f{i:02}.txt"), b"f".to_vec());
+    }
+    folder
+}
+
+/// How a dialog answers a question: whether the user confirmed it.
+type Answer = Box<dyn FnOnce(bool)>;
+
+/// Dialogs that keep each question asked and its answer, for the test to give.
+#[derive(Default)]
+struct Asking {
+    asked: RefCell<Vec<Confirmation>>,
+    answer: RefCell<Option<Answer>>,
+}
+
+impl BrowserDialogs for Asking {
+    fn offers(&self, kind: DialogKind) -> bool {
+        kind == DialogKind::Confirm
+    }
+    fn confirm(&self, question: Confirmation, answer: Box<dyn FnOnce(bool)>) {
+        self.asked.borrow_mut().push(question);
+        *self.answer.borrow_mut() = Some(answer);
+    }
+}
+
+/// A list of `count` files, every one selected, whose Enter asks before opening more than
+/// `above` (no limit for `None`), with its recorded activations and dialogs.
+fn many_selected(
+    count: usize,
+    above: Option<usize>,
+) -> (App, Rc<RefCell<BrowserState>>, Rc<Recording>, Rc<Asking>) {
+    let actions = Rc::new(Recording::default());
+    let dialogs = Rc::new(Asking::default());
+    let options = BrowserOptions {
+        open_many: above.map(OpenMany::new),
+        ..Default::default()
+    };
+    let config = BrowserConfig::builder()
+        .actions(actions.clone())
+        .dialogs(dialogs.clone())
+        .options(options)
+        .build();
+    let (mut app, state) = list_app(Box::new(many(count)), config);
+    click_row(&mut app, "Row Item f01.txt", Modifiers::default());
+    app.on_key_down(Key::Char('a'), CTRL);
+    assert_eq!(state.borrow().selected_entries().len(), count);
+    (app, state, actions, dialogs)
+}
+
+fn names(count: usize) -> Vec<(String, Activation)> {
+    (1..=count)
+        .map(|i| (format!("f{i:02}.txt"), Activation::Enter))
+        .collect()
+}
+
+#[test]
+fn enter_opens_up_to_the_limit_without_asking() {
+    let (mut app, _, actions, dialogs) = many_selected(10, Some(10));
+    press_enter(&mut app);
+    assert!(dialogs.asked.borrow().is_empty());
+    assert_eq!(*actions.activated.borrow(), names(10));
+}
+
+#[test]
+fn enter_above_the_limit_asks_and_open_opens_them_all_in_the_lists_order() {
+    let (mut app, _, actions, dialogs) = many_selected(11, Some(10));
+    press_enter(&mut app);
+    assert_eq!(dialogs.asked.borrow().len(), 1);
+    let question = dialogs.asked.borrow()[0].clone();
+    assert_eq!(question.message, "Open 11 items?");
+    assert_eq!(question.confirm_label, "Open");
+    assert!(
+        actions.activated.borrow().is_empty(),
+        "nothing opens before the answer"
+    );
+    let answer = dialogs
+        .answer
+        .borrow_mut()
+        .take()
+        .expect("an answer to give");
+    answer(true);
+    assert_eq!(*actions.activated.borrow(), names(11));
+}
+
+#[test]
+fn cancel_opens_nothing_and_keeps_the_selection() {
+    let (mut app, state, actions, dialogs) = many_selected(11, Some(10));
+    press_enter(&mut app);
+    let answer = dialogs
+        .answer
+        .borrow_mut()
+        .take()
+        .expect("an answer to give");
+    answer(false);
+    assert!(actions.activated.borrow().is_empty());
+    assert_eq!(state.borrow().selected_entries().len(), 11);
+}
+
+#[test]
+fn the_hosts_own_question_names_the_count() {
+    let actions = Rc::new(Recording::default());
+    let dialogs = Rc::new(Asking::default());
+    let question =
+        |count: usize| Confirmation::new("Open Designs?", format!("Open {count} designs?"), "Open");
+    let options = BrowserOptions {
+        open_many: Some(OpenMany::new(10).with_question(Rc::new(question))),
+        ..Default::default()
+    };
+    let config = BrowserConfig::builder()
+        .actions(actions.clone())
+        .dialogs(dialogs.clone())
+        .options(options)
+        .build();
+    let (mut app, _) = list_app(Box::new(many(37)), config);
+    click_row(&mut app, "Row Item f01.txt", Modifiers::default());
+    app.on_key_down(Key::Char('a'), CTRL);
+    press_enter(&mut app);
+    assert_eq!(dialogs.asked.borrow()[0].message, "Open 37 designs?");
+}
+
+#[test]
+fn without_a_limit_enter_opens_every_selected_item_without_asking() {
+    let (mut app, _, actions, dialogs) = many_selected(11, None);
+    press_enter(&mut app);
+    assert!(dialogs.asked.borrow().is_empty());
+    assert_eq!(*actions.activated.borrow(), names(11));
 }

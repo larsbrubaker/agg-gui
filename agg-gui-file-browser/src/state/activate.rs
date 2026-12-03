@@ -158,19 +158,54 @@ impl BrowserState {
     /// Enter on the list: opens the selection as a double click on it would, the hooks running
     /// once `state`'s borrow has ended. One selected row is activated, a folder opening. Of
     /// several, every selected item is activated, in the list's order (as double clicking each
-    /// in turn), and the folders among them are left, since one list shows one folder. Answers
-    /// whether anything was activated: with nothing selected, or only folders among several,
-    /// Enter is the app's (a dialog's own Enter).
+    /// in turn), and the folders among them are left, since one list shows one folder. More
+    /// items than the options' `open_many` allows are opened only once the app's dialogs confirm
+    /// its question (`BrowserDialogs::confirm`, asked with the state let go); a no opens none and
+    /// leaves the selection. Answers whether Enter was taken (activated, or asked): with nothing
+    /// selected, or only folders among several, Enter is the app's (a dialog's own Enter).
     pub fn activate_selection(state: &Rc<RefCell<Self>>) -> bool {
-        let activated = state.borrow_mut().activate_selection_in();
-        Self::run_hooks(state);
-        activated
+        let rows = state.borrow().selection_to_open();
+        if rows.is_empty() {
+            return false;
+        }
+        let ask = {
+            let s = state.borrow();
+            let many = s.config.options.open_many.as_ref();
+            many.filter(|many| rows.len() > many.above)
+                .map(|many| ((many.question)(rows.len()), Rc::clone(&s.config.dialogs)))
+        };
+        match ask {
+            None => Self::activate_entries(state, rows),
+            Some((question, dialogs)) => {
+                let weak = Rc::downgrade(state);
+                dialogs.confirm(
+                    question,
+                    Box::new(move |yes| {
+                        if let Some(state) = weak.upgrade().filter(|_| yes) {
+                            Self::activate_entries(&state, rows);
+                        }
+                    }),
+                );
+            }
+        }
+        true
     }
 
-    /// `activate_selection`'s queueing half. The selection is put in the list's order: a row by
-    /// its object, or by its identity (`identity_key`) when the folder listed it again as a new
+    /// Activates `rows` by Enter, in their order, the hooks running once the borrow has ended.
+    fn activate_entries(state: &Rc<RefCell<Self>>, rows: Vec<BrowserEntry>) {
+        {
+            let mut s = state.borrow_mut();
+            for entry in rows {
+                s.activate_entry_in(entry, Activation::Enter);
+            }
+        }
+        Self::run_hooks(state);
+    }
+
+    /// The rows Enter opens (see `activate_selection`), in the list's order: a row found by its
+    /// object, or by its identity (`identity_key`) when the folder listed it again as a new
     /// object since it was selected; a row the list no longer shows is left.
-    fn activate_selection_in(&mut self) -> bool {
+    fn selection_to_open(&self) -> Vec<BrowserEntry> {
         let position = |selected: &BrowserEntry| {
             let key = selected.identity_key();
             self.listed
@@ -188,11 +223,7 @@ impl BrowserState {
         if rows.len() > 1 {
             rows.retain(|(_, entry)| matches!(entry, BrowserEntry::Item(_)));
         }
-        let activated = !rows.is_empty();
-        for (_, entry) in rows {
-            self.activate_entry_in(entry, Activation::Enter);
-        }
-        activated
+        rows.into_iter().map(|(_, entry)| entry).collect()
     }
 
     /// The clicks and double clicks since the last ask, for a host that hears them

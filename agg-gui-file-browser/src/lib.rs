@@ -128,7 +128,7 @@ pub use browser::{
 pub use builtins::run_builtin;
 pub use config::{
     BrowserConfig, BrowserConfigBuilder, BrowserLayout, BrowserOptions, DoubleClickTarget,
-    ErrorReport, FolderFilter, ItemFilter,
+    ErrorReport, FolderFilter, ItemFilter, OpenMany,
 };
 pub use dialogs::{
     append_extension, extension_filter, without_extension, BrowserDialogs, Confirmation, CopiesTo,
@@ -253,6 +253,8 @@ pub const ENGLISH_TEXTS: &[&str] = &[
     "No results",
     "Open",
     "Open File Location",
+    "Open Items?",
+    "Open {0} items?",
     "Protected items can't be moved",
     "Redo didn't finish: {0}",
     "Redo",
