@@ -38,7 +38,8 @@ impl App {
     ///    the next click. No `MouseUp` is synthesized — a button would
     ///    click, a drag would commit. Every button stops counting as held
     ///    ([`crate::event::mouse_button_held`]) for the same reason: its
-    ///    release may never arrive here.
+    ///    release may never arrive here. The tooltip controller lets go of
+    ///    the press too, or no tip would show until the next click.
     /// 2. Every widget receives [`Event::WindowDeactivated`].
     ///
     /// Keyboard focus is left alone (no `FocusLost`), as agg-sharp leaves a
@@ -49,6 +50,7 @@ impl App {
         }
         self.resolve_tracked_paths();
         crate::event::release_all_buttons();
+        crate::widgets::tooltip::controller::on_window_deactivated();
         self.cancel_pointer_capture();
         deliver_to_all(self.root.as_mut(), &Event::WindowDeactivated);
         crate::animation::request_draw();

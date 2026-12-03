@@ -204,6 +204,7 @@ mod text_toggle_repaint_tests;
 mod text_vertical_metrics;
 mod toast;
 mod tool_tip_activation;
+mod tool_tip_after_deactivate;
 mod tool_tip_device_scale;
 mod tool_tip_placement;
 mod tooltip_hover_redraw;

@@ -375,6 +375,31 @@ fn press_hides_tip_and_suppresses_reshow() {
 }
 
 #[test]
+fn press_lost_to_window_deactivation_does_not_hold_tip_down() {
+    // The press opens something outside the app (a native file box), so its
+    // release never comes back; the window losing activation, delivered to
+    // every widget, ends the press. Leaving and re-entering then shows the
+    // tip as after an ordinary click.
+    let _g = pin_clock(Instant::now());
+    let timings = tooltip_timings();
+    let mut t = text_tooltip();
+
+    move_to(&mut t, 10.0, 10.0);
+    t.on_event(&Event::MouseDown {
+        pos: Point::new(10.0, 10.0),
+        button: MouseButton::Left,
+        modifiers: Default::default(),
+    });
+    t.on_event(&Event::WindowDeactivated);
+    t.on_event(&Event::WindowActivated);
+
+    move_to(&mut t, 100.0, 100.0); // leave
+    move_to(&mut t, 10.0, 10.0); // re-enter
+    crate::clock::advance(timings.initial_delay);
+    assert!(t.update_visibility());
+}
+
+#[test]
 fn autopop_dismisses_tip_after_timeout() {
     let _g = pin_clock(Instant::now());
     let timings = tooltip_timings();

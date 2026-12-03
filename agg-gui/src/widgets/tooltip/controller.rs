@@ -28,7 +28,9 @@
 //! The state machine mirrors [`Tooltip::update_visibility`](super::Tooltip):
 //! initial delay → reshow delay when warm → autopop dismiss → hide-on-press /
 //! hide-on-leave. It reuses [`super::timings`] wholesale rather than
-//! duplicating the delays.
+//! duplicating the delays. No tip shows while a button is held; the window
+//! losing activation ends the press as its release would
+//! ([`on_window_deactivated`]), since that release goes to another window.
 //!
 //! # Waking a reactive shell
 //!
@@ -473,6 +475,15 @@ pub fn current_text() -> String {
 /// because `suppressed` stays set until the target changes).
 pub(crate) fn on_pointer_up() {
     CONTROLLER.with(|c| c.borrow_mut().pointer_down = false);
+}
+
+/// The window lost activation: the held press ends as a release would, since
+/// its release goes to whatever the user switched to (a native file box the
+/// press opened) and never reaches the App. Without this every tip stays
+/// down until the next click in the app. As after a release, the pressed
+/// widget's tip still waits for the pointer to leave and re-enter.
+pub(crate) fn on_window_deactivated() {
+    on_pointer_up();
 }
 
 // --- Test / introspection hooks ------------------------------------------------

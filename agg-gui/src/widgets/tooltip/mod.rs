@@ -571,7 +571,9 @@ impl Widget for Tooltip {
                     .map(|child| child.on_event(event))
                     .unwrap_or(EventResult::Ignored)
             }
-            Event::MouseUp { .. } => {
+            // A press whose release went to another window (a native file
+            // box the press opened) ends when the window loses activation.
+            Event::MouseUp { .. } | Event::WindowDeactivated => {
                 self.pointer_down = false;
                 self.children
                     .first_mut()

@@ -8,6 +8,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.13]
+
+### Fixed
+
+- Tooltips show again after a press whose release went to another window, such as a press that
+  opens a native file box. The window losing activation (`App::on_window_deactivated`) now ends
+  the press for the central tooltip controller and for the `Tooltip` wrapper, as a release would;
+  before, both kept treating the button as held and showed no tip anywhere until the next click in
+  the app. As after an ordinary click, the pressed widget's own tip waits for the pointer to leave
+  and come back.
+
 ## [0.7.12]
 
 ### Changed
