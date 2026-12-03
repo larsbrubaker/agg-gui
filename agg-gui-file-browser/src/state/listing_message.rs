@@ -1,6 +1,10 @@
 //! A folder whose listing is only a message: the one `MessageItem` a folder lists when it has
 //! nothing else to show ("Loading..." while its listing is on its way; why it could not be
-//! listed, such as an expired sign-in). The message is the folder's state, not something the user
+//! listed, such as an expired sign-in). A folder refused for the sign-in is listed by signing in
+//! (`sign_in`); one whose listing failed otherwise (`ListingFailure::Other`: no answer, an error)
+//! may list when asked again (`retry`, the list's Try Again). Any other message (a folder that
+//! says why it is empty, a folder on disk that cannot be read) is the folder's answer, which
+//! asking again would only repeat. The message is the folder's state, not something the user
 //! can select, open, rename or drag, so the list shows it in the place of its rows
 //! ([`ListingMessage`], `BrowserState::listing_message`) and lists no rows for it
 //! (`mark_listed`), so Select All and the arrow keys find nothing either. A missing-file row (a
@@ -22,6 +26,9 @@ pub struct ListingMessage {
     pub loading: bool,
     /// Whether the folder was refused for the sign-in, which signing in recovers.
     pub sign_in: bool,
+    /// Whether the folder's listing failed for another reason (`ListingFailure::Other`), which
+    /// listing it again may get past (`BrowserState::relist`).
+    pub retry: bool,
 }
 
 /// The message `entries` are, when they are only one: a single `MessageItem` that is not a
@@ -39,6 +46,7 @@ pub fn entries_message(entries: &[BrowserEntry]) -> Option<ListingMessage> {
         text: message.name().to_string(),
         loading: message.name() == MessageItem::loading().name(),
         sign_in: false,
+        retry: false,
     })
 }
 
@@ -68,7 +76,8 @@ impl BrowserState {
     }
 
     /// The message the showing folder lists in place of its contents, if that is all it lists;
-    /// a refusal for the sign-in says so (`sign_in`). Never for search results.
+    /// a refusal for the sign-in says so (`sign_in`), any other failed listing that it can be
+    /// asked again (`retry`). Never for search results.
     pub fn listing_message(&self) -> Option<ListingMessage> {
         if self.showing_search_results().is_some() {
             return None;
@@ -76,6 +85,7 @@ impl BrowserState {
         let failure = self.active_container().and_then(|c| c.listing_failure());
         entries_message(&self.entries()).map(|message| ListingMessage {
             sign_in: !message.loading && failure == Some(ListingFailure::SignIn),
+            retry: !message.loading && failure == Some(ListingFailure::Other),
             ..message
         })
     }

@@ -8,8 +8,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.0.18]
+
 ### Added
 
+- Try Again under the message of a folder that could not be listed (`ListingFailure::Other`): it
+  lists the folder again (`BrowserState::relist`) and the list shows what came of it. Only there:
+  not while loading, not for a refusal of the sign-in (that has Sign In), not for any other
+  message, which asking again would only repeat. It is drawn through `BrowserLook::message_button`
+  as Sign In is, named `BrowserNames::try_again_button` ("Library Folder Try Again Button" by
+  default), titled `tr("Try Again")` (in `ENGLISH_TEXTS`). In a list too short for the text over
+  the button but wide enough, the message's button (Sign In or Try Again) goes beside the text.
+- `ListingMessage::retry`: whether the showing folder's listing failed for a reason listing it
+  again may get past.
 - Enter on the list opens the selection as a double click on it would: one selected row is
   activated (a folder opens), and of several every selected item is, in the list's order, the
   folders among them left. With nothing it opens, Enter is left to the app (a dialog's own
@@ -17,6 +28,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `Activation::Enter`, how `BrowserActions::activate` hears an item opened by Enter. `Activation`
   is `#[non_exhaustive]`, so an app's existing match keeps compiling; an app that treats a
   double click and a tap differently decides which Enter is like.
+
+### Changed
+
+- **Breaking:** `BrowserNames` has a new field, `try_again_button`, and `ListingMessage` a new
+  field, `retry`. An app that builds either without `..Default::default()` (or, for
+  `ListingMessage`, at all) adds the field.
 
 ## [0.0.17]
 

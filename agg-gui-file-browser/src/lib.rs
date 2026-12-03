@@ -276,6 +276,7 @@ pub const ENGLISH_TEXTS: &[&str] = &[
     "These items are already in {0}.",
     "This folder can't be changed",
     "This folder is busy. Open it again to see the change.",
+    "Try Again",
     "Undo didn't finish: {0}",
     "Undo",
     "Undone: {0}",

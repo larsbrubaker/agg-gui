@@ -231,6 +231,8 @@ pub struct BrowserNames {
     pub folder_message_text: String,
     /// The Sign In button under a folder refused for the sign-in.
     pub sign_in_button: String,
+    /// The Try Again button under a folder whose listing failed otherwise.
+    pub try_again_button: String,
     /// The "Searching for ..." line over a search's results.
     pub search_status: String,
     /// A search section's header (template; its expand toggle is the header's name and
@@ -293,6 +295,7 @@ impl Default for BrowserNames {
             folder_message: "Library Folder Message".into(),
             folder_message_text: "Library Folder Message Text".into(),
             sign_in_button: "Library Folder Sign In Button".into(),
+            try_again_button: "Library Folder Try Again Button".into(),
             search_status: "Search Status".into(),
             search_section: "Search Section {name}".into(),
             tree: "Library TreeView".into(),
@@ -371,9 +374,9 @@ pub trait BrowserLook {
         None
     }
 
-    /// The button a folder's message offers (its Sign In), titled `title`, taking a press while
-    /// `enabled` says so and running `press`; the widget carries `name` itself, so what finds it
-    /// by name reads whether it takes a press. `None` (the default) is agg-gui's `Button` in the
+    /// The button a folder's message offers (its Sign In or Try Again), titled `title`, taking a
+    /// press while `enabled` says so and running `press`; the widget carries `name` itself, so
+    /// what finds it by name reads whether it takes a press. `None` (the default) is agg-gui's `Button` in the
     /// browser's font.
     fn message_button(
         &self,

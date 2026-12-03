@@ -1,6 +1,6 @@
 //! A folder whose listing is only a message ("Loading...", a refusal) lists no rows a user could
 //! select, says its message for the list to show in their place, and says when signing in would
-//! list it; a missing-file row stays a row.
+//! list it, or listing it again might; a missing-file row stays a row.
 
 use std::rc::Rc;
 
@@ -57,6 +57,7 @@ fn a_loading_folder_shows_its_message_and_lists_no_rows() {
             text: MessageItem::loading().name().to_string(),
             loading: true,
             sign_in: false,
+            retry: false,
         })
     );
     BrowserState::click(&state, 0, Modifiers::default());
@@ -84,6 +85,12 @@ fn a_folder_refused_for_the_sign_in_says_signing_in_lists_it() {
         other.borrow().listing_message().map(|m| m.sign_in),
         Some(false)
     );
+    assert_eq!(
+        other.borrow().listing_message().map(|m| m.retry),
+        Some(true),
+        "a folder that could not be listed can be listed again"
+    );
+    assert!(!message.retry, "a refusal of the sign-in is signing in's");
 }
 
 #[test]

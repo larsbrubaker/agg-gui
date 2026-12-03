@@ -6,8 +6,14 @@
 //! on its side can make short: the icon is left out when it and the text don't both fit, and
 //! text taller than the list fills it and scrolls. A folder refused for the sign-in shows the
 //! app's Sign In under its text (`BrowserActions::sign_in`, asked again at each layout so the
-//! text and button follow the sign-in as it goes on); the button keeps its room, the text giving
-//! up its room first. An app that cannot sign in shows the message alone.
+//! text and button follow the sign-in as it goes on); an app that cannot sign in shows the
+//! message alone. A folder whose listing failed otherwise (`ListingMessage::retry`) shows Try
+//! Again there, which lists the folder again (`BrowserState::relist`): the list shows what came
+//! of it, "Loading..." while an answer is on its way. No other message gets a button, since
+//! asking again would only repeat the folder's answer. Either button is the look's own when it
+//! makes one (`BrowserLook::message_button`). The button keeps its room, the text giving up its
+//! room first; in a list too short for the text over the button but wide enough (a phone on its
+//! side) the button goes beside the text, which then has the list's whole height.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,8 +23,8 @@ use agg_gui::text::Font;
 use agg_gui::{
     Button, DrawCtx, Event, EventResult, Label, LabelAlign, Rect, ScrollView, Size, VAnchor, Widget,
 };
+use agg_gui_files::tr;
 
-use crate::actions::SignInOffer;
 use crate::look::{BrowserIcon, BrowserNames, BrowserStyle};
 use crate::state::{BrowserState, ListingMessage};
 
@@ -32,14 +38,19 @@ const ICON_GAP: f64 = 8.0;
 const SIDE_MARGIN: f64 = 16.0;
 /// The widest the text runs, so a wide list still reads as a short paragraph.
 const MAX_TEXT_WIDTH: f64 = 420.0;
-/// The room between the text and the Sign In button.
+/// The room between the text and the button under it.
 const BUTTON_GAP: f64 = 10.0;
+/// The narrowest the text's room may be with the button beside it rather than under it.
+const MIN_WIDTH_BESIDE_BUTTON: f64 = 240.0;
 
 /// What the message and its button show, as last built.
 #[derive(Clone, PartialEq)]
 struct Shown {
     text: String,
+    /// The Sign In's title.
     action: Option<String>,
+    /// The Try Again's title.
+    try_again: Option<String>,
 }
 
 /// A folder's message, centred in the list (see the module header).
@@ -49,10 +60,13 @@ pub struct FolderMessage {
     icon: Option<Art>,
     icon_rect: Rect,
     icon_fits: bool,
-    /// The `ScrollView` over the wrapped text, then the Sign In button when there is one.
+    /// The `ScrollView` over the wrapped text, then the Sign In or Try Again button when there
+    /// is one.
     children: Vec<Box<dyn Widget>>,
-    /// The browser, asked for its Sign In when the folder was refused for the sign-in.
-    sign_in: Option<Rc<RefCell<BrowserState>>>,
+    /// The browser: asked for its Sign In, listed again by Try Again, and holding the look.
+    state: Rc<RefCell<BrowserState>>,
+    /// Whether the folder was refused for the sign-in, so the app is asked for its Sign In.
+    sign_in: bool,
     /// The folder's own message, what the Sign In is asked about.
     folder_text: String,
     shown: Shown,
@@ -77,6 +91,7 @@ impl FolderMessage {
         let shown = Shown {
             text: message.text.clone(),
             action: None,
+            try_again: None,
         };
         let mut view = Self {
             bounds: Rect::default(),
@@ -84,7 +99,8 @@ impl FolderMessage {
             icon_rect: Rect::default(),
             icon_fits: false,
             children: Vec::new(),
-            sign_in: message.sign_in.then(|| Rc::clone(state)),
+            state: Rc::clone(state),
+            sign_in: !message.loading && message.sign_in,
             folder_text: message.text.clone(),
             shown,
             enabled: Rc::new(std::cell::Cell::new(true)),
@@ -93,6 +109,11 @@ impl FolderMessage {
             font,
         };
         view.children = vec![view.text_view(&message.text)];
+        if !message.loading && !message.sign_in && message.retry {
+            let title = tr("Try Again");
+            view.children.push(view.try_again_button(&title));
+            view.shown.try_again = Some(title);
+        }
         view.follow_sign_in();
         view
     }
@@ -110,11 +131,11 @@ impl FolderMessage {
     /// Asks the app for its Sign In (with the state let go) and builds the text and button
     /// again when what they show changed.
     fn follow_sign_in(&mut self) {
-        let Some(state) = &self.sign_in else {
+        if !self.sign_in {
             return;
-        };
+        }
         let (actions, snapshot) = {
-            let s = state.borrow();
+            let s = self.state.borrow();
             (Rc::clone(&s.config().actions), s.snapshot())
         };
         let offer = actions.sign_in(&snapshot, &self.folder_text);
@@ -122,10 +143,12 @@ impl FolderMessage {
             Some(offer) => Shown {
                 text: offer.text.clone(),
                 action: Some(offer.action.clone()),
+                try_again: None,
             },
             None => Shown {
                 text: self.folder_text.clone(),
                 action: None,
+                try_again: None,
             },
         };
         self.enabled
@@ -135,40 +158,51 @@ impl FolderMessage {
         }
         let mut children = vec![self.text_view(&shown.text)];
         if let Some(offer) = offer {
-            children.push(self.button(offer));
+            let shown = Rc::clone(&self.enabled);
+            let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || shown.get());
+            let name = self.names.sign_in_button.clone();
+            children.push(self.button(&offer.action, &name, enabled, offer.press));
         }
         self.children = children;
         self.shown = shown;
     }
 
-    /// The Sign In button for `offer`.
-    fn button(&self, offer: SignInOffer) -> Box<dyn Widget> {
-        let shown = Rc::clone(&self.enabled);
-        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || shown.get());
-        let name = &self.names.sign_in_button;
-        let look = self
-            .sign_in
-            .as_ref()
-            .map(|state| Rc::clone(&state.borrow().config().look));
-        let made = look.and_then(|look| {
-            look.message_button(
-                &offer.action,
-                name,
-                Rc::clone(&enabled),
-                Rc::clone(&offer.press),
-            )
+    /// The Try Again button titled `title`: it lists the showing folder again. It holds the
+    /// browser weakly, as the browser holds the list.
+    fn try_again_button(&self, title: &str) -> Box<dyn Widget> {
+        let state = Rc::downgrade(&self.state);
+        let press: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(state) = state.upgrade() {
+                state.borrow_mut().relist();
+                agg_gui::animation::request_layout();
+            }
         });
-        if let Some(button) = made {
+        let name = self.names.try_again_button.clone();
+        self.button(title, &name, Rc::new(|| true), press)
+    }
+
+    /// The message's button titled `title` and named `name`, taking a press while `enabled`
+    /// says so and running `press`: the look's own when it makes one, else agg-gui's `Button`.
+    fn button(
+        &self,
+        title: &str,
+        name: &str,
+        enabled: Rc<dyn Fn() -> bool>,
+        press: Rc<dyn Fn()>,
+    ) -> Box<dyn Widget> {
+        let look = Rc::clone(&self.state.borrow().config().look);
+        if let Some(button) =
+            look.message_button(title, name, Rc::clone(&enabled), Rc::clone(&press))
+        {
             return button;
         }
-        let press = Rc::clone(&offer.press);
-        let mut button = Button::new(offer.action, Arc::clone(&self.font))
+        let mut button = Button::new(title.to_string(), Arc::clone(&self.font))
             .with_font_size(self.style.font_size)
             .with_enabled_fn(move || enabled())
             .on_click(move || press());
         // Named on the button itself, so what finds it by name reads the button's own state
         // (whether it takes a press).
-        button.set_name(Some(self.names.sign_in_button.clone()));
+        button.set_name(Some(name.to_string()));
         Box::new(button)
     }
 
@@ -226,20 +260,32 @@ impl Widget for FolderMessage {
     }
     fn layout(&mut self, available: Size) -> Size {
         self.follow_sign_in();
-        // The Sign In keeps its room under the text; the text gives up its room first.
+        // The button keeps its room under the text; the text gives up its room first.
         let button = self.children.get_mut(1).map(|button| {
             let size = button.layout(available);
             Size::new(size.width.min(available.width), size.height)
         });
-        let button_room = button.map_or(0.0, |b| b.height + BUTTON_GAP);
-        let text_area = Size::new(available.width, (available.height - button_room).max(0.0));
+        let mut button_room = button.map_or(0.0, |b| b.height + BUTTON_GAP);
+        let mut text_area = Size::new(available.width, (available.height - button_room).max(0.0));
         let Some(scroll) = self.children.first_mut() else {
             return available;
         };
-        let text_height = match scroll.children_mut().first_mut() {
-            Some(text) => text.layout(text_area).height,
+        // The text's height in `area`, measured as the scroll view will lay it out.
+        let mut measure = |area: Size| match scroll.children_mut().first_mut() {
+            Some(text) => text.layout(area).height,
             None => 0.0,
         };
+        let mut text_height = measure(text_area);
+        // Too short for the text over the button, a wide enough list puts the button beside it.
+        let width_beside = available.width - button.map_or(0.0, |b| b.width + SIDE_MARGIN);
+        let beside = button.is_some()
+            && text_height > text_area.height
+            && width_beside >= MIN_WIDTH_BESIDE_BUTTON;
+        if beside {
+            button_room = 0.0;
+            text_area = Size::new(width_beside, available.height);
+            text_height = measure(text_area);
+        }
         self.icon_fits =
             self.icon.is_some() && ICON_SIZE + ICON_GAP + text_height <= text_area.height;
         let icon_height = match self.icon_fits {
@@ -253,23 +299,25 @@ impl Widget for FolderMessage {
             true => Rect::new(
                 0.0,
                 (text_area.height - block) / 2.0 + button_room,
-                available.width,
+                text_area.width,
                 text_height,
             ),
-            false => Rect::new(0.0, button_room, available.width, text_area.height),
+            false => Rect::new(0.0, button_room, text_area.width, text_area.height),
         };
         scroll.layout(Size::new(text_box.width, text_box.height));
         scroll.set_bounds(text_box);
         if let (Some(size), Some(button)) = (button, self.children.get_mut(1)) {
-            button.set_bounds(Rect::new(
-                ((available.width - size.width) / 2.0).max(0.0),
-                (text_box.y - BUTTON_GAP - size.height).max(0.0),
-                size.width,
-                size.height,
-            ));
+            let (x, y) = match beside {
+                true => (text_area.width, (available.height - size.height) / 2.0),
+                false => (
+                    (available.width - size.width) / 2.0,
+                    text_box.y - BUTTON_GAP - size.height,
+                ),
+            };
+            button.set_bounds(Rect::new(x.max(0.0), y.max(0.0), size.width, size.height));
         }
         self.icon_rect = Rect::new(
-            (available.width - ICON_SIZE) / 2.0,
+            (text_area.width - ICON_SIZE) / 2.0,
             text_box.y + text_box.height + ICON_GAP,
             ICON_SIZE,
             ICON_SIZE,
@@ -289,6 +337,10 @@ impl Widget for FolderMessage {
             ("text", self.shown.text.clone()),
             ("icon", self.icon_fits.to_string()),
             ("sign_in", self.shown.action.clone().unwrap_or_default()),
+            (
+                "try_again",
+                self.shown.try_again.clone().unwrap_or_default(),
+            ),
         ]
     }
 }
