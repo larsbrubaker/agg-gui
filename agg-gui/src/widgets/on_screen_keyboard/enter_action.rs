@@ -9,8 +9,13 @@
 //! [`Widget::text_input_hints`](crate::widget::Widget::text_input_hints);
 //! [`super::set_text_input_focused_with_hints`] stores them for the paint
 //! pass (`paint.rs`) and the sentence-start rule ([`super`]).
-//! The Enter key still sends the same `Key::Enter` to the field whatever
-//! it shows; the field decides what Enter means.
+//! The Enter key sends the same `Key::Enter` to the field whatever it
+//! shows, and the field decides what Enter means (a one-line field applies
+//! its value). For an action that finishes with the field
+//! ([`EnterAction::puts_keyboard_away`]: Done, Search, Go) the key then puts
+//! the keyboard away, the field losing its focus as with the hide chevron,
+//! as the phone's done key does; `pointer.rs` does both. A new line, the next
+//! or previous field and Send keep it up.
 
 /// What pressing Enter does in the focused field, which decides the Enter
 /// key's icon.
@@ -19,7 +24,8 @@ pub enum EnterAction {
     /// Starts a new line (multi-line text): the bent return arrow.
     #[default]
     Newline,
-    /// Finishes editing the field: a check mark.
+    /// Finishes editing the field (applies its value and puts the keyboard
+    /// away): a check mark.
     Done,
     /// Runs a search: a magnifier.
     Search,
@@ -32,6 +38,23 @@ pub enum EnterAction {
     Go,
     /// Sends a message: a paper plane.
     Send,
+}
+
+impl EnterAction {
+    /// Whether the Enter key puts the keyboard away after the field takes
+    /// Enter: `true` for the actions that finish with the field (Done
+    /// applies a value, Search and Go show a result the keyboard would
+    /// cover). A new line keeps typing, Next and Previous move on to another
+    /// field, and Send leaves the conversation open for the next message.
+    pub fn puts_keyboard_away(self) -> bool {
+        match self {
+            EnterAction::Done | EnterAction::Search | EnterAction::Go => true,
+            EnterAction::Newline
+            | EnterAction::Next
+            | EnterAction::Previous
+            | EnterAction::Send => false,
+        }
+    }
 }
 
 /// The focused field's hints for the on-screen keyboard.

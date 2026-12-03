@@ -85,7 +85,10 @@
 //!   so the key the user expects is there and does something useful);
 //! - let the user put the keyboard away (Gboard: the chevron below the keys;
 //!   the iPhone has no hide key, and as there a tap outside the field takes
-//!   its focus and the keyboard with it);
+//!   its focus and the keyboard with it; on both, the tick of a one-line
+//!   field, and Search and Go, apply what was typed and then put it away,
+//!   the field losing its focus, while a many-line field's return arrow
+//!   starts a new line: `enter_action.rs`);
 //! - add no latency, repeat a held Backspace, and never lose a tap to a drag or
 //!   a long press;
 //! - tell the app its exact height the moment it changes, so the app lays out

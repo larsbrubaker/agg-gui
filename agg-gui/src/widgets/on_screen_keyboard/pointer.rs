@@ -10,6 +10,9 @@
 //! sliding along the popup's row and types it by lifting. A press on the
 //! space bar (and Gboard's Backspace) may instead become a caret slide or the
 //! iPhone's trackpad, which `cursor_slide.rs` runs from these handlers.
+//! The Enter key sends Enter and, for a field whose Enter finishes it (a
+//! tick in a one-line field), then puts the keyboard away
+//! (`enter_action.rs`).
 
 use crate::event::{Key, Modifiers, MouseButton};
 use crate::geometry::Point;
@@ -330,7 +333,13 @@ fn commit_key_press(index: usize, modifiers: Modifiers) {
         key::KeyAction::Char(c) => type_char(c, modifiers),
         key::KeyAction::Backspace => push_synthetic_key(Key::Backspace, modifiers),
         key::KeyAction::Enter => {
+            // The field takes Enter first (the App drains typed keys before
+            // the dismiss), so a one-line field applies its value, and then
+            // the keyboard goes away for an action that finishes the field.
             push_synthetic_key(Key::Enter, modifiers);
+            if with_state_ref(|s| s.hints.enter_action.puts_keyboard_away()) {
+                dismiss();
+            }
         }
         key::KeyAction::Space => push_synthetic_key(Key::Char(' '), modifiers),
         key::KeyAction::Switch(target) => {

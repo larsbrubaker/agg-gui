@@ -8,6 +8,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.7.12]
+
+### Changed
+
+- The on-screen keyboard's Enter key puts the keyboard away after the field takes Enter when the
+  field's Enter finishes it: `EnterAction::Done` (the tick of a one-line field, the default for a
+  `TextField`), `Search` and `Go`. The field gets `Key::Enter` first, so a `TextField` runs
+  `on_enter` and applies its value (`on_edit_complete`) exactly as before, then loses its focus as
+  with the hide chevron, and the keyboard slides down. On the iPhone layout, which has no hide
+  key, this is the keyboard's own way out. A many-line field's return arrow still starts a new
+  line, and `Next`, `Previous` and `Send` keep the keyboard up. New
+  `EnterAction::puts_keyboard_away` says which actions do.
+
 ## [0.7.11]
 
 ### Added
