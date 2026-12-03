@@ -199,6 +199,9 @@ pub enum Activation {
     DoubleClick,
     /// One tap, in a browser whose taps activate (`BrowserOptions::tap_activates`).
     Tap,
+    /// The Enter key on the selected rows, which opens them as a double click on each would
+    /// (`BrowserState::activate_selection`).
+    Enter,
 }
 
 /// The Sign In a folder refused for the sign-in offers under its message: what the message
@@ -236,7 +239,7 @@ pub trait BrowserActions {
         builtins.default_menu()
     }
 
-    /// Activates `entry` (`how`: a double click or a tap) the app's way, answering whether it did.
+    /// Activates `entry` (`how`: a double click, a tap or Enter) the app's way, answering whether it did.
     /// When it did not, the browser does its own: a folder row opens, an item does nothing. The
     /// default leaves every activation to the browser.
     fn activate(&self, state: &BrowserRef, entry: &Entry, how: Activation) -> bool {

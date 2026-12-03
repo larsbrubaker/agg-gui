@@ -5,7 +5,9 @@
 //! in the list asks for it): the history's undo and redo keys (`history/run.rs`), Control+A
 //! (Command+A on a Mac) selects every row, Escape empties the selection, Delete and Backspace run
 //! the selection menu's Remove (the built-in's with its question, or the app's own row marked
-//! `as_remove`; nothing when it can't run), and the arrow keys move it (Shift extends it from the
+//! `as_remove`; nothing when it can't run), Enter opens the selection as a double click on it
+//! would (`BrowserState::activate_selection`; left to the app when there is nothing it opens,
+//! and with Control, Command or Alt held), and the arrow keys move it (Shift extends it from the
 //! anchor), Up and Down to the nearest row or tile in the line above or below. Row rectangles are read from the list's own
 //! widgets in the scrolled content's coordinates, which the band is kept in, so it stays on its
 //! rows as the list scrolls. A folder's message (`list/message.rs`) stands alone in the list's
@@ -184,6 +186,9 @@ pub fn list_key_event(
                 crate::list::list_menu::MenuScope::Selection,
             );
             crate::list::list_menu::run_remove_row(&rows);
+            EventResult::Consumed
+        }
+        Key::Enter if !command && !modifiers.alt && BrowserState::activate_selection(state) => {
             EventResult::Consumed
         }
         Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown if !command => {

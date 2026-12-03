@@ -1,9 +1,10 @@
-//! Activating a row (a double click, or one tap where taps activate), the browser's config and
-//! report, and its app slot. A folder opens. A browser whose double clicks go to its host
+//! Activating a row (a double click, one tap where taps activate, or Enter on the selection:
+//! `activate_selection`), the browser's config and report, and its app slot. A folder opens. A browser whose double clicks go to its host
 //! (`DoubleClickTarget::Host`: a save or open dialog) keeps a part's activation as an
 //! [`ItemEvent`] for the host to take (`take_item_events`); otherwise it is queued as a snapshot
 //! (`BrowserRef`, `Entry`) and handed to the config's `BrowserActions::activate` by `run_hooks`.
-//! Every public way to activate a row (`activate`, `click`, `press`, `finish_tap`) takes the
+//! Every public way to activate a row (`activate`, `activate_selection`, `click`, `press`,
+//! `finish_tap`) takes the
 //! shared state, queues under its borrow and runs the hooks once the borrow has ended, so a hook
 //! may borrow the browser and no activation is left waiting; the queue-only forms are private.
 //!
@@ -132,20 +133,66 @@ impl BrowserState {
     /// `activate`'s queueing half: an item's activation waits for `run_hooks`. Kept private so
     /// no caller can queue one and leave it waiting.
     pub(super) fn activate_in(&mut self, index: usize, how: Activation) {
-        match self.listed_entry(index) {
-            Some(BrowserEntry::Container(link)) => self.open(link.as_ref()),
-            Some(entry @ BrowserEntry::Item(_)) if self.item_events.is_some() => {
+        if let Some(entry) = self.listed_entry(index) {
+            self.activate_entry_in(entry, how);
+        }
+    }
+
+    /// Queues the activation of `entry`, a row the list shows (see `activate_in`).
+    fn activate_entry_in(&mut self, entry: BrowserEntry, how: Activation) {
+        match entry {
+            BrowserEntry::Container(link) => self.open(link.as_ref()),
+            entry @ BrowserEntry::Item(_) if self.item_events.is_some() => {
                 if let Some(events) = self.item_events.as_mut() {
                     events.push(ItemEvent::Activated(entry));
                 }
             }
-            Some(BrowserEntry::Item(item)) => {
+            BrowserEntry::Item(item) => {
                 let entry = Entry::new(item, self.path_names());
                 let browser = self.snapshot();
                 self.pending_activations.push((browser, entry, how));
             }
-            None => {}
         }
+    }
+
+    /// Enter on the list: opens the selection as a double click on it would, the hooks running
+    /// once `state`'s borrow has ended. One selected row is activated, a folder opening. Of
+    /// several, every selected item is activated, in the list's order (as double clicking each
+    /// in turn), and the folders among them are left, since one list shows one folder. Answers
+    /// whether anything was activated: with nothing selected, or only folders among several,
+    /// Enter is the app's (a dialog's own Enter).
+    pub fn activate_selection(state: &Rc<RefCell<Self>>) -> bool {
+        let activated = state.borrow_mut().activate_selection_in();
+        Self::run_hooks(state);
+        activated
+    }
+
+    /// `activate_selection`'s queueing half. The selection is put in the list's order: a row by
+    /// its object, or by its identity (`identity_key`) when the folder listed it again as a new
+    /// object since it was selected; a row the list no longer shows is left.
+    fn activate_selection_in(&mut self) -> bool {
+        let position = |selected: &BrowserEntry| {
+            let key = selected.identity_key();
+            self.listed
+                .iter()
+                .position(|e| e.same_row(selected))
+                .or_else(|| self.listed.iter().position(|e| e.identity_key() == key))
+        };
+        let mut rows: Vec<(usize, BrowserEntry)> = self
+            .selected
+            .iter()
+            .filter_map(|s| Some((position(s)?, s.clone())))
+            .collect();
+        rows.sort_by_key(|(index, _)| *index);
+        rows.dedup_by_key(|(index, _)| *index);
+        if rows.len() > 1 {
+            rows.retain(|(_, entry)| matches!(entry, BrowserEntry::Item(_)));
+        }
+        let activated = !rows.is_empty();
+        for (_, entry) in rows {
+            self.activate_entry_in(entry, Activation::Enter);
+        }
+        activated
     }
 
     /// The clicks and double clicks since the last ask, for a host that hears them
