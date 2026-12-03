@@ -1,17 +1,18 @@
 //! The list's side of the selection gestures (`list/mod.rs` calls these): a left press on the
-//! list's empty space starts a rubber band (`BrowserState::begin_band`), each move selects the
-//! rows and tiles the band touches, and the band is drawn over them in the accent, its corners
-//! rounded like theirs; and the keys the list takes while it has the keyboard (a press anywhere
-//! in the list asks for it): the history's undo and redo keys (`history/run.rs`), Control+A
-//! (Command+A on a Mac) selects every row, Escape empties the selection, Delete and Backspace run
-//! the selection menu's Remove (the built-in's with its question, or the app's own row marked
-//! `as_remove`; nothing when it can't run), Enter opens the selection as a double click on it
-//! would (`BrowserState::activate_selection`, asking first above the options' `open_many`; left
-//! to the app when there is nothing it opens, and with Control, Command or Alt held), and the arrow keys move it (Shift extends it from the
-//! anchor), Up and Down to the nearest row or tile in the line above or below. Row rectangles are read from the list's own
-//! widgets in the scrolled content's coordinates, which the band is kept in, so it stays on its
-//! rows as the list scrolls. A folder's message (`list/message.rs`) stands alone in the list's
-//! place with nothing to select: a press there starts no band.
+//! list's empty space starts a rubber band (`BrowserState::begin_band`), each move selects the rows
+//! and tiles the band touches, and the band is drawn over them in the accent, its corners rounded
+//! like theirs; and the keys the list takes while it has the keyboard (a press anywhere in the list
+//! asks for it): the history's undo and redo keys (`history/run.rs`), Control+A (Command+A on a
+//! Mac) selects every row, Escape empties the selection, Delete and Backspace run the selection
+//! menu's Remove (the built-in's with its question, or the app's own row marked `as_remove`;
+//! nothing when it can't run), Enter opens the selection as a double click on it would
+//! (`BrowserState::activate_selection`, asking first above the options' `open_many`; left to the
+//! app when there is nothing it opens, and with Control, Command or Alt held), and the arrow keys
+//! move it (Shift extends it from the anchor), Up and Down to the nearest row or tile in the line
+//! above or below. Row rectangles are read from the list's own widgets in the scrolled content's
+//! coordinates, which the band is kept in, so it stays on its rows as the list scrolls. A folder's
+//! message (`list/message.rs`) stands alone in the list's place with nothing to select: a press
+//! there starts no band.
 
 use std::cell::RefCell;
 use std::rc::Rc;

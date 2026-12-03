@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [0.0.9]
+
+### Added
+
+- `ListingFailure::Unavailable`: the server answered that the folder is not available (gone, or
+  not open to this user), so listing it again only repeats the answer. `Other` now means a
+  failure that listing again may get past (no answer, a server error, an unreadable answer).
+
+### Changed
+
+- **Breaking:** `ListingFailure` has a new variant. An app that matches it exhaustively adds an
+  arm, and a folder that knows its listing was refused for good answers `Unavailable` rather
+  than `Other` (agg-gui-file-browser offers Try Again only for `Other`).
+
 ## [0.0.8]
 
 ### Added

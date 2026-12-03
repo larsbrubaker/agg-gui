@@ -375,9 +375,9 @@ pub trait BrowserLook {
     }
 
     /// The button a folder's message offers (its Sign In or Try Again), titled `title`, taking a
-    /// press while `enabled` says so and running `press`; the widget carries `name` itself, so
-    /// what finds it by name reads whether it takes a press. `None` (the default) is agg-gui's `Button` in the
-    /// browser's font.
+    /// press while `enabled` says so and running `press`; the widget carries `name` itself, so what
+    /// finds it by name reads whether it takes a press. `None` (the default) is agg-gui's `Button`
+    /// in the browser's font.
     fn message_button(
         &self,
         title: &str,

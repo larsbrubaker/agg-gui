@@ -14,8 +14,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - Try Again under the message of a folder that could not be listed (`ListingFailure::Other`): it
   lists the folder again (`BrowserState::relist`) and the list shows what came of it. Only there:
-  not while loading, not for a refusal of the sign-in (that has Sign In), not for any other
-  message, which asking again would only repeat. It is drawn through `BrowserLook::message_button`
+  not while loading (even with the last listing's failure still standing), not for a refusal of
+  the sign-in (that has Sign In), not for a folder the server says is not available
+  (`ListingFailure::Unavailable`), not for any other message, which asking again would only
+  repeat. It is drawn through `BrowserLook::message_button`
   as Sign In is, named `BrowserNames::try_again_button` ("Library Folder Try Again Button" by
   default), titled `tr("Try Again")` (in `ENGLISH_TEXTS`). In a list too short for the text over
   the button but wide enough, the message's button (Sign In or Try Again) goes beside the text.
@@ -27,7 +29,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   Enter). `BrowserState::activate_selection` does it for an app's own key.
 - `BrowserOptions::open_many` ([`OpenMany`]): Enter asks before opening more items than the app
   allows at once, through the app's `BrowserDialogs::confirm` (as Remove asks). Open opens them all
-  in the list's order; Cancel opens none and leaves the selection. The question is the browser's
+  in the list's order, those the list still shows (the folder may change while the question is
+  open); Cancel opens none and leaves the selection. The question is the browser's
   own ("Open {0} items?", in `ENGLISH_TEXTS`) or the app's (`OpenMany::with_question`, made from
   the count). The default, `None`, never asks.
 - `Activation::Enter`, how `BrowserActions::activate` hears an item opened by Enter. `Activation`
@@ -36,6 +39,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- Requires agg-gui-files 0.0.9 (`ListingFailure::Unavailable`).
 - **Breaking:** `BrowserNames` has a new field, `try_again_button`, `BrowserOptions` a new field,
   `open_many`, and `ListingMessage` a new field, `retry`. An app that builds any of them without
   `..Default::default()` (or, for `ListingMessage`, at all) adds the field.

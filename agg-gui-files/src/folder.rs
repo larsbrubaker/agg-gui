@@ -7,7 +7,9 @@
 //! itself answers `search_provider`, and one that reads its own items' pictures answers
 //! `get_thumbnail`. A folder the user can change answers `as_writable` (`writable`). A folder
 //! whose last listing failed says what kind of failure it was ([`ListingFailure`]): the server
-//! refusing the sign-in the request carried, which signing in again recovers, or anything else.
+//! refusing the sign-in the request carried, which signing in again recovers; the folder itself
+//! not being available (gone, or not open to this user), which asking again only repeats; or
+//! anything else, which asking again may get past.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -25,8 +27,11 @@ pub enum ListingFailure {
     /// The server refused the sign-in the request carried (an expired or revoked session):
     /// signing in again, or fresh tokens, list the folder.
     SignIn,
-    /// Any other failure: the folder could not be listed (no answer, a refusal of the folder
-    /// itself, an answer that could not be read).
+    /// The server answered that the folder is not available (it is gone, or not open to this
+    /// user): asking again gives the same answer, so the user has to choose another folder.
+    Unavailable,
+    /// Any other failure, which listing the folder again may get past: no answer, a server error,
+    /// an answer that could not be read.
     Other,
 }
 

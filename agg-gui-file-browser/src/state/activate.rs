@@ -1,12 +1,12 @@
 //! Activating a row (a double click, one tap where taps activate, or Enter on the selection:
-//! `activate_selection`), the browser's config and report, and its app slot. A folder opens. A browser whose double clicks go to its host
-//! (`DoubleClickTarget::Host`: a save or open dialog) keeps a part's activation as an
-//! [`ItemEvent`] for the host to take (`take_item_events`); otherwise it is queued as a snapshot
-//! (`BrowserRef`, `Entry`) and handed to the config's `BrowserActions::activate` by `run_hooks`.
-//! Every public way to activate a row (`activate`, `activate_selection`, `click`, `press`,
-//! `finish_tap`) takes the
-//! shared state, queues under its borrow and runs the hooks once the borrow has ended, so a hook
-//! may borrow the browser and no activation is left waiting; the queue-only forms are private.
+//! `activate_selection`), the browser's config and report, and its app slot. A folder opens. A
+//! browser whose double clicks go to its host (`DoubleClickTarget::Host`: a save or open dialog)
+//! keeps a part's activation as an [`ItemEvent`] for the host to take (`take_item_events`);
+//! otherwise it is queued as a snapshot (`BrowserRef`, `Entry`) and handed to the config's
+//! `BrowserActions::activate` by `run_hooks`. Every public way to activate a row (`activate`,
+//! `activate_selection`, `click`, `press`, `finish_tap`) takes the shared state, queues under its
+//! borrow and runs the hooks once the borrow has ended, so a hook may borrow the browser and no
+//! activation is left waiting; the queue-only forms are private.
 //!
 //! A finger has no double click, so a list can act on one tap instead, on a plain press's release
 //! that did not drag (a finger drag that scrolls the list lets go of its press without a release,
@@ -161,7 +161,8 @@ impl BrowserState {
     /// in turn), and the folders among them are left, since one list shows one folder. More
     /// items than the options' `open_many` allows are opened only once the app's dialogs confirm
     /// its question (`BrowserDialogs::confirm`, asked with the state let go); a no opens none and
-    /// leaves the selection. Answers whether Enter was taken (activated, or asked): with nothing
+    /// leaves the selection. A yes opens those of them the list still shows: the folder may have
+    /// changed, or another shown, while the question was open. Answers whether Enter was taken (activated, or asked): with nothing
     /// selected, or only folders among several, Enter is the app's (a dialog's own Enter).
     pub fn activate_selection(state: &Rc<RefCell<Self>>) -> bool {
         let rows = state.borrow().selection_to_open();
@@ -182,7 +183,12 @@ impl BrowserState {
                     question,
                     Box::new(move |yes| {
                         if let Some(state) = weak.upgrade().filter(|_| yes) {
-                            Self::activate_entries(&state, rows);
+                            let listed: Vec<BrowserEntry> = {
+                                let s = state.borrow();
+                                let still = |e: &BrowserEntry| s.listed_position(e).is_some();
+                                rows.into_iter().filter(still).collect()
+                            };
+                            Self::activate_entries(&state, listed);
                         }
                     }),
                 );
@@ -206,17 +212,10 @@ impl BrowserState {
     /// object, or by its identity (`identity_key`) when the folder listed it again as a new
     /// object since it was selected; a row the list no longer shows is left.
     fn selection_to_open(&self) -> Vec<BrowserEntry> {
-        let position = |selected: &BrowserEntry| {
-            let key = selected.identity_key();
-            self.listed
-                .iter()
-                .position(|e| e.same_row(selected))
-                .or_else(|| self.listed.iter().position(|e| e.identity_key() == key))
-        };
         let mut rows: Vec<(usize, BrowserEntry)> = self
             .selected
             .iter()
-            .filter_map(|s| Some((position(s)?, s.clone())))
+            .filter_map(|s| Some((self.listed_position(s)?, s.clone())))
             .collect();
         rows.sort_by_key(|(index, _)| *index);
         rows.dedup_by_key(|(index, _)| *index);
@@ -224,6 +223,16 @@ impl BrowserState {
             rows.retain(|(_, entry)| matches!(entry, BrowserEntry::Item(_)));
         }
         rows.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    /// Where the list shows `entry`: found by its object, or by its identity (`identity_key`)
+    /// when the folder listed it again as a new object; `None` when the list no longer shows it.
+    fn listed_position(&self, entry: &BrowserEntry) -> Option<usize> {
+        let key = entry.identity_key();
+        self.listed
+            .iter()
+            .position(|e| e.same_row(entry))
+            .or_else(|| self.listed.iter().position(|e| e.identity_key() == key))
     }
 
     /// The clicks and double clicks since the last ask, for a host that hears them

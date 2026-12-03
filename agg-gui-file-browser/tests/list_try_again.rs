@@ -1,9 +1,11 @@
 //! A folder that could not be listed (`ListingFailure::Other`) offers Try Again under its message
 //! (`BrowserList` driven through agg-gui's `App` with real pointer events): pressing it lists the
 //! folder again and the list shows what came of it. Try Again shows only where listing again can
-//! help: never while loading, never for a refusal of the sign-in (that has Sign In), never for a
-//! message that is not a failure. A look can make the button its own, as it can Sign In; and a
-//! list too short for the text over the button puts the button beside the text.
+//! help: never while loading (even with the last listing's failure still standing), never for a
+//! refusal of the sign-in (that has Sign In), never for a folder the server says is not
+//! available, never for a message that is not a failure. A look can make the button its own, as
+//! it can Sign In; and a list too short for the text over the button puts the button beside the
+//! text.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -172,6 +174,15 @@ fn try_again_shows_only_where_listing_again_can_help() {
     let size = (WIDTH, HEIGHT);
     let cases = [
         (MessageItem::loading().name().to_string(), None),
+        // A folder listed again keeps its last failure while the new listing is on its way.
+        (
+            MessageItem::loading().name().to_string(),
+            Some(ListingFailure::Other),
+        ),
+        (
+            "This folder isn't available. Choose another folder.".to_string(),
+            Some(ListingFailure::Unavailable),
+        ),
         (
             "Sign in to see this folder".to_string(),
             Some(ListingFailure::SignIn),

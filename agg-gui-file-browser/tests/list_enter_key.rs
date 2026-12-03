@@ -14,11 +14,11 @@ use std::sync::Arc;
 use agg_gui::text::Font;
 use agg_gui::{App, Key, Modifiers, MouseButton, Point, Rect, Size, Widget};
 use agg_gui_file_browser::{
-    Activation, BrowserActions, BrowserConfig, BrowserDialogs, BrowserList, BrowserOptions,
-    BrowserRef, BrowserState, Confirmation, DialogKind, DoubleClickTarget, Entry, ItemEvent,
-    OpenMany, ViewMode,
+    Activation, BrowserActions, BrowserConfig, BrowserDialogs, BrowserEntry, BrowserList,
+    BrowserOptions, BrowserRef, BrowserState, Confirmation, DialogKind, DoubleClickTarget, Entry,
+    ItemEvent, OpenMany, ViewMode,
 };
-use agg_gui_files::{Folder, MemoryFolder};
+use agg_gui_files::{Folder, MemoryFolder, WritableFolder};
 
 const WIDTH: f64 = 400.0;
 const HEIGHT: f64 = 300.0;
@@ -168,14 +168,33 @@ fn enter_on_several_rows_opens_every_selected_item_in_the_lists_order() {
     );
 }
 
+/// The keys that reach the app past the list (the list left them, `EventResult::Ignored`).
+fn keys_left_to_the_app(app: &mut App) -> Rc<RefCell<Vec<(Key, Modifiers)>>> {
+    let left = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&left);
+    app.set_global_key_handler(move |key, mods| {
+        record.borrow_mut().push((key, mods));
+        false
+    });
+    left
+}
+
 #[test]
 fn enter_with_nothing_to_open_is_left_to_the_app() {
     let (mut app, state, actions) = recording_app();
+    let left = keys_left_to_the_app(&mut app);
+    // A press on the empty space below the rows gives the list the keyboard, selecting nothing.
+    let (x, y) = (200.0, HEIGHT - 10.0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+    app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+    assert!(state.borrow().selected_entries().is_empty());
     assert!(
         !BrowserState::activate_selection(&state),
         "nothing selected"
     );
     press_enter(&mut app);
+    assert_eq!(*left.borrow(), [(Key::Enter, Modifiers::default())]);
     assert!(actions.activated.borrow().is_empty());
     // Several folders and no item: no one folder to open.
     click_row(
@@ -184,9 +203,42 @@ fn enter_with_nothing_to_open_is_left_to_the_app() {
         Modifiers::default(),
     );
     click_row(&mut app, "Notes Row Item Collection", CTRL);
+    left.borrow_mut().clear();
+    press_enter(&mut app);
+    assert_eq!(left.borrow().len(), 1, "Enter on only folders is the app's");
     assert!(!BrowserState::activate_selection(&state));
     assert_eq!(state.borrow().path_names(), ["Home"]);
     assert!(actions.activated.borrow().is_empty());
+}
+
+#[test]
+fn enter_with_control_command_or_alt_is_left_to_the_app() {
+    let (mut app, _, actions) = recording_app();
+    let left = keys_left_to_the_app(&mut app);
+    click_row(&mut app, "Row Item a.txt", Modifiers::default());
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let meta = Modifiers {
+        meta: true,
+        ..Modifiers::default()
+    };
+    for mods in [CTRL, meta, alt] {
+        app.on_key_down(Key::Enter, mods);
+    }
+    assert_eq!(
+        *left.borrow(),
+        [(Key::Enter, CTRL), (Key::Enter, meta), (Key::Enter, alt)]
+    );
+    assert!(actions.activated.borrow().is_empty());
+    // A plain Enter is the list's.
+    press_enter(&mut app);
+    assert_eq!(left.borrow().len(), 3);
+    assert_eq!(
+        *actions.activated.borrow(),
+        [("a.txt".to_string(), Activation::Enter)]
+    );
 }
 
 #[test]
@@ -257,7 +309,10 @@ fn many_selected(
         .dialogs(dialogs.clone())
         .options(options)
         .build();
-    let (mut app, state) = list_app(Box::new(many(count)), config);
+    let folder = many(count);
+    let (mut app, state) = list_app(Box::new(folder.clone()), config);
+    // The test's own hold on the folder, to change it behind the list.
+    state.borrow_mut().set_app_slot(folder);
     click_row(&mut app, "Row Item f01.txt", Modifiers::default());
     app.on_key_down(Key::Char('a'), CTRL);
     assert_eq!(state.borrow().selected_entries().len(), count);
@@ -311,6 +366,39 @@ fn cancel_opens_nothing_and_keeps_the_selection() {
     answer(false);
     assert!(actions.activated.borrow().is_empty());
     assert_eq!(state.borrow().selected_entries().len(), 11);
+}
+
+#[test]
+fn open_opens_only_the_items_the_list_still_shows() {
+    let (mut app, state, actions, dialogs) = many_selected(11, Some(10));
+    press_enter(&mut app);
+    // While the question is open, f03.txt is removed and the folder listed again.
+    let gone = state
+        .borrow()
+        .entries()
+        .into_iter()
+        .find_map(|e| match e {
+            BrowserEntry::Item(item) if item.name() == "f03.txt" => Some(item),
+            _ => None,
+        })
+        .expect("f03.txt is listed");
+    let mut folder = state
+        .borrow()
+        .app_slot::<MemoryFolder>()
+        .cloned()
+        .expect("the folder");
+    folder.remove(&[gone]).expect("f03.txt removed");
+    state.borrow_mut().relist();
+    app.layout(Size::new(WIDTH, HEIGHT));
+    let answer = dialogs
+        .answer
+        .borrow_mut()
+        .take()
+        .expect("an answer to give");
+    answer(true);
+    let mut expected = names(11);
+    expected.remove(2);
+    assert_eq!(*actions.activated.borrow(), expected);
 }
 
 #[test]
