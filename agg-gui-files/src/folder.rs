@@ -27,8 +27,9 @@ pub enum ListingFailure {
     /// The server refused the sign-in the request carried (an expired or revoked session):
     /// signing in again, or fresh tokens, list the folder.
     SignIn,
-    /// The server answered that the folder is not available (it is gone, or not open to this
-    /// user): asking again gives the same answer, so the user has to choose another folder.
+    /// The folder is not available, and asking again gives the same answer (a server saying it
+    /// is gone or not open to this user, a system folder never read): the user has to choose
+    /// another folder.
     Unavailable,
     /// Any other failure, which listing the folder again may get past: no answer, a server error,
     /// an answer that could not be read.

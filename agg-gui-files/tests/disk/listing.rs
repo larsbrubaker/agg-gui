@@ -1,11 +1,12 @@
 //! What a folder on disk lists: its sub-folders by name and the files its rules accept by path,
-//! its `index.md` as the header, a message row saying why a folder it cannot read is empty, and
-//! the same rules carried down to the folders its rows open.
+//! its `index.md` as the header, a message row saying why a folder it cannot read is empty (and
+//! its listing failing: one missing may come back, a restricted one never lists), and the same
+//! rules carried down to the folders its rows open.
 
 use std::rc::Rc;
 
 use agg_gui_files::disk::{AllFiles, DiskFile, DiskFolder};
-use agg_gui_files::{Folder, Item, MessageItem};
+use agg_gui_files::{Folder, Item, ListingFailure, MessageItem};
 
 use super::temp::{stl_only, TempDir};
 
@@ -118,4 +119,35 @@ fn a_removed_index_takes_its_header_with_it() {
     std::fs::remove_file(index).expect("removed");
     folder.load();
     assert_eq!(folder.header_markdown(), "");
+}
+
+#[test]
+fn a_missing_folder_fails_its_listing_until_it_is_back() {
+    let dir = TempDir::new();
+    let path = dir.path().join("Brackets");
+    let mut folder = DiskFolder::new(&path, stl_only());
+    folder.load();
+    assert!(folder.last_load_failed());
+    assert_eq!(
+        folder.listing_failure(),
+        Some(ListingFailure::Other),
+        "a drive reconnected or the folder put back lists it"
+    );
+    std::fs::create_dir(&path).expect("the folder is back");
+    std::fs::write(path.join("Arm.stl"), b"solid arm").expect("its design");
+    folder.load();
+    assert!(!folder.last_load_failed());
+    assert_eq!(folder.listing_failure(), None);
+    assert_eq!(names_of_items(&folder), ["Arm.stl"]);
+}
+
+#[test]
+fn a_restricted_folder_is_unavailable() {
+    // A Windows system folder the browser never reads, whatever is on the disk.
+    let dir = TempDir::new();
+    let path = std::path::PathBuf::from(format!("{}\\$Recycle.Bin", dir.path().display()));
+    let mut folder = DiskFolder::new(path, stl_only());
+    folder.load();
+    assert!(folder.last_load_failed());
+    assert_eq!(folder.listing_failure(), Some(ListingFailure::Unavailable));
 }

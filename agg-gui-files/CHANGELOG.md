@@ -10,9 +10,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
-- `ListingFailure::Unavailable`: the server answered that the folder is not available (gone, or
-  not open to this user), so listing it again only repeats the answer. `Other` now means a
-  failure that listing again may get past (no answer, a server error, an unreadable answer).
+- `ListingFailure::Unavailable`: the folder is not available and asking again gives the same
+  answer (a server saying it is gone or not open to this user, a system folder never read).
+  `Other` now means a failure that listing again may get past (no answer, a server error, an
+  unreadable answer).
+
+### Fixed
+
+- A `DiskFolder` whose listing is only a message now says its listing failed
+  (`last_load_failed`, `listing_failure`): a missing folder, or one that could not be read, is
+  `Other` (a drive reconnected, the folder put back or a permission granted lists it when asked
+  again, so agg-gui-file-browser offers Try Again); a restricted Windows system folder is
+  `Unavailable` (it is never read, whatever the user does). A good listing clears it. The folder
+  tree, which treats a failed listing as unknown rather than empty, now does so for these
+  folders too.
 
 ### Changed
 

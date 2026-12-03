@@ -39,7 +39,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
-- Requires agg-gui-files 0.0.9 (`ListingFailure::Unavailable`).
+- Requires agg-gui-files 0.0.9 (`ListingFailure::Unavailable`; a folder on disk that is missing or
+  can't be read reports its failed listing, so it gets Try Again).
 - **Breaking:** `BrowserNames` has a new field, `try_again_button`, `BrowserOptions` a new field,
   `open_many`, and `ListingMessage` a new field, `retry`. An app that builds any of them without
   `..Default::default()` (or, for `ListingMessage`, at all) adds the field.

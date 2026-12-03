@@ -3,8 +3,13 @@
 //! `zip_folder::ZipFolderLink`s (sorted together by name), and the files its
 //! [`DiskRules`] accept as [`DiskFile`]s (sorted by path), reads an `index.md` into
 //! `header_markdown` (shown above the rows), and lists a single message row for a folder that is
-//! missing, restricted or unreadable, so the user sees why it is empty. Content-changed is raised
-//! by `reload_content` (after a write), never by `load`. The writes are `folder_writes`.
+//! missing, restricted or unreadable, so the user sees why it is empty. Such a listing failed
+//! (`last_load_failed`, `listing_failure`): a folder missing or that could not be read is
+//! [`ListingFailure::Other`], since a drive reconnected, a folder put back or a permission granted
+//! lets it list when asked again; a restricted one (a Windows system folder the browser never
+//! reads, by its path) is [`ListingFailure::Unavailable`], since asking again gives the same answer
+//! whatever the user does. A good listing clears the failure. Content-changed is raised by
+//! `reload_content` (after a write), never by `load`. The writes are `folder_writes`.
 //!
 //! While it is the showing folder (`activate` to `deactivate`/`dispose`) it watches its folder
 //! and relists itself after an outside change (`live_refresh`, driven by the browser's
@@ -24,7 +29,7 @@ use super::live_refresh::{LiveRefresh, RefreshInterval};
 use super::paths::{disk_location_key, path_file_name};
 use super::quick_look::folder_has_child_containers;
 use super::rules::DiskRules;
-use crate::folder::{ContentChangedEvent, ContentChangedListener, Folder};
+use crate::folder::{ContentChangedEvent, ContentChangedListener, Folder, ListingFailure};
 use crate::item::{FolderLink, Item};
 use crate::message_item::MessageItem;
 use crate::place::PlaceId;
@@ -67,6 +72,8 @@ pub struct DiskFolder {
     extra_items: Vec<Rc<dyn Item>>,
     /// The directory watch and its pending refresh while this is the showing folder.
     pub(super) live: LiveRefresh,
+    /// How the last listing failed, `None` after a good one.
+    failure: Option<ListingFailure>,
 }
 
 impl DiskFolder {
@@ -87,6 +94,7 @@ impl DiskFolder {
             content_changed: ContentChangedEvent::default(),
             extra_items: Vec::new(),
             live: LiveRefresh::default(),
+            failure: None,
         }
     }
 
@@ -158,9 +166,11 @@ impl DiskFolder {
         result
     }
 
-    fn show_message(&mut self, message: String) {
+    /// Lists only `message`, the listing having failed as `failure`.
+    fn show_message(&mut self, message: String, failure: ListingFailure) {
         self.child_containers = Vec::new();
         self.items = vec![Rc::new(MessageItem::new(message))];
+        self.failure = Some(failure);
     }
 
     /// Lists the folder (and, when `recursive`, every folder below it).
@@ -168,19 +178,22 @@ impl DiskFolder {
         // Each listing reads the header afresh, so a removed `index.md` takes its header with it
         // rather than describing a file that is no longer there.
         self.header_markdown = None;
+        self.failure = None;
         if !is_readable_directory(&self.full_path) {
             let name = path_file_name(&self.full_path);
-            self.show_message(format!("Cannot access directory: {name} (restricted)"));
+            let message = format!("Cannot access directory: {name} (restricted)");
+            self.show_message(message, ListingFailure::Unavailable);
             return;
         }
         if !self.full_path.is_dir() {
             let name = path_file_name(&self.full_path);
-            self.show_message(format!("Missing directory: {name}"));
+            self.show_message(format!("Missing directory: {name}"), ListingFailure::Other);
             return;
         }
         let (mut files, mut directories) = (Vec::new(), Vec::new());
         if let Err(e) = list(&self.full_path, recursive, &mut files, &mut directories) {
-            self.show_message(format!("Error loading container - {e}"));
+            let message = format!("Error loading container - {e}");
+            self.show_message(message, ListingFailure::Other);
             return;
         }
         // Zip files list as folders after the directories (with the `zip` feature); the name sort
@@ -305,6 +318,16 @@ impl Folder for DiskFolder {
     /// Lists the folder's own level.
     fn load(&mut self) {
         self.load_recursive(false);
+    }
+
+    /// Whether the last listing found the folder missing, restricted or unreadable.
+    fn last_load_failed(&self) -> bool {
+        self.failure.is_some()
+    }
+
+    /// How the last listing failed (see the module header).
+    fn listing_failure(&self) -> Option<ListingFailure> {
+        self.failure
     }
 
     /// Reads names only up to the first sub-folder (`quick_look`): `load` would also look up
