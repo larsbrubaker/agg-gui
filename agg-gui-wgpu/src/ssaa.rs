@@ -565,25 +565,9 @@ impl SsaaFramebuffer {
             return;
         }
 
-        // Convert parent_clip (Y-up) ∩ dst_rect to wgpu Y-down for set_scissor.
-        let scissor = parent_clip
-            .map(|[px, py, pw, ph]| {
-                let x1 = (gl_x + gl_w).min(px + pw);
-                let y1 = (gl_y + gl_h).min(py + ph);
-                let x0c = gl_x.max(px);
-                let y0c = gl_y.max(py);
-                let w = (x1 - x0c).max(0);
-                let h = (y1 - y0c).max(0);
-                let y_down = (target_size.1 as i32 - (y0c + h)).max(0);
-                (x0c.max(0) as u32, y_down as u32, w as u32, h as u32)
-            })
-            .unwrap_or_else(|| {
-                let y_down = (target_size.1 as i32 - (gl_y + gl_h)).max(0);
-                (gl_x.max(0) as u32, y_down as u32, gl_w as u32, gl_h as u32)
-            });
-        if scissor.2 == 0 || scissor.3 == 0 {
+        let Some(scissor) = blit_scissor([gl_x, gl_y, gl_w, gl_h], parent_clip, target_size) else {
             return;
-        }
+        };
 
         let tex_uniforms = TexUniforms {
             resolution: [target_size.0 as f32, target_size.1 as f32],
@@ -726,6 +710,41 @@ fn alloc_depth(
     (tex, view)
 }
 
+/// The scissor `(x, y, w, h)` (wgpu's top-down pixels) for a blit to the whole-pixel rectangle
+/// `dst` (`[x, y, w, h]`, Y-up) inside `parent_clip` (the same form, when there is one), on a
+/// target `target_size` pixels; `None` when nothing of it is visible.
+fn blit_scissor(
+    dst: [i32; 4],
+    parent_clip: Option<[i32; 4]>,
+    target_size: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let [gl_x, gl_y, gl_w, gl_h] = dst;
+    let (x0, y0, x1, y1) = match parent_clip {
+        Some([px, py, pw, ph]) => (
+            gl_x.max(px),
+            gl_y.max(py),
+            gl_x.saturating_add(gl_w).min(px.saturating_add(pw)),
+            gl_y.saturating_add(gl_h).min(py.saturating_add(ph)),
+        ),
+        None => (
+            gl_x,
+            gl_y,
+            gl_x.saturating_add(gl_w),
+            gl_y.saturating_add(gl_h),
+        ),
+    };
+    // Cut to the target too: wgpu refuses a scissor reaching past the render target, and that
+    // throws away the whole frame. A full-window rect scaled by the device pixel ratio can land a
+    // hair outside the target, which rounds out to a whole pixel.
+    let (tw, th) = (target_size.0 as i32, target_size.1 as i32);
+    let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(tw), y1.min(th));
+    let w = (x1 - x0).max(0);
+    let h = (y1 - y0).max(0);
+    let y_down = th - (y0 + h);
+    let scissor = (x0 as u32, y_down as u32, w as u32, h as u32);
+    (scissor.2 > 0 && scissor.3 > 0).then_some(scissor)
+}
+
 fn pixel_rect(rect: Rect) -> [i32; 4] {
     let x0 = rect.x.floor() as i32;
     let y0 = rect.y.floor() as i32;
@@ -737,6 +756,40 @@ fn pixel_rect(rect: Rect) -> [i32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rect_inside_the_target_is_its_own_scissor_flipped_top_down() {
+        assert_eq!(
+            blit_scissor([10, 20, 30, 40], None, (100, 100)),
+            Some((10, 40, 30, 40))
+        );
+    }
+
+    #[test]
+    fn a_clip_cuts_the_rect() {
+        let clip = Some([0, 0, 25, 100]);
+        assert_eq!(
+            blit_scissor([10, 20, 30, 40], clip, (100, 100)),
+            Some((10, 40, 15, 40))
+        );
+        assert_eq!(
+            blit_scissor([10, 20, 30, 40], Some([50, 0, 10, 10]), (100, 100)),
+            None
+        );
+    }
+
+    /// A full-window widget whose rect, scaled by the device pixel ratio, lands a hair outside
+    /// the target (-0.0001 rounds out to a whole pixel) must still blit: wgpu rejects a scissor
+    /// that is not inside the render target, and that loses the whole frame.
+    #[test]
+    fn a_rect_overhanging_the_target_is_cut_to_it() {
+        // pixel_rect of (-0.0001, -0.0001, 750.0002, 1624.0002) is [-1, -1, 752, 1626].
+        let s = blit_scissor([-1, -1, 752, 1626], None, (750, 1624)).expect("visible");
+        assert_eq!(s, (0, 0, 750, 1624));
+        let s = blit_scissor([700, 1600, 100, 100], None, (750, 1624)).expect("visible");
+        assert_eq!(s, (700, 0, 50, 24));
+        assert_eq!(blit_scissor([800, 0, 10, 10], None, (750, 1624)), None);
+    }
 
     #[test]
     fn pixel_rect_covers_fractional_physical_extent() {

@@ -8,6 +8,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.9.1]
+
+### Fixed
+
+- A supersampled layer (`SsaaFramebuffer`) whose rect overhangs the window no longer blanks the
+  frame: its blit's scissor is cut to the target, where wgpu refused a scissor past its edge (a
+  full-window layer at a fractional device pixel ratio was one pixel over, on phones).
+
 ## [0.9.0]
 
 ### Changed
