@@ -34,6 +34,8 @@ impl App {
         crate::animation::note_user_input();
         // Text from the platform ends a dictation first, its tail committed.
         self.end_voice_input_keeping_tail();
+        // The suggestion strip follows only on-screen typing.
+        crate::widgets::on_screen_keyboard::clear_suggestions();
         self.dispatch_text_event(Event::TextInput {
             text: text.to_string(),
         })
@@ -171,7 +173,11 @@ fn tell_keyboard_about_modal_entry(raise: bool) {
     let hints = TextInputHints {
         enter_action: EnterAction::Search,
         auto_capitalize: false,
+        // The entry isn't the focused widget, which the strip's taps edit,
+        // and it searches the app's own names, not prose.
+        autocorrect: false,
         ..TextInputHints::default()
     };
+    crate::widgets::on_screen_keyboard::clear_suggestions();
     set_text_input_focused_with_hints(raise, None, KeyboardInputMode::Text, hints);
 }

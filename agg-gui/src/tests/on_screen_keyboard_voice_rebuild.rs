@@ -8,7 +8,7 @@
 //! where the dictation left it, the unconfirmed tail shown again in the new
 //! field and never left behind as text. A different widget the app puts in
 //! the field's place, even an empty one of the same kind, must get none of
-//! it.
+//! it. The suggestion strip follows such a field too: it keeps its words.
 
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -273,4 +273,29 @@ fn a_widget_of_another_kind_holding_the_same_text_gets_nothing() {
     rig.paint();
     assert!(!osk::is_dictating());
     assert_eq!(state.borrow().text, "Hello");
+}
+
+#[test]
+fn a_text_area_rebuilt_from_its_shared_edit_state_keeps_its_suggestions() {
+    use crate::widgets::on_screen_keyboard::{test_hook, KeyAction, KeyboardLayer};
+    let state = Rc::new(RefCell::new(TextEditState::default()));
+    let (root, builds) = area_rebuilt_from_state(&state);
+    let mut rig = Rig::new(Box::new(root), InputProfile::MobileAndroid, None);
+    test_hook::force_layer(KeyboardLayer::Letters);
+    rig.paint();
+    for c in "teh".chars() {
+        let key = super::on_screen_keyboard_voice::key_where(
+            |a| matches!(a, KeyAction::Char(k) if *k == c),
+        );
+        rig.tap(key.rect);
+        rig.paint();
+    }
+    assert!(builds.get() >= 3, "rebuilt as it changed: {}", builds.get());
+    assert_eq!(built(&rig).text_input_value().as_deref(), Some("teh"));
+    let middle = test_hook::strip_slots()[1].clone();
+    assert_eq!(
+        middle,
+        ("the".to_string(), true),
+        "the strip kept its words"
+    );
 }

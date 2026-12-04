@@ -348,11 +348,17 @@ fn the_microphone_shows_only_with_a_provider() {
     let (_rig, _voice, _) = dictation_rig();
     let mic = mic_key().expect("a provider shows the microphone");
     let h = panel_height();
-    // Gboard's toolbar row above the keys holds it, at the right end.
-    assert!((h - (plain + 43.0)).abs() < 1e-6, "{h} vs {plain}");
+    // Gboard's toolbar row above the keys holds it, at the right end; a
+    // text field has the row already, for its suggestion strip.
+    assert!((h - plain).abs() < 1e-6, "{h} vs {plain}");
     let top_of_keys = keys()
         .iter()
-        .filter(|k| !matches!(k.action, KeyAction::Voice | KeyAction::Inert))
+        .filter(|k| {
+            !matches!(
+                k.action,
+                KeyAction::Voice | KeyAction::Inert | KeyAction::Suggestion(_)
+            )
+        })
         .map(|k| k.rect.y + k.rect.height)
         .fold(f64::MIN, f64::max);
     assert!(
@@ -374,11 +380,13 @@ fn the_microphone_shows_only_with_a_provider() {
 fn with_the_toolbar_every_point_still_belongs_to_exactly_one_key() {
     let (_rig, _voice, _) = dictation_rig();
     assert_hit_areas_tile_the_panel();
-    // A touch on the toolbar beside the microphone types nothing.
-    let inert = key_where(|a| matches!(a, KeyAction::Inert));
-    let at = Point::new(inert.hit.x + 30.0, inert.hit.y + inert.hit.height / 2.0);
+    // The toolbar beside the microphone holds the text field's suggestion
+    // strip, blank before typing: a touch there lands on a slot.
+    let slot = key_where(|a| matches!(a, KeyAction::Suggestion(_)));
+    let at = Point::new(slot.hit.x + 30.0, slot.hit.y + slot.hit.height / 2.0);
     let i = test_hook::key_at(at).expect("the toolbar takes the touch");
-    assert!(matches!(keys()[i].action, KeyAction::Inert));
+    assert!(matches!(keys()[i].action, KeyAction::Suggestion(_)));
+    assert!(test_hook::strip_slots().iter().all(|(l, _)| l.is_empty()));
 }
 
 #[test]
@@ -432,10 +440,11 @@ fn password_fields_get_no_microphone() {
     assert!(!TextField::new(font()).text_input_hints().secure);
     let _rig = Rig::new(Box::new(secret), InputProfile::MobileAndroid, Some(&voice));
     assert!(mic_key().is_none(), "Gboard offers no voice on a password");
-    assert_eq!(panel_height(), plain, "and no toolbar for it");
+    // A text field's row holds its suggestion strip; a password has neither.
+    assert_eq!(panel_height(), plain - 43.0, "and no toolbar for it");
     assert_eq!(
         osk::target_panel_height(PHONE.width),
-        plain,
+        plain - 43.0,
         "the layout's height agrees"
     );
 }
@@ -477,7 +486,15 @@ fn the_field_stays_above_the_keyboard_when_the_toolbar_appears() {
         Box::new(SizedBox::new().with_height(PHONE.height - 40.0)),
         0.0,
     );
-    col.push(Box::new(TextField::new(font())), 0.0);
+    // A numeric field: a text field has the row already, for its
+    // suggestion strip, so only the number pad gains a toolbar.
+    col.push(
+        Box::new(
+            TextField::new(font())
+                .with_keyboard_mode(crate::widgets::on_screen_keyboard::KeyboardInputMode::Numeric),
+        ),
+        0.0,
+    );
     let mut rig = Rig::new(Box::new(col), InputProfile::MobileAndroid, None);
     let before = crate::widget::keyboard_scroll::lift_target_for_test();
     assert!(before > 0.0, "the field is lifted");

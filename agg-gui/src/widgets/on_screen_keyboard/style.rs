@@ -3,9 +3,25 @@
 //! (light / dark, read from [`crate::theme::current_visuals`]).
 //!
 //! Kept as a flat data struct so the layout engine never branches on the
-//! profile — it just reads tokens off the [`Style`]. Each profile ships
-//! a light and a dark palette over shared metrics; the Android palettes
-//! are matched to the Gboard screenshots in `docs/Android Keyboard/`.
+//! profile — it just reads tokens off the [`Style`]. Each profile ships a
+//! light and a dark palette over shared metrics; the Android palettes are
+//! matched to the Gboard screenshots in `docs/Android Keyboard/`.
+//!
+//! A phone held sideways gets the platform's landscape keyboard, which is
+//! much shorter: the app's viewport ([`crate::widget::current_viewport`],
+//! logical) wider than it is tall and under [`LANDSCAPE_MAX_HEIGHT`] tall
+//! (a phone on its side; a tablet's landscape keeps the full keyboard).
+//! Only the vertical metrics change (`Style::landscape`):
+//! - iPhone: 31 pt keys on a 38 pt row pitch, a 36 pt predictive bar, 4 + 2
+//!   pt padding and a 20 pt strip below the keys: 207 pt with the bar (the
+//!   iPhone's own is about 200-210 pt), leaving 183 of an 844 x 390
+//!   phone's 390 pt to the app.
+//! - Gboard (and other phones): 30 dp keys on a 34 dp row pitch, a 34 dp
+//!   toolbar row, 3 + 2 dp padding and an 18 dp chevron strip: 223 dp with
+//!   the number row and toolbar, leaving 167 of 390.
+//!
+//! The choice depends only on the viewport, so the height still never
+//! changes while the user types.
 
 use crate::color::Color;
 use crate::input_profile::InputProfile;
@@ -40,6 +56,10 @@ pub struct Style {
     pub toolbar_height: f64,
     /// Diameter of the microphone key's round face in the toolbar.
     pub voice_key_diameter: f64,
+    /// Height of the suggestion strip's row above the keys while the
+    /// focused field has one (`strip_paint.rs`): Gboard's toolbar row, the
+    /// iPhone's predictive bar.
+    pub suggestion_row_height: f64,
 
     // ── Standard key
     pub key_face_bg: Color,
@@ -85,7 +105,44 @@ impl Style {
     /// UX zoom ([`crate::ux_scale`]) the app's widgets use, so they are
     /// divided by the zoom here, and the paint's zoom scales them back.
     pub fn for_profile(profile: InputProfile) -> Self {
-        Self::for_profile_unzoomed(profile).unzoomed(crate::ux_scale::ux_scale())
+        let style = Self::for_profile_unzoomed(profile);
+        let style = if is_phone_landscape(crate::widget::current_viewport()) {
+            style.landscape(profile)
+        } else {
+            style
+        };
+        style.unzoomed(crate::ux_scale::ux_scale())
+    }
+
+    /// The platform's landscape keyboard: the vertical metrics shortened
+    /// (see the module header), the rest as in portrait.
+    fn landscape(self, profile: InputProfile) -> Self {
+        match profile {
+            InputProfile::MobileIOS => Self {
+                panel_padding_top: 4.0,
+                panel_padding_bottom: 2.0,
+                row_height: 31.0,
+                key_v_gap: 7.0,
+                bottom_strip_height: 20.0,
+                suggestion_row_height: 36.0,
+                letter_font_size: 20.0,
+                utility_font_size: 14.0,
+                ..self
+            },
+            _ => Self {
+                panel_padding_top: 3.0,
+                panel_padding_bottom: 2.0,
+                row_height: 30.0,
+                key_v_gap: 4.0,
+                bottom_strip_height: 18.0,
+                toolbar_height: 34.0,
+                suggestion_row_height: 34.0,
+                voice_key_diameter: self.voice_key_diameter.min(28.0),
+                letter_font_size: 20.0,
+                utility_font_size: 14.0,
+                ..self
+            },
+        }
     }
 
     /// The metrics divided by the UX `zoom`, so that drawn at that zoom
@@ -103,6 +160,7 @@ impl Style {
             bottom_strip_height: self.bottom_strip_height * k,
             toolbar_height: self.toolbar_height * k,
             voice_key_diameter: self.voice_key_diameter * k,
+            suggestion_row_height: self.suggestion_row_height * k,
             key_shadow_offset_y: self.key_shadow_offset_y * k,
             letter_font_size: self.letter_font_size * k,
             utility_font_size: self.utility_font_size * k,
@@ -122,6 +180,17 @@ impl Style {
             InputProfile::Desktop | InputProfile::MobileOther => neutral(dark),
         }
     }
+}
+
+/// Tallest logical viewport that counts as a phone on its side.
+pub const LANDSCAPE_MAX_HEIGHT: f64 = 500.0;
+
+/// Whether `viewport` (logical) is a phone held sideways: wider than tall
+/// and under [`LANDSCAPE_MAX_HEIGHT`].
+pub fn is_phone_landscape(viewport: crate::geometry::Size) -> bool {
+    viewport.width > viewport.height
+        && viewport.height > 0.0
+        && viewport.height < LANDSCAPE_MAX_HEIGHT
 }
 
 fn ios(dark: bool) -> Style {
@@ -144,6 +213,8 @@ fn ios(dark: bool) -> Style {
         // The iPhone's microphone sits in the strip below the keys.
         toolbar_height: 0.0,
         voice_key_diameter: 0.0,
+        // The predictive bar above the keys.
+        suggestion_row_height: 44.0,
         key_face_bg: Color::from_rgb8(0xFE, 0xFE, 0xFE),
         key_face_bg_pressed: Color::from_rgb8(0xBC, 0xC0, 0xC9),
         key_face_text: Color::from_rgb8(0x10, 0x10, 0x18),
@@ -209,6 +280,8 @@ fn android(dark: bool) -> Style {
         // `standard.png`).
         toolbar_height: 43.0,
         voice_key_diameter: 34.0,
+        // Suggestions take the toolbar row.
+        suggestion_row_height: 43.0,
         key_face_bg: Color::from_rgb8(0xFF, 0xFF, 0xFF),
         key_face_bg_pressed: Color::from_rgb8(0xE3, 0xCF, 0xC2),
         key_face_text: Color::from_rgb8(0x4C, 0x39, 0x28),
@@ -272,6 +345,7 @@ fn neutral(dark: bool) -> Style {
         bottom_strip_height: 30.0,
         toolbar_height: 40.0,
         voice_key_diameter: 32.0,
+        suggestion_row_height: 40.0,
         key_face_bg: Color::from_rgb8(0x2A, 0x2B, 0x36),
         key_face_bg_pressed: Color::from_rgb8(0x44, 0x46, 0x55),
         key_face_text: Color::from_rgb8(0xE7, 0xE8, 0xF0),

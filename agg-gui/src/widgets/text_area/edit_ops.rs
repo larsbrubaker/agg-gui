@@ -2,7 +2,8 @@
 //! `text_area.rs` to keep that file under the project's 800-line cap.
 //!
 //! These are the low-level funnels the widget's key/mouse handlers call:
-//! `insert_str`/`delete` mutate the buffer (and fire `on_change` — see
+//! `insert_str`/`delete` mutate the buffer (`replace_before_caret_now`, the
+//! on-screen keyboard's word replacement, through `insert_str`) (and fire `on_change` — see
 //! `callbacks.rs` — and record one undo step each — see `undo.rs`), while `move_cursor_to`/`move_char`/`move_line` reposition
 //! the caret without touching the text. They are `pub(super)` so the sibling
 //! `widget_impl` and `scroll` modules can drive them.
@@ -447,5 +448,57 @@ fn leading_outdent_len(line: &str) -> usize {
             .take_while(|&c| c == ' ')
             .take(TAB_WIDTH)
             .count()
+    }
+}
+
+impl TextArea {
+    /// The word before the caret, the next character and whether nothing is
+    /// selected ([`Widget::caret_word`]), read without copying the text.
+    /// While a composition shows, the caret is its start, as for
+    /// `text_up_to_caret`.
+    pub(super) fn caret_word_now(&self) -> Option<crate::widget::CaretWord> {
+        use crate::widgets::on_screen_keyboard::word_before_caret;
+        if self.composition.is_some() {
+            let before = self.text_up_to_caret()?;
+            return Some(crate::widget::CaretWord {
+                word: word_before_caret(&before).to_string(),
+                next: None,
+                collapsed: true,
+            });
+        }
+        let st = self.edit.borrow();
+        let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+        Some(crate::widget::CaretWord {
+            word: word_before_caret(st.text.get(..lo)?).to_string(),
+            next: st.text.get(hi..).and_then(|t| t.chars().next()),
+            collapsed: lo == hi,
+        })
+    }
+
+    /// Put `text` in place of the `bytes` bytes before a collapsed caret as
+    /// one undo step ([`Widget::replace_before_caret`]): the word is
+    /// selected and `text` inserted over it, and the step starts from where
+    /// the last edit left the caret. `false` (nothing changed) while disabled,
+    /// with a selection or composition, or when the filter refuses `text`.
+    pub(super) fn replace_before_caret_now(&mut self, bytes: usize, text: &str) -> bool {
+        if !self.enabled_now() || self.composition.is_some() {
+            return false;
+        }
+        let (normalized, _) = normalize_line_endings(text, 0);
+        if self.text_filter_cut(normalized.as_str()) != Some(normalized.as_str()) {
+            return false;
+        }
+        {
+            let mut st = self.edit.borrow_mut();
+            if st.cursor != st.anchor {
+                return false;
+            }
+            match st.cursor.checked_sub(bytes) {
+                Some(lo) if st.text.is_char_boundary(lo) => st.anchor = lo,
+                _ => return false,
+            }
+        }
+        self.insert_str(&normalized);
+        true
     }
 }

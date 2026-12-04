@@ -2,8 +2,9 @@
 //! hit area, draws the keys, the key in the strip below them (Gboard's
 //! hide-keyboard chevron, the iPhone's emoji key), the microphone key and
 //! the dictation status while a voice provider is registered (placed and
-//! drawn by [`super::voice_paint`]), the preview over a pressed letter and
-//! the long-press alternates popup.
+//! drawn by [`super::voice_paint`]), the suggestion strip while the field
+//! has one (placed and drawn by [`super::strip_paint`]), the preview over a
+//! pressed letter and the long-press alternates popup.
 //!
 //! Split out of [`super::layouts`] so the layout tables stay pure data. The
 //! hit areas come from [`super::hit`]; one key's look from [`super::paint`].
@@ -19,8 +20,12 @@ use super::hit::assign_row_hits;
 use super::key::{KeyAction, KeyCap, KeyGlyph, PaintedKey};
 use super::layouts::{KeyKind, KeySpec, Layer, Layout, LayoutFamily};
 use super::paint::{paint_chevron, paint_key, paint_preview};
+use super::strip::Slot;
+use super::strip_paint::paint_strip;
 use super::style::Style;
-use super::voice_paint::{paint_status, paint_voice_key, strip_mic_rects, toolbar_rects};
+use super::voice_paint::{
+    paint_status, paint_voice_key, status_text, strip_mic_rects, toolbar_rects,
+};
 use super::voice_session::VoiceView;
 
 /// What the paint pass needs to know about the keyboard's state.
@@ -44,6 +49,9 @@ pub(super) struct PaintState {
     /// How opaque the key labels draw (`0.0` while the iPhone's trackpad
     /// has faded them).
     pub label_alpha: f64,
+    /// The suggestion strip's slots, left to right; `None` when the field
+    /// has no strip.
+    pub strip: Option<[Slot; 3]>,
 }
 
 /// The Enter key's cap and colours for what Enter does: Gboard draws an
@@ -89,13 +97,16 @@ impl Layout {
         // of the panel is at panel.y + panel.height.
         let mut faces: Vec<Vec<Rect>> = Vec::with_capacity(self.rows.len());
         let mut specs: Vec<Vec<&KeySpec>> = Vec::with_capacity(self.rows.len());
-        // Gboard's toolbar row, while it has the microphone, sits above the
-        // keys; the keys and their hit areas fill the panel below it.
-        let toolbar_h = if state.voice.is_some() {
-            self.toolbar_height(style)
-        } else {
-            0.0
-        };
+        // The row above the keys (Gboard's toolbar, the iPhone's predictive
+        // bar), while there is one; the keys and their hit areas fill the
+        // panel below it.
+        let toolbar_h = self.toolbar_height(style);
+        let top_row = Rect::new(
+            panel.x,
+            panel.y + panel.height - toolbar_h,
+            panel.width,
+            toolbar_h,
+        );
         let keys_area = Rect::new(panel.x, panel.y, panel.width, panel.height - toolbar_h);
         let mut row_top_y = keys_area.y + keys_area.height - style.panel_padding_top;
         for row in &self.rows {
@@ -173,14 +184,23 @@ impl Layout {
             });
         }
 
+        // The suggestion strip fills the row above the keys, less Gboard's
+        // microphone slot while there is one.
+        let mut strip_area = (toolbar_h > 0.0).then_some(top_row);
         if let Some(voice) = &state.voice {
-            if toolbar_h > 0.0 {
+            if state.family == LayoutFamily::Gboard && toolbar_h > 0.0 {
                 let bar = toolbar_rects(panel, toolbar_h, style);
                 let pressed = state.pressed == Some(painted.len());
                 paint_voice_key(ctx, bar.mic_face, voice, pressed, true, style);
-                paint_status(ctx, bar.status_text, voice, false, style);
                 painted.push(voice_key(bar.mic_face, bar.mic_hit));
-                painted.push(inert_key(bar.status_hit));
+                // A dictation's status line takes the row from the words.
+                if state.strip.is_some() && status_text(voice).is_none() {
+                    strip_area = Some(bar.status_hit);
+                } else {
+                    paint_status(ctx, bar.status_text, voice, false, style);
+                    painted.push(inert_key(bar.status_hit));
+                    strip_area = None;
+                }
             } else if let Some((face, hit)) = strip_mic {
                 let pressed = state.pressed == Some(painted.len());
                 paint_voice_key(ctx, face, voice, pressed, false, style);
@@ -192,6 +212,11 @@ impl Layout {
                 painted.push(voice_key(face, hit));
                 painted.push(inert_key(area));
             }
+        }
+        if let (Some(slots), Some(area)) = (&state.strip, strip_area) {
+            let first = painted.len();
+            let keys = paint_strip(ctx, area, slots, state.family, state.pressed, first, style);
+            painted.extend(keys);
         }
 
         // The alternates popup replaces the preview while it is open.

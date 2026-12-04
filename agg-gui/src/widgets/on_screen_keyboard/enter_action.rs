@@ -1,6 +1,7 @@
 //! What the focused field tells the on-screen keyboard about itself beyond
 //! its input mode: what its Enter key does, whether a sentence starts with
-//! a capital, and whether it holds a secret (no voice input then).
+//! a capital, whether it holds a secret (no voice input then), and whether
+//! it wants word suggestions (the strip above the keys, `strip.rs`).
 //!
 //! The phone's keyboard draws Enter as the action it performs (a magnifier
 //! in a search box, a check mark when it finishes the form, an arrow when
@@ -69,29 +70,43 @@ pub struct TextInputHints {
     /// The field holds a secret (a password field, whether or not its text
     /// is shown now): the keyboard offers no voice input, as on the phone.
     pub secure: bool,
+    /// The field wants word suggestions in the strip above the keys (and,
+    /// with them, autocorrect): `true` for plain text, `false` for what
+    /// isn't prose (a name, a formula, a part number), whose strip stays
+    /// blank at the same height. A secure field never gets suggestions or
+    /// the strip whatever this says.
+    pub autocorrect: bool,
 }
 
 impl TextInputHints {
-    /// A one-line field: Enter finishes it (check mark), and letters open
-    /// in lower case, as the phone does for a plain text box.
+    /// A one-line prose field: Enter finishes it (check mark), letters open
+    /// in lower case, as the phone does for a plain text box, and words are
+    /// suggested and autocorrected.
     pub const SINGLE_LINE: Self = Self {
         enter_action: EnterAction::Done,
         auto_capitalize: false,
         secure: false,
+        autocorrect: true,
     };
-    /// Multi-line text: Enter starts a new line, and sentences start with
-    /// a capital.
+    /// Multi-line prose: Enter starts a new line, sentences start with a
+    /// capital, and words are suggested and autocorrected.
     pub const MULTI_LINE: Self = Self {
         enter_action: EnterAction::Newline,
         auto_capitalize: true,
         secure: false,
+        autocorrect: true,
     };
 }
 
 impl Default for TextInputHints {
-    /// [`TextInputHints::MULTI_LINE`]: what a text widget that says nothing
-    /// about itself gets.
+    /// What a text widget that says nothing about itself gets:
+    /// [`TextInputHints::MULTI_LINE`] with `autocorrect` off. Only a widget
+    /// that says it holds prose gets English suggestions and corrections; a
+    /// sheet cell or a formula box gets the blank strip row.
     fn default() -> Self {
-        Self::MULTI_LINE
+        Self {
+            autocorrect: false,
+            ..Self::MULTI_LINE
+        }
     }
 }

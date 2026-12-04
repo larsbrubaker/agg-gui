@@ -544,7 +544,8 @@ fn the_keyboard_has_no_toolbar_after_the_provider_is_removed() {
     rig.paint();
     assert!(mic_key().is_none());
     let without = super::on_screen_keyboard_voice::panel_height();
-    assert!((with - without - 43.0).abs() < 1e-6);
+    // The text field keeps the row for its suggestion strip.
+    assert!((with - without).abs() < 1e-6);
     assert!(!osk::has_voice_input());
 }
 

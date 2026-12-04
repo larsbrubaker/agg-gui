@@ -365,6 +365,16 @@ impl Widget for RichMarkdownEditWidget {
         true
     }
 
+    /// Sentences, but no word suggestions: this editor's edits aren't one
+    /// undo step for a replaced word, so the keyboard's strip and
+    /// autocorrect stay off here rather than leave several undo steps.
+    fn text_input_hints(&self) -> crate::widgets::on_screen_keyboard::TextInputHints {
+        crate::widgets::on_screen_keyboard::TextInputHints {
+            autocorrect: false,
+            ..crate::widgets::on_screen_keyboard::TextInputHints::MULTI_LINE
+        }
+    }
+
     fn is_multi_line_text(&self) -> bool {
         true
     }

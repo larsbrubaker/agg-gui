@@ -8,6 +8,116 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.8.0]
+
+0.7.14 was not published on its own: its changes, below, ship in this release.
+
+### Added
+
+- The on-screen keyboard shows a suggestion strip above the keys while typing in a text field:
+  up to three words for the word being typed, from the English engine below. On Android it is
+  Gboard's toolbar row (the microphone keeps its slot at the right end); on an iPhone it is the
+  predictive bar, three equal slots with thin dividers. The best word sits in the middle, in bold
+  when it is the pending autocorrect; on an iPhone the typed word, in quotes, sits on the left
+  while an autocorrect is pending. Tapping a word puts it in place of the typed one with a space,
+  as one undoable edit; tapping the quoted word keeps it, adds a space and learns it. The strip
+  follows only on-screen typing: a physical key, platform text or dictation blanks it. Numeric
+  pads and password fields have no strip, as on the phones.
+- Autocorrect on the on-screen keyboard: ending a word with a space, punctuation (`. , ! ? ; :`, a
+  closing quote, parenthesis or bracket) or Enter puts the engine's confident correction in its
+  place, as one undoable edit with the separator; Enter's correction lands before the field
+  submits. Backspace right after takes it back ("the " gives "teh "), learns the word and calls
+  `on_learned_words_changed`; any other key, tap or caret move in between makes it a plain
+  Backspace. Never for physical keys, dictation, password or numeric fields, or a field with
+  `autocorrect: false`. One Ctrl/Cmd+Z after a correction gives the typed word without the
+  separator.
+- `Widget::caret_word()` returns the word before the caret, the next character and whether
+  nothing is selected (`CaretWord`); the strip reads it each frame. The default builds it from
+  the text; `TextField` and `TextArea` read only the word.
+- A `TextField` with a completion list (`with_text_suggestions`) reports `autocorrect: false`:
+  it completes the app's own names, which English corrections would break. Its
+  `replace_before_caret` refilters an open list and updates the touch handles as a typed edit
+  does, and reports `false` when its filters refuse the text, so a refused correction still types
+  its separator.
+- `RichTextEdit` and the markdown editor report `autocorrect: false`: their edits can't replace a
+  word as one undo step, so they get a blank strip and no autocorrect.
+- `Widget::replace_before_caret(bytes, text)` (default: can't): put text in place of the bytes
+  just before the caret as one edit. `TextField` and `TextArea` implement it, so one undo after a strip tap
+  puts back the typed word with the caret after it; other text widgets get the word selected and
+  typed over. A strip tap edits nothing unless the field still has its word right before a
+  collapsed caret, and the strip goes blank when the caret leaves that word (a tap in the field,
+  an undo) or sits inside a word.
+- `TextField::with_autocorrect(false)` turns a field's suggestions off (names, formulas, part
+  numbers); its strip stays blank at the same height.
+- `on_screen_keyboard::add_suggestion_vocabulary(words)` adds the app's terms to the keyboard's
+  shared engine each run; `import_learned_words(text)` restores the user's learned words,
+  `export_learned_words()` returns them, and `on_learned_words_changed(|text| …)` calls the app
+  with that text whenever the user teaches the keyboard a word, so it saves then without polling.
+  `current_suggestions()` returns the strip's current words and pending autocorrect.
+
+### Changed
+
+- The keyboard is taller by the strip's row (Gboard's 43 dp toolbar row, which was there only
+  with a voice provider; the iPhone's 44 pt predictive bar) for every text field that isn't a
+  password field. The height depends only on the field, so it holds while words come and go,
+  and `target_panel_height` reports it before the keyboard first paints.
+
+- A phone held sideways (the viewport wider than tall and under 500 logical px tall) gets the
+  platform's short landscape keyboard: on an 844 x 390 phone the iPhone keyboard is 207 pt with
+  its predictive bar (was 304), leaving the app 183 pt, and Gboard's is 223 dp with its number row
+  and toolbar (was 354), leaving 167. Portrait keyboards are unchanged.
+- `TextArea::with_autocorrect(false)` turns a text area's suggestions and autocorrect off (code,
+  part lists); its strip stays blank at the same height.
+
+### Breaking
+
+- `TextInputHints` has a new public field, `autocorrect: bool` (`true` in `SINGLE_LINE`
+  and `MULTI_LINE`, `false` in the default). Migration: a struct literal that names every field
+  adds `autocorrect: true` (or `false` for a field that isn't prose); one built from
+  `SINGLE_LINE` or `MULTI_LINE` needs no change; one built with `..TextInputHints::default()`
+  now gets autocorrect off, so a prose field builds with `..TextInputHints::MULTI_LINE` or sets
+  `autocorrect: true`.
+- `on_screen_keyboard::style::Style` has a new public field, `suggestion_row_height`, and
+  `KeyAction` a new variant, `Suggestion(u8)` (a strip slot). Migration: a `Style` literal adds
+  the field; an exhaustive `match` on `KeyAction` adds the arm.
+- `TextInputHints::default()` and `Widget::text_input_hints`'s default (which returns it) now
+  have `autocorrect: false` (otherwise `TextInputHints::MULTI_LINE`), as does a host's hint-less
+  `set_text_input_focused`: a custom widget that takes text itself (a sheet cell, a formula box
+  wrapping a private field) gets a blank strip and no autocorrect unless it says it holds prose. `TextField` and `TextArea` still report their own flag (on unless turned off).
+  Migration: a custom widget holding prose overrides `text_input_hints` with `autocorrect: true`.
+
+## [0.7.14]
+
+### Added
+
+- Word suggestions and autocorrect for the on-screen keyboard, without UI yet:
+  `widgets::on_screen_keyboard::SuggestionEngine` (also at `on_screen_keyboard::suggest`).
+  `SuggestionEngine::english()` searches an embedded English list (SCOWL sizes 10 to 50 with
+  people's and places' names and abbreviations, 72,657 words, 731 KB uncompressed and about
+  226 KB gzipped; notice
+  in the crate's new `THIRD_PARTY_NOTICES.md`, which an application that ships agg-gui includes).
+  `suggest(word)` returns up to three `Suggestion`s, best first, each a `Completion` or a
+  `Correction` in the typed word's case ("Teh" gives "The", "i" gives "I"), and an `autocorrect`
+  word to put in place of the typed one on space or punctuation. Corrections weigh keyboard
+  slips: a neighbouring key costs about half a far one, swapped, doubled and missed letters and a
+  missed apostrophe less, so "youd" becomes "you'd"; a word that is itself a word ("cant",
+  "its") is only offered its contraction. On a tie the lower-case word goes before a name
+  ("will" before "Will"); a name replaces a lower-case typo only when no lower-case word is
+  within reach and it is one cheap slip away; a list word spelled with capitals ("UT", "Nov",
+  "Kevin") is known only as spelled, and in lower case it competes as a correction ("kevin"
+  becomes "Kevin", "abel" becomes "able"); a noun's possessive ("word's") is offered only when an apostrophe
+  was typed; and a curated list of profanity, sexual terms and slurs is never offered or
+  autocorrected to (typed on purpose, such a word is left alone). Autocorrect never replaces a known word (the list,
+  names, `dogs'`-style possessives, learned or vocabulary words), a token with anything but
+  letters and apostrophes (`Cube_2`, `=Width/2`, `3mm`), a word with capitals inside it or all in
+  capitals ("CPU", "PETG"), or a single letter other than "i", and needs a clear margin over the
+  next candidate. Learned words (`learn`, `forget`, `undo_autocorrect`) are suggested and never
+  corrected; the app persists them with `export_learned` / `import_learned` (one word per line).
+  `add_vocabulary(words)` supplies the app's own terms ("chamfer", "infill") each run: known and
+  suggested, never exported; chat words ("ok", "lol", "btw") come built in the same way.
+  `word_before_caret(text)` gives the token to ask about. A suggestion takes under 0.4 ms
+  natively (optimised build); the first call parses the list in about 2 ms.
+
 ## [0.7.13]
 
 ### Fixed

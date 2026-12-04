@@ -60,6 +60,8 @@ impl App {
         // is abandoned (its queue with it) before its text is taken.
         self.resolve_tracked_paths();
         let deliveries = voice_session::take_deliveries();
+        // Dictated words get no suggestions.
+        crate::widgets::on_screen_keyboard::clear_suggestions();
         // Dictated text is the user's input, though it arrives on a poll.
         crate::animation::note_user_input();
         for delivery in deliveries {
@@ -128,7 +130,7 @@ impl App {
 
     /// The focused widget's text before its caret, or all its text when it
     /// can't say where its caret is; empty without a text widget.
-    fn focused_text_before_caret(&self) -> String {
+    pub(super) fn focused_text_before_caret(&self) -> String {
         self.focus
             .as_deref()
             .and_then(|path| widget_at_path_ref(self.root.as_ref(), path))

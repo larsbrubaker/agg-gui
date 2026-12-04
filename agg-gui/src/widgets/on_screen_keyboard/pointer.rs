@@ -12,12 +12,16 @@
 //! iPhone's trackpad, which `cursor_slide.rs` runs from these handlers.
 //! The Enter key sends Enter and, for a field whose Enter finishes it (a
 //! tick in a one-line field), then puts the keyboard away
-//! (`enter_action.rs`).
+//! (`enter_action.rs`). A space, punctuation or Enter typed while the strip
+//! holds an autocorrect queues the correction in its key's place, and
+//! Backspace right after queues taking it back (`autocorrect.rs`).
 
 use crate::event::{Key, Modifiers, MouseButton};
 use crate::geometry::Point;
 
 use super::alternates::{alternates_for, AlternatesPopup, LONG_PRESS_DELAY};
+use super::autocorrect;
+use super::caret_ops::{self, CaretOp};
 use super::cursor_slide;
 use super::events::push_synthetic_key;
 use super::layouts::{Layer, LayoutFamily};
@@ -61,6 +65,7 @@ pub fn handle_software_keyboard_mouse_down(
     }
     let hit = find_key_at(pos);
     with_state_mut(|s| {
+        s.press_on_strip = is_strip_key(s, hit);
         s.pressed_key_index = hit;
         s.captured_pointer = true;
         s.alternates = None;
@@ -251,6 +256,15 @@ pub fn handle_software_keyboard_mouse_up(
     }
     let on_panel = contains_point(pos);
     let final_hit = if on_panel { find_key_at(pos) } else { None };
+    // A slide that began on a key and lifts in the suggestion strip types
+    // the key below the strip, as the row's top used to: only a press that
+    // began on the strip picks a word.
+    let final_hit = match final_hit {
+        Some(end) if with_state_ref(|s| is_strip_key(s, Some(end)) && !s.press_on_strip) => {
+            key_below_strip(pos)
+        }
+        other => other,
+    };
     if let Some(end) = final_hit {
         // Suppress the commit if hold-to-repeat already fired during
         // the press on this same key — otherwise the release would
@@ -308,6 +322,28 @@ pub fn overlap_cancels_press() -> bool {
 pub(super) fn find_key_at(pos: Point) -> Option<usize> {
     with_state_ref(|s| super::hit::key_at(&s.last_painted_keys, pos))
 }
+/// Whether painted key `index` is a suggestion strip slot.
+fn is_strip_key(s: &KeyboardState, index: Option<usize>) -> bool {
+    index
+        .and_then(|i| s.last_painted_keys.get(i))
+        .is_some_and(|k| matches!(k.action, key::KeyAction::Suggestion(_)))
+}
+
+/// The key just below the suggestion strip at `pos.x`.
+fn key_below_strip(pos: Point) -> Option<usize> {
+    let bottom = with_state_ref(|s| {
+        s.last_painted_keys
+            .iter()
+            .filter(|k| matches!(k.action, key::KeyAction::Suggestion(_)))
+            .map(|k| k.hit.y)
+            .fold(f64::INFINITY, f64::min)
+    });
+    bottom
+        .is_finite()
+        .then(|| find_key_at(Point::new(pos.x, bottom - 0.5)))
+        .flatten()
+}
+
 fn commit_key_press(index: usize, modifiers: Modifiers) {
     let painted = with_state_ref(|s| s.last_painted_keys.get(index).cloned());
     let Some(painted) = painted else {
@@ -315,24 +351,61 @@ fn commit_key_press(index: usize, modifiers: Modifiers) {
     };
     // Any key but the microphone ends a dictation first, its shown tail
     // committed, as on Gboard: typed keys never mix into the composition.
-    if !matches!(
-        painted.action,
-        key::KeyAction::Voice | key::KeyAction::Inert
-    ) {
+    // A blank strip slot is inert too.
+    let inert = match painted.action {
+        key::KeyAction::Voice | key::KeyAction::Inert => true,
+        key::KeyAction::Suggestion(slot) => super::strip::slot_is_empty(usize::from(slot)),
+        _ => false,
+    };
+    if !inert {
         super::voice_session::end_keeping_tail();
     }
     // Clear any pending shift-double-tap detection on a non-shift commit
     // so a Shift tap that's *not* immediately followed by another Shift
     // tap doesn't accidentally promote to caps-lock when the user later
     // taps Shift unrelated.
+    // Any key but Backspace drops the chance to take back an autocorrect.
+    let undo = match painted.action {
+        key::KeyAction::Backspace => super::autocorrect::take(),
+        _ => {
+            super::autocorrect::forget();
+            None
+        }
+    };
     let is_shift_action = matches!(painted.action, key::KeyAction::Switch(Layer::Shifted));
     if !is_shift_action {
         with_state_mut(|s| s.last_shift_tap = None);
     }
     match painted.action {
-        key::KeyAction::Char(c) => type_char(c, modifiers),
-        key::KeyAction::Backspace => push_synthetic_key(Key::Backspace, modifiers),
+        key::KeyAction::Char(c) => match autocorrect::pending() {
+            Some((typed, fix)) if autocorrect::is_separator(c) => {
+                caret_ops::push(CaretOp::Autocorrect {
+                    typed,
+                    fix,
+                    separator: Some(c.to_string()),
+                });
+                drop_one_shot_shift();
+            }
+            _ => type_char(c, modifiers),
+        },
+        key::KeyAction::Backspace => match undo {
+            Some(c) => caret_ops::push(CaretOp::UndoAutocorrect {
+                typed: c.typed,
+                fix: c.fix,
+                separator: c.separator,
+            }),
+            None => push_synthetic_key(Key::Backspace, modifiers),
+        },
         key::KeyAction::Enter => {
+            // The correction reaches the field before Enter does, so a
+            // one-line field submits the corrected text.
+            if let Some((typed, fix)) = autocorrect::pending() {
+                caret_ops::push(CaretOp::Autocorrect {
+                    typed,
+                    fix,
+                    separator: None,
+                });
+            }
             // The field takes Enter first (the App drains typed keys before
             // the dismiss), so a one-line field applies its value, and then
             // the keyboard goes away for an action that finishes the field.
@@ -341,7 +414,17 @@ fn commit_key_press(index: usize, modifiers: Modifiers) {
                 dismiss();
             }
         }
-        key::KeyAction::Space => push_synthetic_key(Key::Char(' '), modifiers),
+        // A space applies the strip's pending autocorrect
+        // (`autocorrect.rs`) with it.
+        key::KeyAction::Space => match autocorrect::pending() {
+            Some((typed, fix)) => caret_ops::push(CaretOp::Autocorrect {
+                typed,
+                fix,
+                separator: Some(" ".to_string()),
+            }),
+            None => push_synthetic_key(Key::Char(' '), modifiers),
+        },
+        key::KeyAction::Suggestion(slot) => super::strip::tap(usize::from(slot)),
         key::KeyAction::Switch(target) => {
             handle_layer_switch(target);
         }
@@ -361,9 +444,12 @@ fn type_char(c: char, modifiers: Modifiers) {
         mods.shift = true;
     }
     push_synthetic_key(Key::Char(c), mods);
-    // One-shot shift: drop back to base layer after a single
-    // character — unless caps lock is engaged, in which case
-    // stay in Shifted.
+    drop_one_shot_shift();
+}
+
+/// One-shot shift: drop back to base layer after a single character —
+/// unless caps lock is engaged, in which case stay in Shifted.
+fn drop_one_shot_shift() {
     with_state_mut(|s| {
         if s.current_layer == Layer::Shifted && !s.caps_lock {
             s.current_layer = Layer::Letters;

@@ -125,15 +125,21 @@ impl Layout {
         }
     }
 
-    /// Height of the toolbar row above the keys: Gboard's, which holds the
-    /// microphone key, while a voice provider is registered and the field
-    /// isn't a password field; `0.0` otherwise, and on the iPhone, whose
-    /// microphone sits below the keys.
+    /// Height of the row above the keys. On Gboard it is the toolbar row,
+    /// there while a voice provider is registered and the field isn't a
+    /// password field (the microphone), or while the field has a
+    /// suggestion strip (`strip.rs`); on the iPhone it is the predictive
+    /// bar, there while the field has a strip (its microphone sits below the
+    /// keys). `0.0` otherwise. It depends on the field, never on whether
+    /// there are suggestions now, so the keyboard keeps its height while
+    /// the user types.
     pub(super) fn toolbar_height(&self, style: &Style) -> f64 {
-        if self.family == LayoutFamily::Gboard && super::voice_session::key_shown() {
-            style.toolbar_height
-        } else {
-            0.0
+        let strip = super::state::with_state_ref(|s| s.strip_field);
+        match self.family {
+            LayoutFamily::Gboard if strip => style.toolbar_height.max(style.suggestion_row_height),
+            LayoutFamily::Gboard if super::voice_session::key_shown() => style.toolbar_height,
+            LayoutFamily::Ios if strip => style.suggestion_row_height,
+            _ => 0.0,
         }
     }
 

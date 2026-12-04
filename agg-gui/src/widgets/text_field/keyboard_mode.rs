@@ -1,5 +1,5 @@
 //! Keyboard-mode hooks for `TextField`: the on-screen keyboard's layer,
-//! Enter action and capitalisation for this field.
+//! Enter action, capitalisation and word suggestions for this field.
 //!
 //! Split out of `text_field.rs` to keep that file under the 800-line
 //! cap.  The storage (`keyboard_mode: Rc<Cell<KeyboardInputMode>>`)
@@ -94,6 +94,15 @@ impl TextField {
     /// values open in lower case, as on the phone.
     pub fn with_auto_capitalize(mut self, on: bool) -> Self {
         self.keyboard_hints.auto_capitalize = on;
+        self
+    }
+
+    /// Show the on-screen keyboard's word suggestions (and, with them,
+    /// autocorrect) while typing in this field. On by default; turn it off
+    /// for what isn't prose: a name, a formula, a part number. A password
+    /// field never gets suggestions.
+    pub fn with_autocorrect(mut self, on: bool) -> Self {
+        self.keyboard_hints.autocorrect = on;
         self
     }
 }

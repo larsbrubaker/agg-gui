@@ -78,6 +78,18 @@ impl Widget for TextArea {
         true
     }
 
+    fn text_input_hints(&self) -> crate::widgets::on_screen_keyboard::TextInputHints {
+        self.keyboard_hints()
+    }
+
+    fn caret_word(&self) -> Option<crate::widget::CaretWord> {
+        self.caret_word_now()
+    }
+
+    fn replace_before_caret(&mut self, bytes: usize, text: &str) -> bool {
+        self.replace_before_caret_now(bytes, text)
+    }
+
     fn resume_text_input(&mut self, caret: usize, composition: &str, in_text: bool) -> bool {
         self.resume_composition(caret, composition, in_text)
     }

@@ -368,6 +368,16 @@ impl Widget for RichTextEdit {
     fn accepts_text_input(&self) -> bool {
         true
     }
+
+    /// Sentences, but no word suggestions: this editor's edits aren't one
+    /// undo step for a replaced word, so the keyboard's strip and
+    /// autocorrect stay off here rather than leave several undo steps.
+    fn text_input_hints(&self) -> crate::widgets::on_screen_keyboard::TextInputHints {
+        crate::widgets::on_screen_keyboard::TextInputHints {
+            autocorrect: false,
+            ..crate::widgets::on_screen_keyboard::TextInputHints::MULTI_LINE
+        }
+    }
     fn text_input_value(&self) -> Option<String> {
         Some(self.plain_text())
     }

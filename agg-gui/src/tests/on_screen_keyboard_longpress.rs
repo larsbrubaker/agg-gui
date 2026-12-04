@@ -186,6 +186,12 @@ fn the_iphone_keyboard_has_no_number_row_and_its_own_bottom_row() {
         !ks.iter().any(|k| matches!(k.action, KeyAction::Char('1'))),
         "no number row"
     );
+    // The predictive bar's slots sit above the letters.
+    let ks: Vec<_> = ks
+        .iter()
+        .filter(|k| !matches!(k.action, KeyAction::Suggestion(_)))
+        .cloned()
+        .collect();
     let top = ks
         .iter()
         .map(|k| k.rect.y)
@@ -276,8 +282,9 @@ fn the_iphone_keyboard_reports_the_height_it_paints_on_every_page() {
     let mut phone = iphone(EnterAction::Newline, false);
     let letters = panel_height();
     assert_eq!(osk::target_panel_height(IPHONE.width), letters);
-    // 8 + 4 rows of 42 on 12 pt gaps + 4 + the 44 pt emoji row.
-    assert_eq!(letters, 8.0 + 4.0 * 42.0 + 3.0 * 12.0 + 4.0 + 44.0);
+    // The 44 pt predictive bar + 8 + 4 rows of 42 on 12 pt gaps + 4 + the
+    // 44 pt emoji row.
+    assert_eq!(letters, 44.0 + 8.0 + 4.0 * 42.0 + 3.0 * 12.0 + 4.0 + 44.0);
     let p = center(key_of("Switch(Symbols)").rect);
     down(p);
     up(p);

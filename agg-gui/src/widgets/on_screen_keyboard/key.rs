@@ -33,6 +33,9 @@ pub enum KeyAction {
     /// beside the microphone (the rest of Gboard's toolbar row, the
     /// iPhone's strip between the emoji key and the microphone).
     Inert,
+    /// A slot of the suggestion strip, `0..3` left to right (`strip.rs`):
+    /// puts its word in place of the one being typed.
+    Suggestion(u8),
 }
 
 /// Visual label rendered on a key. Either text or a tiny glyph.

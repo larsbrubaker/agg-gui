@@ -339,6 +339,8 @@ pub struct TextArea {
     /// [`with_context_menu(false)`](Self::with_context_menu).
     context_menu: crate::widgets::text_context_menu::TextContextMenu,
     context_menu_enabled: bool,
+    /// Word suggestions on the on-screen keyboard (`keyboard_hints.rs`).
+    autocorrect: bool,
     /// Handles and edit toolbar for a selection made by touch; see
     /// `text_area/touch_select.rs`.
     touch_selection: crate::widgets::touch_selection::TouchSelection,
@@ -418,6 +420,7 @@ impl TextArea {
             render_dirty_lines: Cell::new(None),
             context_menu: crate::widgets::text_context_menu::TextContextMenu::new(),
             context_menu_enabled: true,
+            autocorrect: true,
             touch_selection: Default::default(),
             frame: true,
             theme: crate::widgets::TextFieldTheme::default(),
@@ -728,6 +731,7 @@ mod frame;
 mod geometry;
 mod highlight;
 mod ime;
+mod keyboard_hints;
 mod muted;
 mod no_wrap;
 mod scroll;

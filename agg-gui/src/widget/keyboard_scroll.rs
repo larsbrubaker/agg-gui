@@ -252,6 +252,11 @@ pub(crate) fn notify_focus_change(
             FocusCause::Moved => crate::touch_emulation::last_press_raises_on_screen_keyboard(),
             FocusCause::Replaced => crate::widgets::on_screen_keyboard::is_raised(),
         };
+    if matches!(cause, FocusCause::Moved) {
+        // Another field (or none): its strip starts blank. A field rebuilt
+        // in place keeps its words while its text still has them.
+        crate::widgets::on_screen_keyboard::clear_suggestions();
+    }
     set_text_input_focused_with_hints(raise, existing_text.as_deref(), mode, hints);
     if super::keyboard_resize::active() {
         // The next layout, in the keyboard's new room, places the field.

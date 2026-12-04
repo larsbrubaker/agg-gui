@@ -4,8 +4,8 @@
 //! soft keyboard with one we control end-to-end so the user gets:
 //!
 //! - a consistent visual that matches the rest of the agg-gui app (no
-//!   browser-chrome reflow, no surprise auto-correct rules, no native
-//!   keyboard hiding the focused field at random),
+//!   browser-chrome reflow, no native keyboard hiding the focused field at
+//!   random), with word suggestions whose rules are ours (`suggest/`),
 //! - taps that synthesize the same [`Event::KeyDown`] events a physical
 //!   keyboard would produce (so [`TextField`](crate::widgets::TextField),
 //!   [`TextArea`](crate::widgets::TextArea), and any future text-bearing
@@ -94,9 +94,9 @@
 //! - tell the app its exact height the moment it changes, so the app lays out
 //!   above it and keeps the focused field in view.
 //!
-//! Swipe (glide) typing needs a word-prediction engine and per-language
-//! dictionaries; it is the one thing the phone's keyboard has that this one
-//! doesn't yet, and if it is built, it belongs here.
+//! Swipe (glide) typing is the one thing the phone's keyboard has that this
+//! one doesn't yet; it would decode a finger path against the suggestion
+//! engine's words (`suggest/`), and if it is built, it belongs here.
 //!
 //! Look again only if the platform changes: EditContext (or an equivalent) in
 //! Safari and Chrome on Android and iOS, with keyboard geometry reported
@@ -152,7 +152,17 @@
 //!   ([`layouts::Layout::for_profile`]).
 //! - Tap and slide to type, a preview over the pressed letter, long-press
 //!   alternates, hold-to-repeat Backspace, Shift / Caps Lock, and an Enter
-//!   key drawn as the field's action. No predictive bar yet.
+//!   key drawn as the field's action.
+//! - A suggestion strip above the keys (`strip.rs`, `strip_paint.rs`): up to
+//!   three English words for the word being typed, from the engine in
+//!   [`suggest`], in Gboard's toolbar row or the iPhone's predictive bar;
+//!   a tap puts the word in place of the typed one with a space. A field
+//!   turns it off with [`TextInputHints::autocorrect`]; the app adds its
+//!   own words and keeps the user's learned words
+//!   ([`add_suggestion_vocabulary`], [`on_learned_words_changed`]).
+//!   Autocorrect (`autocorrect.rs`): a space, punctuation or Enter puts the
+//!   engine's confident correction in place of the typed word, and
+//!   Backspace right after takes it back and learns the word.
 //! - Caret control (`cursor_slide.rs`): on Gboard a slide along the space
 //!   bar moves the caret a character a step and a slide left from Backspace
 //!   selects words to delete; on the iPhone a held space bar turns the
@@ -172,6 +182,7 @@ use crate::input_profile::current_input_profile;
 
 pub mod alternates;
 mod alternates_paint;
+mod autocorrect;
 pub(crate) mod caret_ops;
 pub(crate) mod cursor_slide;
 pub mod enter_action;
@@ -184,11 +195,18 @@ mod layouts_ios;
 mod paint;
 mod pointer;
 pub mod state;
+mod strip;
+mod strip_paint;
 pub mod style;
+pub mod suggest;
 pub mod voice;
 mod voice_paint;
 pub(crate) mod voice_session;
 
+pub(crate) use autocorrect::{
+    has_pending_undo as autocorrect_undo_pending, note as note_autocorrect,
+    still_valid as autocorrect_still_valid, Correction,
+};
 pub use caret_ops::on_haptic_tick;
 pub use enter_action::{EnterAction, TextInputHints};
 use layouts::{Layer, Layout};
@@ -198,6 +216,15 @@ pub use pointer::{
     handle_software_keyboard_mouse_move, handle_software_keyboard_mouse_up, overlap_cancels_press,
 };
 use state::{with_state_mut, with_state_ref};
+pub use strip::{
+    add_suggestion_vocabulary, current_suggestions, export_learned_words, import_learned_words,
+    on_learned_words_changed,
+};
+pub(crate) use strip::{
+    clear as clear_suggestions, is_showing as suggestions_showing, learn_kept as learn_kept_word,
+    refresh as refresh_suggestions, strip_word, undo_learned as learn_undone_autocorrect,
+    validate as validate_suggestions,
+};
 use style::Style;
 pub use voice::{
     cancel_voice_input, has_voice_input, is_dictating, set_voice_input, voice_state, VoiceContext,
@@ -385,6 +412,8 @@ pub fn layout_room(viewport: crate::geometry::Size) -> f64 {
 
 /// Called by [`App`](crate::widget::App) when the focused widget changes.
 /// Causes the keyboard to slide up / down by retargeting the slide tween.
+/// The field gets [`TextInputHints::default`]: no word suggestions or
+/// autocorrect, since nothing says it holds prose.
 ///
 /// `existing_text` lets the keyboard apply the iOS-style auto-capitalize
 /// heuristic: if the field is empty when it gains focus, the first
@@ -421,6 +450,7 @@ pub fn set_text_input_focused_with_hints(
         s.text_input_focused = focused;
         if focused {
             s.hints = hints;
+            s.strip_field = mode == KeyboardInputMode::Text && !hints.secure;
         }
         let target = if focused { 1.0 } else { 0.0 };
         s.slide.set_target(target);
@@ -456,6 +486,11 @@ pub fn set_text_input_focused_with_hints(
         crate::animation::request_draw();
         opened
     });
+    // A focus move blanks the strip (`keyboard_scroll::notify_focus_change`);
+    // a field rebuilt in place keeps it.
+    if with_state_ref(|s| s.enabled && focused && s.strip_field && s.hints.autocorrect) {
+        strip::warm_engine();
+    }
     if opened {
         // The keyboard is coming up. A voice provider is asked for nothing
         // here: it loads its model on the first tap on the mic, not now.
@@ -569,6 +604,7 @@ pub fn paint_software_keyboard(ctx: &mut dyn DrawCtx, viewport: crate::geometry:
         alternates: s.alternates.clone(),
         voice,
         label_alpha: cursor_slide::label_alpha(s),
+        strip: s.strip_field.then(strip::slots),
     });
 
     // Compute panel rect. The fully-extended height is determined by the
@@ -631,6 +667,7 @@ pub use events::drain_synthetic_keys;
 // Re-export common types for ergonomics.
 pub use key::{KeyAction, KeyCap, KeyGlyph};
 pub use layouts::Layer as KeyboardLayer;
+pub use suggest::{word_before_caret, Suggestion, SuggestionEngine, SuggestionKind, Suggestions};
 
 // ---------------------------------------------------------------------------
 // Internal — invoked by App through `crate::widgets::on_screen_keyboard::test_hook`
@@ -662,6 +699,7 @@ pub(crate) mod test_hook {
             *s = KeyboardState::default();
         });
         super::voice_session::reset();
+        super::strip::reset();
         super::caret_ops::clear_listeners();
         super::caret_ops::clear();
     }
@@ -683,6 +721,25 @@ pub(crate) mod test_hook {
         super::voice_session::paint_view()
             .as_ref()
             .and_then(super::voice_paint::status_text)
+    }
+
+    /// The suggestion strip's slot labels, left to right (empty for an empty
+    /// slot), and whether each draws bold.
+    pub fn strip_slots() -> Vec<(String, bool)> {
+        super::strip::slots()
+            .iter()
+            .map(|s| (s.label().unwrap_or_default(), s.bold()))
+            .collect()
+    }
+
+    /// The word the strip's suggestions are for.
+    pub fn strip_word() -> String {
+        super::strip::current_word()
+    }
+
+    /// Whether the focused field has a suggestion strip.
+    pub fn strip_field() -> bool {
+        with_state_ref(|s| s.strip_field)
     }
 
     /// Read caps-lock state without exposing the full module state.

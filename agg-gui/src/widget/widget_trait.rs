@@ -68,6 +68,20 @@ impl TextSelection {
     }
 }
 
+/// What the on-screen keyboard's suggestion strip reads about the caret
+/// each frame ([`Widget::caret_word`]): the word right before it (the text
+/// after the last whitespace before the caret), the character after it, and
+/// whether nothing is selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaretWord {
+    /// The word before the caret (before the selection, when there is one).
+    pub word: String,
+    /// The character right after the caret, when the widget can say.
+    pub next: Option<char>,
+    /// Nothing is selected.
+    pub collapsed: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Widget trait
 // ---------------------------------------------------------------------------
@@ -515,6 +529,38 @@ pub trait Widget {
         false
     }
 
+    /// The word before the caret, the character after it and whether
+    /// nothing is selected, for the on-screen keyboard's suggestion strip,
+    /// which asks every frame while it shows words. The default builds it
+    /// from [`text_before_caret`](Self::text_before_caret),
+    /// [`text_input_value`](Self::text_input_value) and
+    /// [`text_selection`](Self::text_selection), copying the text; `TextField`
+    /// and `TextArea` override it to read only the word.
+    fn caret_word(&self) -> Option<CaretWord> {
+        let value = self.text_input_value();
+        let before = self.text_before_caret().or_else(|| value.clone())?;
+        let next = value
+            .as_deref()
+            .and_then(|v| v.strip_prefix(before.as_str()))
+            .and_then(|after| after.chars().next());
+        Some(CaretWord {
+            word: crate::widgets::on_screen_keyboard::word_before_caret(&before).to_string(),
+            next,
+            collapsed: self.text_selection().is_none_or(|s| s.anchor == s.caret),
+        })
+    }
+
+    /// Put `text` in place of the `bytes` bytes just before the caret, as
+    /// one edit: one undo puts back the text and the collapsed caret after
+    /// it. The on-screen keyboard's suggestion strip calls it (with nothing
+    /// selected) to put a word in place of the one being typed. Returns
+    /// whether it did; the default can't, and the keyboard then selects the
+    /// word and types over it, or sends a Backspace per character first.
+    /// `TextField` and `TextArea` override it.
+    fn replace_before_caret(&mut self, _bytes: usize, _text: &str) -> bool {
+        false
+    }
+
     /// Whether the text holds more than one line, so Up and Down move the
     /// caret between lines: the iPhone keyboard's trackpad sends its line
     /// steps only to such a widget (a one-line field may take Up and Down
@@ -559,12 +605,16 @@ pub trait Widget {
         crate::widgets::on_screen_keyboard::KeyboardInputMode::Text
     }
 
-    /// What this widget's Enter does (the on-screen keyboard's Enter icon)
-    /// and whether its sentences start with a capital. Default is
-    /// [`TextInputHints::MULTI_LINE`](crate::widgets::on_screen_keyboard::TextInputHints::MULTI_LINE);
-    /// `TextField` returns its own (one-line: Done, lower case).
+    /// What this widget's Enter does (the on-screen keyboard's Enter icon),
+    /// whether its sentences start with a capital, and whether it wants word
+    /// suggestions and autocorrect. Default is
+    /// [`TextInputHints::default`](crate::widgets::on_screen_keyboard::TextInputHints::default):
+    /// multi-line with `autocorrect` off, so a widget that doesn't say it
+    /// holds prose (a sheet cell, a formula box wrapping a private field)
+    /// gets no English corrections, only the blank strip row. `TextField`
+    /// and `TextArea` return their own (suggestions on unless turned off).
     fn text_input_hints(&self) -> crate::widgets::on_screen_keyboard::TextInputHints {
-        crate::widgets::on_screen_keyboard::TextInputHints::MULTI_LINE
+        crate::widgets::on_screen_keyboard::TextInputHints::default()
     }
 
     /// Try to lift this widget's visible content upward by `amount`

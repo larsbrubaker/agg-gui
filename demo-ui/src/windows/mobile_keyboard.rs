@@ -22,6 +22,10 @@
 //! `Widget::accepts_text_input`. Picking "Desktop" both disables the
 //! keyboard and dismisses it.
 //!
+//! Typing on the keyboard in the first field fills the suggestion strip
+//! above the keys; a second field turns suggestions off
+//! (`TextField::with_autocorrect(false)`), so its strip stays blank.
+//!
 //! The demo also exposes a per-field "Input mode" radio (Text /
 //! Numeric).  Picking Numeric shares a single
 //! [`KeyboardInputMode`](agg_gui::widgets::on_screen_keyboard::KeyboardInputMode)
@@ -142,6 +146,27 @@ pub fn mobile_keyboard(font: Arc<Font>) -> Box<dyn Widget> {
         0.0,
     );
 
+    // The field above shows the suggestion strip (on by default); this one
+    // turns it off, as an app does for names and formulas.
+    col.push(
+        Box::new(
+            Label::new("No suggestions (a name or a formula)", Arc::clone(&font))
+                .with_font_size(12.0),
+        ),
+        0.0,
+    );
+    col.push(
+        Box::new(
+            SizedBox::new().with_height(34.0).with_child(Box::new(
+                TextField::new(Arc::clone(&font))
+                    .with_font_size(14.0)
+                    .with_placeholder("Typing here leaves the strip blank")
+                    .with_autocorrect(false),
+            )),
+        ),
+        0.0,
+    );
+
     col.push(
         Box::new(
             Label::new("Numeric-only field (digit pad)", Arc::clone(&font)).with_font_size(12.0),
@@ -163,7 +188,8 @@ pub fn mobile_keyboard(font: Arc<Font>) -> Box<dyn Widget> {
     col.push(
         Box::new(
             Label::new(
-                "Tip: try Shift, the 123 / ABC mode switch, and the \
+                "Tip: type a misspelling such as teh and tap a word in the strip \
+                 above the keys; try Shift, the 123 / ABC mode switch, and the \
                  down-chevron in the bottom-left of the keyboard to dismiss \
                  without changing focus.",
                 Arc::clone(&font),

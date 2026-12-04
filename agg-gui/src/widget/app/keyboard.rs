@@ -48,6 +48,7 @@ impl App {
     pub fn on_key_down(&mut self, key: Key, mods: Modifiers) {
         crate::animation::note_user_input();
         self.on_modifiers_changed(mods);
+        self.note_key_for_suggestions();
         // A typed key ends a dictation first, its tail committed before it.
         self.end_voice_input_for_key(&key);
         // Ctrl/Meta+Tab is a *direct* focus-traversal escape hatch: it advances
@@ -163,6 +164,9 @@ impl App {
     pub(super) fn deliver_held_key_repeats(&mut self) {
         crate::widgets::on_screen_keyboard::tick_held_keys();
         self.dispatch_keyboard_queue();
+        // A tap in the field, an undo or the app's edit since the last frame
+        // may have moved the caret off the strip's word.
+        self.validate_suggestions();
     }
 
     /// Test-only mirror of the end-of-event-loop drain.

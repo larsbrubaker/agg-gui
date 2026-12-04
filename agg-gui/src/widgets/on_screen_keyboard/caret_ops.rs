@@ -12,6 +12,11 @@
 //! the App runs the queue after every event. A step that moved the caret is
 //! also what gives a haptic tick ([`on_haptic_tick`]).
 //!
+//! The suggestion strip queues its one edit here too
+//! ([`CaretOp::ApplySuggestion`]). The App runs this queue before the typed
+//! keys of the same drain; a strip tap is an event of its own, so every key
+//! typed before it has reached the field by then.
+//!
 //! A widget that can't report and put back its selection
 //! ([`Widget::text_selection`](crate::widget::Widget::text_selection)) leaves
 //! the snapshot empty; the gesture then gives words back with the inverse
@@ -59,6 +64,31 @@ pub(crate) enum CaretOp {
     /// The gesture is over: forget the snapshot and the widget it was taken
     /// in.
     EndGesture,
+    /// A suggestion strip tap (`strip.rs`): put `replacement` and a space
+    /// in place of `typed`, the word before the caret, as one edit; or, with
+    /// no replacement, keep `typed`, add a space and learn it. Nothing
+    /// unless the field still has `typed` right before a collapsed caret.
+    ApplySuggestion {
+        typed: String,
+        replacement: Option<String>,
+    },
+    /// Autocorrect (`autocorrect.rs`): put `fix` and `separator` in place of
+    /// `typed`, the word before the caret, as one edit; when the field no
+    /// longer has `typed` there, type the separator alone. `None` for Enter,
+    /// which follows as its own key.
+    Autocorrect {
+        typed: String,
+        fix: String,
+        separator: Option<String>,
+    },
+    /// Backspace right after an autocorrect: put `typed` back in place of
+    /// `fix`, keeping `separator`, and learn it; a plain Backspace when the
+    /// field no longer ends with the correction before its caret.
+    UndoAutocorrect {
+        typed: String,
+        fix: String,
+        separator: String,
+    },
 }
 
 thread_local! {

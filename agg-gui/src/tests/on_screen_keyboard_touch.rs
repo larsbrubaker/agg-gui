@@ -227,8 +227,17 @@ fn a_touch_in_a_gap_or_at_an_edge_types_the_nearest_key() {
     let ay = center(char_key('a').rect).y;
     assert_eq!(owner(Point::new(0.5, ay)), "Char('a')");
     assert_eq!(owner(Point::new(PHONE.width - 0.5, ay)), "Char('l')");
+    // Above the number row is the suggestion strip (Gboard's 43 dp toolbar
+    // row): its top edge is a slot's, and the row's bottom edge the '5''s.
     let five = center(char_key('5').rect).x;
-    assert_eq!(owner(Point::new(five, panel_height() - 0.5)), "Char('5')");
+    assert_eq!(
+        owner(Point::new(five, panel_height() - 0.5)),
+        "Suggestion(1)"
+    );
+    assert_eq!(
+        owner(Point::new(five, panel_height() - 43.0 - 0.5)),
+        "Char('5')"
+    );
     // The strip below the keys: the chevron at the left, the bottom row
     // elsewhere (a low tap on the spacebar is still a space).
     assert_eq!(owner(Point::new(1.0, 1.0)), "Dismiss");

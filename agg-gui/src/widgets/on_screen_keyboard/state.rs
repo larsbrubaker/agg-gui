@@ -96,6 +96,14 @@ pub struct KeyboardState {
     /// A press that can move the caret (the space bar, Gboard's Backspace),
     /// and the slide or trackpad it became (see `cursor_slide.rs`).
     pub cursor: Option<CursorGesture>,
+    /// The focused field has the suggestion strip's row (`strip.rs`): it
+    /// takes text and isn't secure. Words fill it only when the field also
+    /// wants suggestions (`hints.autocorrect`). Set on focus and kept while
+    /// the keyboard slides down, so its height holds.
+    pub strip_field: bool,
+    /// The press began on a suggestion strip slot: only such a press picks
+    /// a word when it lifts (`pointer.rs`).
+    pub press_on_strip: bool,
 }
 
 /// A press on a key with long-press alternates, timed from when the finger
@@ -159,6 +167,8 @@ impl Default for KeyboardState {
             alternates: None,
             linger: None,
             cursor: None,
+            strip_field: false,
+            press_on_strip: false,
         }
     }
 }
