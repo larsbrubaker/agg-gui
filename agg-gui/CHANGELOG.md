@@ -8,6 +8,16 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.8.1]
+
+### Fixed
+
+- The on-screen keyboard's suggestions and autocorrect work from a Windows checkout made with
+  `core.autocrlf=true`: the embedded word list read with CRLF line endings kept a carriage return
+  on every word, so no typed word was known, "teh" was not corrected to "the" and the strip
+  offered "Tehran\r". The list's parser now ends a line at "\r\n" as well as "\n", and the
+  repository's new `.gitattributes` checks text files out with LF on every platform.
+
 ## [0.8.0]
 
 0.7.14 was not published on its own: its changes, below, ship in this release.

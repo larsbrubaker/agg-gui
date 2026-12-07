@@ -8,6 +8,8 @@ use std::time::Instant;
 
 #[path = "keyboard_suggest/golden.rs"]
 mod golden;
+#[path = "keyboard_suggest/line_endings.rs"]
+mod line_endings;
 #[path = "keyboard_suggest/search_vs_brute_force.rs"]
 mod search_vs_brute_force;
 #[path = "keyboard_suggest/vocabulary.rs"]

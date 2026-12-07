@@ -42,6 +42,10 @@
 //! } | sort -t "$(printf '\t')" -k1,1 -k3,3 -k2,2n | awk -F '\t' '!seen[$3]++ {print $2 $3}'
 //! ```
 //!
+//! Lines end with LF; a CRLF ending (a Windows checkout made with
+//! `core.autocrlf=true`) reads the same, so no word carries a carriage
+//! return whichever way the file was checked out.
+//!
 //! The list is parsed once, on first use, into line offsets (4 bytes a word)
 //! and a frequency penalty per word (1 byte); the text itself stays in the
 //! binary's read-only data.
@@ -121,14 +125,18 @@ impl Dictionary {
         Dictionary::parse(EN_WORDS)
     }
 
-    fn parse(data: &'static [u8]) -> Dictionary {
+    pub(super) fn parse(data: &'static [u8]) -> Dictionary {
         let mut starts = Vec::with_capacity(68_000);
         let mut lens = Vec::with_capacity(68_000);
         let mut penalties = Vec::with_capacity(68_000);
         let mut pos = 0usize;
-        for line in data.split(|&b| b == b'\n') {
+        for raw_line in data.split(|&b| b == b'\n') {
             let line_start = pos;
-            pos += line.len() + 1;
+            pos += raw_line.len() + 1;
+            // A checkout that writes text with CRLF (Git on Windows with
+            // `core.autocrlf`) embeds the file that way: the carriage return
+            // ends the line, it is not part of the word.
+            let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
             // A line is a band digit then at least one letter; the file is
             // generated, so anything else (the empty tail) is skipped.
             if line.len() < 2 || !line[0].is_ascii_digit() || line.len() > 256 {

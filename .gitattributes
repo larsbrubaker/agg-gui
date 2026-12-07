@@ -1,0 +1,20 @@
+# Every checkout holds the committed bytes: text files keep LF line endings on
+# Windows too, whatever core.autocrlf says. Embedded text assets
+# (`include_bytes!`/`include_str!`, such as the keyboard's word list) are
+# compiled into the binary as checked out, so a CRLF checkout would change
+# what the program reads.
+* text=auto eol=lf
+
+# Binary assets: never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.rgba binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wasm binary

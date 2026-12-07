@@ -1,7 +1,8 @@
 //! Internals opened to the crate's integration tests (`tests/keyboard_suggest.rs`),
 //! hidden from the docs and not part of the API: the dictionary walk is
 //! checked against a brute-force pass over every word with the same cost
-//! function, and the first-use parse is timed.
+//! function, the first-use parse is timed, and the list's parser is fed the
+//! list with other line endings.
 
 use super::dictionary::Dictionary;
 use super::edit_cost::Query;
@@ -47,6 +48,13 @@ pub fn common_words() -> &'static [&'static str] {
 /// Parses a fresh copy of the embedded list and returns its word count.
 pub fn parse_english() -> usize {
     Dictionary::parse_english().len()
+}
+
+/// The words a parse of `data` (a word list in the embedded file's format)
+/// finds, in order: what the list's parser reads from other line endings.
+pub fn parse_words(data: &'static [u8]) -> Vec<&'static str> {
+    let dict = Dictionary::parse(data);
+    (0..dict.len()).map(|i| dict.word(i)).collect()
 }
 
 /// Whether `word` is on the curated sensitive list (`sensitive_words.rs`).
