@@ -45,6 +45,7 @@ use agg_gui::frame_policy::{LayoutTracker, TickMode};
 use agg_gui::shell_input::{ForwarderEvent, InputForwarder};
 use agg_gui::{App, Framebuffer, Size, Widget};
 
+use super::headless_loop::IdleWait;
 use super::painter::{HeadlessPainter, SoftwarePainter};
 use super::thread_clock::ClockShare;
 use super::{ClockPolicy, FrameKind, UiDriver, FRAME_INTERVAL};
@@ -159,6 +160,40 @@ impl HeadlessDriver {
         !self.background_busy()
             && agg_gui::ui_thread::count_expired() == 0
             && !self.app.wants_draw()
+    }
+
+    /// When the app next wants a frame without being asked: the earlier of
+    /// its next scheduled draw (`App::next_draw_deadline`: widgets' own
+    /// deadlines and `animation::request_draw_after`) and the thread's next
+    /// queued `ui_thread` work. `None` when nothing is scheduled. A
+    /// long-running loop parks until then ([`idle_wait`](Self::idle_wait),
+    /// `headless_loop.rs`). In UI-clock time: wall-clock time on
+    /// [`ClockPolicy::Real`].
+    pub fn next_wake_at(&self) -> Option<std::time::Instant> {
+        let draw = self.app.next_draw_deadline();
+        let work = agg_gui::ui_thread::next_due();
+        match (draw, work) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (one, None) | (None, one) => one,
+        }
+    }
+
+    /// What a long-running loop on [`ClockPolicy::Real`] does after a frame
+    /// (`headless_loop.rs`): [`IdleWait::PumpNow`] while the app wants a draw
+    /// or `ui_thread` work is due; otherwise park until
+    /// [`next_wake_at`](Self::next_wake_at), but while the background-busy
+    /// hook reports work no later than one [`FRAME_INTERVAL`] from now, so
+    /// waiting on a worker sleeps instead of spinning.
+    pub fn idle_wait(&self) -> IdleWait {
+        if agg_gui::ui_thread::count_expired() > 0 || self.app.wants_draw() {
+            return IdleWait::PumpNow;
+        }
+        let next = self.next_wake_at();
+        if self.background_busy() {
+            let cap = std::time::Instant::now() + FRAME_INTERVAL;
+            return IdleWait::ParkUntil(Some(next.map_or(cap, |at| at.min(cap))));
+        }
+        IdleWait::ParkUntil(next)
     }
 
     /// The clock this driver runs on.

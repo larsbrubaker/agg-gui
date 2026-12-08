@@ -3,8 +3,10 @@
 //!
 //! Tests drive a real widget tree through the same input entry points the
 //! shells use, find widgets by name, and wait on conditions.  This crate is
-//! test-only: consumers take it as a dev-dependency so watchdogs, stack dumps
-//! and image matching stay out of product builds, and so its live mode can
+//! for tests and debug-only hosts (an application's headless mode driven by
+//! an outside agent, `driver::HeadlessParker`): consumers take it as a
+//! dev-dependency, or behind a debug-only feature, so watchdogs, stack dumps
+//! and image matching stay out of release builds, and so its live mode can
 //! depend on `agg-gui-shell` (winit and wgpu), which core agg-gui must not.
 //!
 //! # How a test runs
@@ -91,7 +93,8 @@
 //! # Modules
 //!
 //! - [`keys`] — C#'s `Keys` key codes (what typed strings parse into).
-//! - `key_mapping` — `Keys` strokes to agg-gui `Key`/`Modifiers`.
+//! - [`key_mapping`] — `Keys` strokes to agg-gui `Key`/`Modifiers`, and
+//!   chords by name (`"ctrl+shift+s"`) as the events a shell sends for them.
 //! - [`typed_key_parser`] — `TypedKeyParser`: the `^`, `^+`, `{Token}` spelling.
 //! - [`search_region`] — `ScreenRectangle` / `SearchRegion`.
 //! - [`waits`] — `StaticDelay`, the wall-clock condition wait.
@@ -151,7 +154,7 @@ pub mod execute;
 pub mod image_match;
 pub mod image_source;
 pub mod input;
-mod key_mapping;
+pub mod key_mapping;
 pub mod keys;
 pub mod name_pick;
 pub mod overlay;
@@ -170,12 +173,13 @@ pub mod waits;
 
 pub use agg_gui::NamedTarget;
 pub use dialog::{
-    parse_dialog_text, AutomationFileDialog, AutomationModalPresenter, FileDialogKind,
-    FileDialogResult, ModalPresenter, AUTOMATION_DIALOG_TEXT_EDIT, AUTOMATION_DIALOG_WARNING,
+    folder_from_text, parse_dialog_text, AutomationFileDialog, AutomationModalPresenter,
+    FileDialogKind, FileDialogResult, ModalPresenter, AUTOMATION_DIALOG_ERROR,
+    AUTOMATION_DIALOG_TEXT_EDIT, AUTOMATION_DIALOG_WARNING,
 };
 pub use driver::{
-    BackgroundBusy, ClockPolicy, FrameKind, HeadlessDriver, HeadlessPainter, HeadlessWindow,
-    SoftwarePainter, UiDriver,
+    BackgroundBusy, ClockPolicy, FrameKind, HeadlessDriver, HeadlessPainter, HeadlessParker,
+    HeadlessWaker, HeadlessWindow, HostWakerGuard, IdleWait, SoftwarePainter, UiDriver,
 };
 #[cfg(feature = "live")]
 pub use driver::{LiveDriver, LiveHost};

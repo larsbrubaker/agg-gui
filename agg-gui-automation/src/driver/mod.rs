@@ -11,12 +11,16 @@
 //!   [`ProbeWidget`](crate::probe::ProbeWidget): the "SystemWindow" for ported
 //!   tests that build widgets and send them input without the runner, with
 //!   C#'s Y-up window coordinates.
+//! - [`HeadlessParker`] — the idle wait of a long-running headless loop (a
+//!   debug host on the real clock), woken from any thread
+//!   (`headless_loop.rs`).
 //!
 //! - `LiveDriver` (feature `live`) — a real `agg-gui-shell` window pumped
 //!   through `agg_gui_shell::ShellSession`, on the real clock, with the
 //!   simulated mouse drawn on its presented frames (`live.rs`).
 
 mod headless;
+mod headless_loop;
 #[cfg(feature = "live")]
 mod live;
 mod painter;
@@ -26,6 +30,7 @@ mod window;
 use std::time::Duration;
 
 pub use headless::{BackgroundBusy, HeadlessDriver};
+pub use headless_loop::{HeadlessParker, HeadlessWaker, HostWakerGuard, IdleWait};
 #[cfg(feature = "live")]
 pub use live::{LiveDriver, LiveHost};
 pub use painter::{HeadlessPainter, SoftwarePainter};

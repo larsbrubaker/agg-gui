@@ -2,17 +2,19 @@
 //! `src/dialog/`, C# `AutomationDialogProvider`): C#'s reading of the typed
 //! text, the dialog shown through an `AutomationWindow`'s built-in overlay
 //! layer, answered by name with `complete_dialog` (MatterCAD's
-//! `CompleteDialog`), cancelled with Escape, and focused when it shows.
+//! `CompleteDialog`), cancelled with Escape, and focused when it shows; and
+//! the folder pick, which closes only on an existing directory.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use agg_gui::widgets::TextField;
+use agg_gui::widgets::{Label, TextField};
 use agg_gui_automation::pointer_state;
 use agg_gui_automation::{
-    parse_dialog_text, show_window_and_execute_tests, AutomationError, AutomationFileDialog,
-    AutomationModalPresenter, AutomationRunner, AutomationWindow, FileDialogKind, FileDialogResult,
-    ModalPresenter, RunOptions, WaitOpts, AUTOMATION_DIALOG_TEXT_EDIT,
+    folder_from_text, parse_dialog_text, show_window_and_execute_tests, AutomationError,
+    AutomationFileDialog, AutomationModalPresenter, AutomationRunner, AutomationWindow,
+    FileDialogKind, FileDialogResult, ModalPresenter, RunOptions, WaitOpts,
+    AUTOMATION_DIALOG_ERROR, AUTOMATION_DIALOG_TEXT_EDIT,
 };
 
 type Answer = Rc<RefCell<Option<FileDialogResult>>>;
@@ -220,5 +222,60 @@ fn rust_only_completing_a_dialog_that_never_shows_fails_with_csharps_message() {
             "Required widget 'Automation Dialog TextEdit' was not found within 5 seconds."
         ),
         "{error}"
+    );
+}
+
+/// A directory that exists, a file, and a path that is neither.
+fn folder_fixtures() -> (String, String, String) {
+    let crate_dir = env!("CARGO_MANIFEST_DIR");
+    let file = format!("{crate_dir}/Cargo.toml");
+    let missing = format!("{crate_dir}/no-such-folder-here");
+    (crate_dir.to_string(), file, missing)
+}
+
+#[test]
+fn rust_only_a_folder_pick_takes_only_an_existing_directory() {
+    let (dir, file, missing) = folder_fixtures();
+    assert_eq!(folder_from_text(&dir), Ok(dir.clone()));
+    assert_eq!(folder_from_text(&format!(" \"{dir}\" ")), Ok(dir.clone()));
+    assert!(folder_from_text(&file).is_err());
+    assert!(folder_from_text(&missing).is_err());
+    assert!(folder_from_text("  ").is_err());
+}
+
+/// The text of the dialog's refused-folder line.
+fn error_line(runner: &mut AutomationRunner) -> String {
+    let line = runner
+        .get_widget_by_name(AUTOMATION_DIALOG_ERROR, &WaitOpts::default())
+        .expect("the error line shows");
+    line.downcast::<Label>(runner.app().root())
+        .expect("the error line is a label")
+        .text_str()
+        .to_string()
+}
+
+#[test]
+fn rust_only_a_folder_pick_stays_open_on_a_file_and_closes_on_a_directory() {
+    let (dir, file, _) = folder_fixtures();
+    let expected_dir = dir.clone();
+    let (refused, error, result) = run_with_dialog(move |runner, (presenter, answer)| {
+        show(presenter, FileDialogKind::SelectFolder, answer);
+        runner.complete_dialog(&file);
+        let refused =
+            runner.name_exists(AUTOMATION_DIALOG_TEXT_EDIT, 0.0, true) && answer.borrow().is_none();
+        let error = error_line(runner);
+        runner.select_all().complete_dialog(&dir);
+        (refused, error, answered(runner, answer))
+    })
+    .expect("the run succeeds");
+    assert!(refused, "a file leaves the dialog open with nothing chosen");
+    assert!(error.contains("Not an existing folder"), "{error}");
+    assert_eq!(
+        result,
+        Some(FileDialogResult {
+            kind: FileDialogKind::SelectFolder,
+            file_name: Some(expected_dir.clone()),
+            file_names: vec![expected_dir],
+        })
     );
 }

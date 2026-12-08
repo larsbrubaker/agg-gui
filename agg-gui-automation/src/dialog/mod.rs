@@ -20,8 +20,12 @@
 //! The callback runs on idle (C# `UiThread.RunOnIdle`), after the key that
 //! closed the dialog has finished.
 //!
-//! C#'s `SelectFolderDialog` threw `NotImplementedException` and is left out
-//! until a test needs it; `ResolveFilePath` and `ShowFileInFolder` are
+//! [`FileDialogKind::SelectFolder`] (C#'s `SelectFolderDialog` threw
+//! `NotImplementedException`) reads the text as one folder path (quotes
+//! trimmed, no `;` split, no length rule) and closes only on an existing
+//! directory: anything else keeps the dialog open with a line saying why,
+//! named [`AUTOMATION_DIALOG_ERROR`], so a typo is not taken for a cancel.
+//! `ResolveFilePath` and `ShowFileInFolder` are
 //! [`AutomationFileDialog::resolve_file_path`] (the path unchanged) and
 //! [`AutomationFileDialog::show_file_in_folder`] (nothing).
 
@@ -31,7 +35,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use agg_gui::widgets::{FlexColumn, Label, ModalSheet, TextField};
+use agg_gui::widgets::{FlexColumn, Label, ModalSheet, Rebuilder, TextField};
 use agg_gui::{Color, HAnchor, Insets, Size, Widget};
 
 mod overlay;
@@ -41,6 +45,10 @@ pub use overlay::AutomationModalPresenter;
 /// The name of the dialog's path field (C#'s `fileNameInput.Name`), which a
 /// test waits for, types into and presses Enter in.
 pub const AUTOMATION_DIALOG_TEXT_EDIT: &str = "Automation Dialog TextEdit";
+
+/// The name of the line under the path field that says why a folder pick
+/// was refused ([`FileDialogKind::SelectFolder`]); empty until then.
+pub const AUTOMATION_DIALOG_ERROR: &str = "Automation Dialog Error";
 
 /// C#'s warning label, shown above the path field.
 pub const AUTOMATION_DIALOG_WARNING: &str =
@@ -65,13 +73,15 @@ pub trait ModalPresenter {
     fn present(&self, modal: Box<dyn Widget>);
 }
 
-/// Which C# dialog was asked for: `OpenFileDialog` or `SaveFileDialog`.
-/// Both show the same dialog; the kind is handed back in the result so one
-/// callback can serve both.
+/// Which C# dialog was asked for: `OpenFileDialog`, `SaveFileDialog` or
+/// `SelectFolderDialog`. All show the same dialog; the kind is handed back
+/// in the result so one callback can serve them all. A folder pick checks
+/// what was typed (see the module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileDialogKind {
     Open,
     Save,
+    SelectFolder,
 }
 
 /// What the dialog hands its callback (C#'s `OpenFileDialogParams` /
@@ -124,6 +134,34 @@ pub fn parse_dialog_text(text: &str) -> Option<Vec<String>> {
             .map(|piece| piece.trim_matches('"').to_string())
             .collect(),
     )
+}
+
+/// The folder a [`FileDialogKind::SelectFolder`] dialog's `text` picks: the
+/// text with surrounding spaces and quotes trimmed, when that is an existing
+/// directory; otherwise why it is refused (the line the dialog shows).
+pub fn folder_from_text(text: &str) -> Result<String, String> {
+    let path = text.trim().trim_matches('"');
+    if path.is_empty() {
+        return Err("Type the path of a folder.".to_string());
+    }
+    if std::path::Path::new(path).is_dir() {
+        Ok(path.to_string())
+    } else {
+        Err(format!("Not an existing folder: {path}"))
+    }
+}
+
+/// What the dialog does with `text` when Enter is pressed: close with this
+/// result, or (a refused folder) stay open showing why.
+fn answer_for(kind: FileDialogKind, text: &str) -> Result<FileDialogResult, String> {
+    if kind != FileDialogKind::SelectFolder {
+        return Ok(FileDialogResult::from_text(kind, text));
+    }
+    folder_from_text(text).map(|folder| FileDialogResult {
+        kind,
+        file_name: Some(folder.clone()),
+        file_names: vec![folder],
+    })
 }
 
 /// The callback a shown dialog answers to.
@@ -198,6 +236,25 @@ impl AutomationFileDialog {
             }
         };
         let close = Rc::new(close);
+        // Why the last Enter was refused (folder picks only), and a count of
+        // refusals that tells the error line to rebuild.
+        let error = Rc::new(RefCell::new(String::new()));
+        let refusals = Rc::new(Cell::new(0u64));
+        let submit = {
+            let close = Rc::clone(&close);
+            let error = Rc::clone(&error);
+            let refusals = Rc::clone(&refusals);
+            move |text: &str| match answer_for(kind, text) {
+                Ok(result) => close(result),
+                Err(why) => {
+                    *error.borrow_mut() = why;
+                    refusals.set(refusals.get() + 1);
+                    agg_gui::animation::request_layout();
+                    agg_gui::animation::request_draw();
+                }
+            }
+        };
+        let submit = Rc::new(submit);
 
         let focus_id = NEXT_FOCUS_ID.fetch_add(1, Ordering::Relaxed);
         let font = Arc::new(agg_gui::fonts::standard_ui_font());
@@ -207,27 +264,45 @@ impl AutomationFileDialog {
             .with_wrap(true)
             .with_margin(Insets::all(20.0))
             .with_h_anchor(HAnchor::STRETCH);
-        let on_enter = Rc::clone(&close);
+        let on_enter = Rc::clone(&submit);
         let on_change = Rc::clone(&typed);
-        let field = TextField::new(font)
+        let field = TextField::new(Arc::clone(&font))
             .with_focus_id(focus_id)
             .with_margin(Insets::symmetric(30.0, 15.0))
             .with_h_anchor(HAnchor::STRETCH)
             .on_change(move |text| *on_change.borrow_mut() = text.to_string())
-            .on_enter(move |text| on_enter(FileDialogResult::from_text(kind, text)))
+            .on_enter(move |text| on_enter(text))
             .with_name(AUTOMATION_DIALOG_TEXT_EDIT);
+        let error_font = font;
+        let error_text = Rc::clone(&error);
+        let error_line = Rebuilder::new(
+            move || refusals.get(),
+            move || {
+                Box::new(
+                    Label::new(error_text.borrow().clone(), Arc::clone(&error_font))
+                        .with_font_size(13.0)
+                        .with_color(DARK_RED)
+                        .with_margin(Insets::symmetric(30.0, 0.0))
+                        .with_h_anchor(HAnchor::STRETCH)
+                        .with_name(AUTOMATION_DIALOG_ERROR),
+                )
+            },
+        )
+        .with_h_anchor(HAnchor::STRETCH);
         let content = FlexColumn::new()
             .with_background(DARK_GRAY)
             .add(Box::new(warning))
-            .add(Box::new(field));
+            .add(Box::new(field))
+            .add(Box::new(error_line));
 
-        let on_default = Rc::clone(&close);
+        let on_default = Rc::clone(&submit);
         let on_cancel = Rc::clone(&close);
         let sheet = ModalSheet::new(visible, Box::new(content))
             .with_panel_size(AUTOMATION_DIALOG_SIZE)
             // Enter with the field unfocused still commits what was typed.
             .with_default_action(move || {
-                on_default(FileDialogResult::from_text(kind, &typed.borrow()))
+                let text = typed.borrow().clone();
+                on_default(&text)
             })
             .with_cancel_action(move || on_cancel(FileDialogResult::cancelled(kind)));
         agg_gui::focus::request_focus(focus_id);
@@ -237,6 +312,9 @@ impl AutomationFileDialog {
 
 /// agg-sharp `Color.Pink` (255, 192, 203).
 const PINK: Color = Color::rgb(1.0, 192.0 / 255.0, 203.0 / 255.0);
+
+/// The refused-folder line's colour: dark red, readable on the dark gray.
+const DARK_RED: Color = Color::rgb(0.55, 0.0, 0.0);
 
 /// agg-sharp `Color.DarkGray` (169, 169, 169), C#'s window background.
 const DARK_GRAY: Color = Color::rgb(169.0 / 255.0, 169.0 / 255.0, 169.0 / 255.0);

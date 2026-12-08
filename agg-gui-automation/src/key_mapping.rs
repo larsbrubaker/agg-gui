@@ -7,8 +7,19 @@
 //! Control bit is the platform's *command* modifier — Cmd on macOS, Ctrl
 //! elsewhere — so `"^a"` selects all on every OS (a deliberate change from
 //! C#, which sent a literal Control on the Mac).
+//!
+//! Chords by name — `"ctrl+z"`, `"ctrl+shift+s"`, `"enter"` — are for a host
+//! driven from outside (an agent naming the keys to press):
+//! [`chord_from_name`] reads a name into the key and modifiers a real
+//! keyboard press produces, and [`chord_events`] and [`char_events`] give the
+//! [`ForwarderEvent`]s `agg-gui-shell` sends for that press, so an injected
+//! chord is indistinguishable from a real one. Unlike the C#-style strokes
+//! above, a name's `ctrl` is the physical Control key on every platform and
+//! `meta` (`cmd`, `super`) the Cmd/Windows key: a name says which key is
+//! pressed, not what it means on this platform.
 
 use agg_gui::platform::{current_platform, Platform};
+use agg_gui::shell_input::ForwarderEvent;
 use agg_gui::{Key, Modifiers};
 
 use crate::keys::Keys;
@@ -120,4 +131,173 @@ impl TypedKey {
     pub fn agg_modifiers(&self) -> Modifiers {
         self.key().to_agg_modifiers()
     }
+}
+
+/// The key and modifiers a real press of the chord `name` produces, as
+/// agg-gui-shell's winit adapter reports them (`agg_gui::winit_adapter`).
+///
+/// `name` is `+`-separated, case-insensitive: modifiers (`ctrl`/`control`,
+/// `shift`, `alt`/`option`, `meta`/`cmd`/`command`/`super`/`win`) then one
+/// key: any one printable ASCII character (`a`, `7`, `=`, `-`, `/`), `plus`
+/// and `minus` (since `+` separates the parts), `enter`/`return`, `tab`,
+/// `esc`/`escape`, `delete`/`del`, `backspace`, `insert`/`ins`, `up`,
+/// `down`, `left`, `right`, `home`, `end`, `pageup`/`pgup`,
+/// `pagedown`/`pgdn`, `space`, `f1`-`f24`.
+///
+/// A letter comes back lower-case, the unmodified key, as the adapter reports
+/// it for a chord with Ctrl or Meta; with Shift alone it comes back
+/// upper-case, the character a real Shift press types. Any other character
+/// stays as named whatever is held (what Shift makes of a digit or `=`
+/// depends on the layout).
+/// Anything else — an unknown key or modifier, a modifier with no key, an
+/// empty part — is refused with a message naming it.
+pub fn chord_from_name(name: &str) -> Result<(Key, Modifiers), String> {
+    let parts: Vec<String> = name
+        .split('+')
+        .map(|part| part.trim().to_ascii_lowercase())
+        .collect();
+    let Some((key_name, modifier_names)) = parts.split_last() else {
+        return Err(format!("empty key chord {name:?}"));
+    };
+    let mut mods = Modifiers::default();
+    for modifier in modifier_names {
+        match modifier.as_str() {
+            "ctrl" | "control" => mods.ctrl = true,
+            "shift" => mods.shift = true,
+            "alt" | "option" => mods.alt = true,
+            "meta" | "cmd" | "command" | "super" | "win" => mods.meta = true,
+            "" => return Err(format!("key chord {name:?} has an empty part")),
+            other => return Err(format!("unknown modifier {other:?} in key chord {name:?}")),
+        }
+    }
+    let key = named_key(key_name).ok_or_else(|| {
+        if key_name.is_empty() {
+            format!("key chord {name:?} names no key")
+        } else {
+            format!("unknown key {key_name:?} in key chord {name:?}")
+        }
+    })?;
+    let key = match key {
+        Key::Char(c) if c.is_ascii_lowercase() && mods.shift && !(mods.ctrl || mods.meta) => {
+            Key::Char(c.to_ascii_uppercase())
+        }
+        key => key,
+    };
+    Ok((key, mods))
+}
+
+/// The key one lower-case key name stands for; see [`chord_from_name`].
+fn named_key(name: &str) -> Option<Key> {
+    Some(match name {
+        "enter" | "return" => Key::Enter,
+        "tab" => Key::Tab,
+        "esc" | "escape" => Key::Escape,
+        "delete" | "del" => Key::Delete,
+        "backspace" => Key::Backspace,
+        "insert" | "ins" => Key::Insert,
+        "up" => Key::ArrowUp,
+        "down" => Key::ArrowDown,
+        "left" => Key::ArrowLeft,
+        "right" => Key::ArrowRight,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" | "pgup" => Key::PageUp,
+        "pagedown" | "pgdn" => Key::PageDown,
+        "space" => Key::Char(' '),
+        "plus" => Key::Char('+'),
+        "minus" => Key::Char('-'),
+        _ => {
+            let mut chars = name.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_graphic() => Key::Char(c),
+                _ => {
+                    // `Key::function_key_from_name` reads winit's "F5".
+                    let f = name.strip_prefix('f')?;
+                    Key::function_key_from_name(&format!("F{f}"))?
+                }
+            }
+        }
+    })
+}
+
+/// The modifier keys `mods` holds, in the order a chord presses them (Ctrl,
+/// Shift, Alt, Meta), each with the modifiers held once it is down. The keys
+/// are the ones [`SimulatedInput`](crate::SimulatedInput) presses for the
+/// same modifiers (`Keys::to_agg_key`: `"Control"`, `"Shift"`, `"Alt"`,
+/// `"Super"`).
+fn modifier_presses(mods: Modifiers) -> Vec<(Key, Modifiers)> {
+    let mut held = Modifiers::default();
+    let mut presses = Vec::new();
+    for (on, key, set) in [
+        (
+            mods.ctrl,
+            Keys::CONTROL_KEY,
+            (|m: &mut Modifiers| m.ctrl = true) as fn(&mut Modifiers),
+        ),
+        (mods.shift, Keys::SHIFT_KEY, |m| m.shift = true),
+        (mods.alt, Keys::MENU, |m| m.alt = true),
+        (mods.meta, Keys::L_WIN, |m| m.meta = true),
+    ] {
+        if on {
+            set(&mut held);
+            presses.push((key.to_agg_key(), held));
+        }
+    }
+    presses
+}
+
+/// The events agg-gui-shell sends for a real press of `key` with `mods`
+/// held (a key and modifiers from [`chord_from_name`]): each modifier goes
+/// down (`ModifiersChanged` with it held, then its `KeyDown`), the key goes
+/// down and up, then the modifiers come up in reverse (`ModifiersChanged`
+/// without it, then its `KeyUp`). Key events carry `modifiers: None`, as the
+/// shell's do: the input forwarder fills in the modifiers it tracks from the
+/// `ModifiersChanged` events.
+pub fn chord_events(key: &Key, mods: Modifiers) -> Vec<ForwarderEvent> {
+    let presses = modifier_presses(mods);
+    let mut events = Vec::with_capacity(presses.len() * 4 + 2);
+    for (modifier, held) in &presses {
+        events.push(ForwarderEvent::ModifiersChanged(*held));
+        events.push(ForwarderEvent::KeyDown {
+            key: modifier.clone(),
+            modifiers: None,
+        });
+    }
+    events.push(ForwarderEvent::KeyDown {
+        key: key.clone(),
+        modifiers: None,
+    });
+    events.push(ForwarderEvent::KeyUp {
+        key: key.clone(),
+        modifiers: None,
+    });
+    for (i, (modifier, _)) in presses.iter().enumerate().rev() {
+        let still_held = if i == 0 {
+            Modifiers::default()
+        } else {
+            presses[i - 1].1
+        };
+        events.push(ForwarderEvent::ModifiersChanged(still_held));
+        events.push(ForwarderEvent::KeyUp {
+            key: modifier.clone(),
+            modifiers: None,
+        });
+    }
+    events
+}
+
+/// The events agg-gui-shell sends for a key that types `c`: its `KeyDown`
+/// and `KeyUp` as `Key::Char(c)` (`'\n'` and `'\r'` each as `Key::Enter`,
+/// `'\t'` as `Key::Tab`), which is how winit reports typing outside an input
+/// method. A caller typing text with CRLF line ends normalises them to `'\n'`
+/// first, or each line end presses Enter twice.
+/// No modifier events: whether the sender's layout needs Shift for `c` is
+/// not something the widgets read.
+pub fn char_events(c: char) -> Vec<ForwarderEvent> {
+    let key = match c {
+        '\n' | '\r' => Key::Enter,
+        '\t' => Key::Tab,
+        c => Key::Char(c),
+    };
+    chord_events(&key, Modifiers::default())
 }

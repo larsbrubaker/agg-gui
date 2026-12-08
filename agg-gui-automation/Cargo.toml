@@ -1,9 +1,10 @@
 # GUI automation for agg-gui: the port of agg-sharp's GuiAutomation
-# (AutomationRunner and friends). A test-only crate: consumers take it as a
-# dev-dependency. How it works: the crate docs in src/lib.rs.
+# (AutomationRunner and friends). For tests and debug-only hosts: consumers
+# take it as a dev-dependency or behind a debug-only feature. How it works:
+# the crate docs in src/lib.rs.
 [package]
 name = "agg-gui-automation"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 # agg-rust (a path dependency) requires 1.88; wgpu 29 needs 1.87 and arboard 3.6 needs 1.71.
 rust-version = "1.88"
