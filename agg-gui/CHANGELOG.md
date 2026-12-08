@@ -8,6 +8,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.8.2]
+
+### Fixed
+
+- A text field the app rebuilds while it has focus, showing the same text, carries on with the
+  caret and selection the user had, including one a click or drag just made. Typing "bob@" into
+  a field that is re-created mid-typing now leaves the next key after the "@": before, a field
+  with `select_all_on_focus` (and a `NumberEdit`'s field) selected all of its text, so the next
+  key wiped it, and a field without it put the caret at the start. A rebuilt field showing other
+  text (another record at the same place), or rebuilt while the click that focused it is still
+  held, gets focus as a new field does, and focus moved by Tab, a click or a focus request still
+  selects all as before.
+- The rich Markdown editor's link row selects its address as it takes focus, like every other
+  one-line field, so typing replaces an existing link's address instead of going in front of it.
+
 ## [0.8.1]
 
 ### Fixed

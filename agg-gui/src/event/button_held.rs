@@ -40,6 +40,11 @@ pub fn mouse_button_held(button: MouseButton) -> bool {
     HELD.with(|held| held.borrow().contains(&button))
 }
 
+/// Whether any button is held, as [`mouse_button_held`] counts them.
+pub(crate) fn any_mouse_button_held() -> bool {
+    HELD.with(|held| !held.borrow().is_empty())
+}
+
 /// Mark `button` held. Called by `App`'s press entry point.
 pub(crate) fn note_button_down(button: MouseButton) {
     HELD.with(|held| {

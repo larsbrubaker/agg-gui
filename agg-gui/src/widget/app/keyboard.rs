@@ -46,6 +46,13 @@ impl App {
     /// Key pressed. Delivered to the focused widget first, then to the visible
     /// widget tree as an unconsumed key if focus ignores it.
     pub fn on_key_down(&mut self, key: Key, mods: Modifiers) {
+        self.deliver_key_down(key, mods);
+        // The app may rebuild the field before the next layout: keep the
+        // caret the key left for its replacement (`focus_change.rs`).
+        self.remember_told_selection();
+    }
+
+    fn deliver_key_down(&mut self, key: Key, mods: Modifiers) {
         crate::animation::note_user_input();
         self.on_modifiers_changed(mods);
         self.note_key_for_suggestions();

@@ -159,6 +159,7 @@ impl App {
             return false;
         };
         let result = dispatch_event(&mut self.root, &target, &event, Point::ORIGIN);
+        self.remember_told_selection();
         matches!(result, EventResult::Consumed | EventResult::ConsumedQuiet)
     }
 }

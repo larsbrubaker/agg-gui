@@ -15,6 +15,7 @@ use crate::touch_state::MultiTouchInfo;
 mod button_held;
 mod click_count;
 
+pub(crate) use button_held::any_mouse_button_held;
 pub use button_held::mouse_button_held;
 pub(crate) use button_held::{note_button_down, note_button_up, release_all_buttons};
 

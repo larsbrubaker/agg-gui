@@ -2,13 +2,15 @@
 //! click-to-focus, capture, click counts), not into the widgets directly.  A press and release
 //! place the caret, a double click selects a word, a toolbar button click bolds the selection,
 //! and a click on a link follows the editor's link rule (only the command-key click follows it).
+//! The link row the editor opens for a link takes focus with its address all selected, as every
+//! one-line field does, so typing replaces it.
 //! No C# counterpart: C#'s editor tests send events straight to the widget.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use agg_gui::event::{Modifiers, MouseButton};
+use agg_gui::event::{Key, Modifiers, MouseButton};
 use agg_gui::geometry::Point;
 use agg_gui::text::Font;
 use agg_gui::widget::set_current_viewport;
@@ -251,4 +253,29 @@ fn rust_only_an_app_drag_selects_the_text_between_press_and_release() {
     app.on_mouse_up(to.0, to.1, MouseButton::Left, Modifiers::default());
     frame(&mut app);
     assert_eq!(selection(&app), span((0, 2), (0, 9)));
+}
+
+/// Ctrl+K on a link opens the link row with its address focused and all selected: typing
+/// replaces the address rather than going in front of it.
+#[test]
+fn rust_only_an_app_link_row_selects_its_address_when_it_takes_focus() {
+    let (mut app, _) = app();
+    let in_link = screen_of(&app, 1, 5);
+    click(&mut app, in_link, 1, Modifiers::default());
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    app.on_key_down(Key::Char('k'), ctrl);
+    frame(&mut app);
+    assert_eq!(editor(&app).toolbar().link_editor().url(), URL);
+    assert_eq!(app.focused_widget_type_name(), Some("TextField"));
+
+    for c in "https://new.test".chars() {
+        app.on_key_down(Key::Char(c), Modifiers::default());
+    }
+    assert_eq!(
+        editor(&app).toolbar().link_editor().url(),
+        "https://new.test"
+    );
 }

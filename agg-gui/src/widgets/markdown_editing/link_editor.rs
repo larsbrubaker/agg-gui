@@ -5,7 +5,9 @@
 //! A row rather than a popup keeps it in the toolbar's own layout, so it needs
 //! no window or popup positioning, and a host with its own dialog can skip it
 //! (the toolbar's `on_link_requested`).  Remove shows only when editing an
-//! existing link.  Escape cancels.
+//! existing link.  Escape cancels.  The url box selects all of its text as
+//! it takes focus, as every one-line field does, so typing replaces the
+//! address an existing link had.
 //!
 //! The row's state ([`MarkdownLinkEditor`]: the url, whether it shows, whether
 //! Remove shows) is shared with its widget ([`LinkRowWidget`]), whose buttons,
@@ -208,6 +210,7 @@ impl LinkRowWidget {
                     TextField::new(Arc::clone(font))
                         .with_text_cell(Rc::clone(&self.state.url))
                         .with_placeholder("https://")
+                        .with_select_all_on_focus(true)
                         .with_focus_id(self.focus_id)
                         .on_enter(move |_| accept.request(LinkRowRequest::Accept))
                         .with_tooltip("The web address the link opens"),

@@ -189,6 +189,15 @@ impl App {
     /// `Event::MouseMove` carries no modifiers; widgets read
     /// [`crate::event::current_modifiers`] while handling it.
     pub fn on_mouse_move(&mut self, screen_x: f64, screen_y: f64) {
+        self.deliver_mouse_move(screen_x, screen_y);
+        // A drag in the focused field moves its selection: keep it for a
+        // rebuilt field (`focus_change.rs`). A hover changes no selection.
+        if self.captured.is_some() {
+            self.remember_told_selection();
+        }
+    }
+
+    fn deliver_mouse_move(&mut self, screen_x: f64, screen_y: f64) {
         crate::animation::note_user_input();
         // Reset cursor so the hovered widget can set it; Default if nothing sets it.
         self.resolve_tracked_paths();
@@ -254,6 +263,22 @@ impl App {
     /// so rather than the forwarder working it out (see
     /// `event::click_count`).
     pub(crate) fn on_mouse_down_counted(
+        &mut self,
+        screen_x: f64,
+        screen_y: f64,
+        button: MouseButton,
+        mods: Modifiers,
+        clicks: u32,
+        stated: bool,
+    ) {
+        self.end_focusing_press();
+        self.deliver_press(screen_x, screen_y, button, mods, clicks, stated);
+        // The press may have placed the focused field's caret: keep it for a
+        // rebuilt field (`focus_change.rs`).
+        self.remember_told_selection();
+    }
+
+    fn deliver_press(
         &mut self,
         screen_x: f64,
         screen_y: f64,
@@ -352,6 +377,9 @@ impl App {
         crate::event::begin_release();
         self.release(screen_x, screen_y, button, mods);
         crate::event::end_release();
+        // A focusing click selects a field's text as the button comes up.
+        self.remember_told_selection();
+        self.end_focusing_press();
     }
 
     fn release(&mut self, screen_x: f64, screen_y: f64, button: MouseButton, mods: Modifiers) {

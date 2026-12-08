@@ -16,13 +16,32 @@
 //! - gone, with a focusable widget now at the focus path: that widget takes
 //!   focus and is sent `FocusGained`, and the keyboard layer is re-told (a
 //!   text field keeps the keyboard as it was, up or down, whatever pressed
-//!   last; anything else lowers it);
+//!   last; anything else lowers it), and a text field is given back the
+//!   caret and selection the replaced one had (see below);
 //! - gone, with nothing focusable at the focus path (including a path that
 //!   indexes past the tree): focus clears, as a click on an unfocusable
 //!   widget clears it, and the keyboard lowers.
 //!
 //! No `FocusLost` goes to the widget that was replaced: it is out of the
 //! tree.
+//!
+//! To the user a replacement showing the same text is the same field, so its
+//! caret and selection carry on: typing "bob@" into a field the app rebuilds
+//! leaves the next key after the "@", where a new field would put its caret
+//! at the start, or select all of the text and let the next key wipe it
+//! (`TextField::select_all_on_focus`). `App` keeps the told widget's text
+//! and [`TextSelection`] as last seen (as focus arrives, and after each key,
+//! text input, on-screen keyboard caret gesture, press, release and drag:
+//! the input that can move a selection, so a hover or a frame copies no
+//! text) and puts the selection back on a replacement holding that same
+//! text, after its `FocusGained`. A replacement showing other text (another
+//! record now at the focused place) is a different field: it keeps what
+//! `FocusGained` gave it. So does a replacement made while the press that
+//! focused the replaced field is still held: that press's caret was only
+//! on its way to the select-all its release makes
+//! (`TextField::select_all_on_focus`), which the replacement's own
+//! `FocusGained` gives it instead. Focus that moves (a key, a press, a
+//! request) takes no selection along.
 //!
 //! Whether focus is shown (`WidgetBase::focus_visible`, a `Button`'s ring)
 //! depends on how it came: a keyboard move (Tab) shows it, a press hides it,
@@ -44,7 +63,26 @@ use crate::focus::FocusStamp;
 use crate::geometry::Point;
 use crate::widget::keyboard_scroll::FocusCause;
 use crate::widget::tree::dispatch_event;
-use crate::widget::{App, Widget};
+use crate::widget::{App, TextSelection, Widget};
+
+/// What `App` knows of the widget last sent `FocusGained` (see the module
+/// docs).
+#[derive(Default)]
+pub(super) struct ToldFocus {
+    /// The stamp written into its `WidgetBase`; `None` when nothing is
+    /// focused or the focused widget has no `WidgetBase`.
+    stamp: Option<FocusStamp>,
+    /// Its text and selection as last seen; `None` for a widget without
+    /// text.
+    selection: Option<(String, TextSelection)>,
+    /// The pointer-press epoch current when focus moved to it (any
+    /// [`FocusCause::Moved`]) while a button was held: the press that
+    /// focused it. Cleared when that press ends (its release) and when the
+    /// next press starts (also one the on-screen keyboard takes, which
+    /// leaves the epoch alone), so a key held later is never taken for it.
+    /// `None` when focus came with no button held.
+    focusing_press: Option<u64>,
+}
 
 impl App {
     /// Set focus to `new_path`, sending `FocusLost` / `FocusGained` as needed.
@@ -72,18 +110,37 @@ impl App {
 
     /// Store `new_path` as focus, stamp and tell the widget there, and tell
     /// the keyboard layer which widget (if any) now has focus and why.
+    /// A replacement ([`FocusCause::Replaced`]) holding the replaced widget's
+    /// text is given back the selection that widget had.
     fn enter_focus(&mut self, new_path: Option<Vec<usize>>, cause: FocusCause) {
         self.store_focus(new_path.clone());
-        self.focus_stamp = None;
+        let old = std::mem::take(&mut self.told);
+        let press = crate::animation::pointer_press_epoch();
+        let held = crate::event::any_mouse_button_held();
+        // The focusing press is still down: its caret is not the user's yet.
+        let carried = old
+            .selection
+            .filter(|_| !(held && old.focusing_press == Some(press)));
+        if cause == FocusCause::Moved && held {
+            self.told.focusing_press = Some(press);
+        }
         if let Some(new) = new_path.as_deref() {
             let base = widget_at_path(&mut self.root, new).and_then(|w| w.widget_base_mut());
             if let Some(base) = base {
                 base.focus_visible = self.focus_visible;
                 let stamp = FocusStamp::fresh();
-                self.focus_stamp = Some(stamp.duplicate());
+                self.told.stamp = Some(stamp.duplicate());
                 base.focus_stamp = stamp;
             }
             dispatch_event(&mut self.root, new, &Event::FocusGained, Point::ORIGIN);
+            if let (FocusCause::Replaced, Some((text, selection))) = (cause, carried) {
+                if let Some(widget) = widget_at_path(&mut self.root, new) {
+                    if widget.text_input_value().as_deref() == Some(text.as_str()) {
+                        widget.set_text_selection(selection);
+                    }
+                }
+            }
+            self.remember_told_selection();
         }
         super::super::keyboard_scroll::notify_focus_change(
             new_path.as_deref(),
@@ -110,6 +167,27 @@ impl App {
         }
     }
 
+    /// The press that focused the told widget is over: a rebuild from now on
+    /// carries its selection (see the module docs). Called as each press
+    /// starts and after each release.
+    pub(super) fn end_focusing_press(&mut self) {
+        self.told.focusing_press = None;
+    }
+
+    /// Note the text and selection of the widget last told it has focus,
+    /// while it is still in the tree, for a replacement to carry on with (see
+    /// the module docs).
+    pub(super) fn remember_told_selection(&mut self) {
+        if !self.focused_widget_was_told() {
+            return;
+        }
+        let Some(path) = self.focus.as_deref() else {
+            return;
+        };
+        self.told.selection = widget_at_path_ref(self.root.as_ref(), path)
+            .and_then(|w| Some((w.text_input_value()?, w.text_selection()?)));
+    }
+
     /// Whether the widget at the focus path is the one last sent
     /// `FocusGained`: it carries the stamp written then, or, for a widget
     /// without a `WidgetBase`, the path still names the same widgets.
@@ -120,7 +198,7 @@ impl App {
         let Some(widget) = widget_at_path_ref(self.root.as_ref(), path) else {
             return false;
         };
-        match &self.focus_stamp {
+        match &self.told.stamp {
             Some(stamp) => widget
                 .widget_base()
                 .is_some_and(|b| b.focus_stamp == *stamp),
@@ -163,7 +241,7 @@ impl App {
     /// `WidgetBase`. `None` when it left the tree.
     fn find_told_widget(&self) -> Option<Vec<usize>> {
         let root = self.root.as_ref();
-        match &self.focus_stamp {
+        match &self.told.stamp {
             Some(stamp) => find_path(root, &|w| {
                 w.widget_base().is_some_and(|b| b.focus_stamp == *stamp)
             }),

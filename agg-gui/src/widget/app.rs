@@ -58,10 +58,10 @@ pub struct App {
     /// Widget identities along the four paths above, so they follow their
     /// widgets when a parent reorders its children. See [`path_anchor`].
     anchors: path_anchor::TrackedAnchors,
-    /// The stamp written into the focused widget's `WidgetBase` when it was
-    /// sent `FocusGained`; `None` when nothing is focused or the focused
-    /// widget has no `WidgetBase`. See [`focus_change`].
-    focus_stamp: Option<crate::focus::FocusStamp>,
+    /// The widget last sent `FocusGained`: the stamp written into its
+    /// `WidgetBase` and its text selection as last seen, carried to a
+    /// replacement. See [`focus_change`].
+    told: focus_change::ToldFocus,
     /// How the focus came: by keyboard (shown) or by a press (not). See
     /// [`focus_change`].
     focus_visible: bool,
@@ -131,7 +131,7 @@ impl App {
             captured: None,
             gesture_captured: None,
             anchors: path_anchor::TrackedAnchors::default(),
-            focus_stamp: None,
+            told: focus_change::ToldFocus::default(),
             focus_visible: true,
             gesture_in_progress: false,
             file_drag_active: false,

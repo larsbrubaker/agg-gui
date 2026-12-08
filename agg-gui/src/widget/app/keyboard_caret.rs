@@ -49,6 +49,8 @@ impl App {
             self.on_key_down(key, mods);
         }
         ON_SCREEN_DISPATCH.with(|d| d.set(false));
+        // A gesture's restore puts a selection back without a key.
+        self.remember_told_selection();
         match self.focused_caret() {
             Some(caret) => osk::refresh_suggestions(&caret),
             None => osk::clear_suggestions(),
