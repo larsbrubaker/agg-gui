@@ -1,6 +1,6 @@
 [package]
 name = "agg-gui-shell"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2021"
 # agg-rust (a path dependency) requires 1.88; wgpu 29 needs 1.87 and arboard 3.6 needs 1.71.
 rust-version = "1.88"
@@ -29,7 +29,7 @@ reflect = ["agg-gui/reflect", "agg-gui-wgpu/reflect"]
 agg-gui = { path = "../agg-gui", version = "0.8.0", default-features = false, features = [
     "winit-adapter",
 ] }
-agg-gui-wgpu = { path = "../agg-gui-wgpu", version = "0.10.0", default-features = false }
+agg-gui-wgpu = { path = "../agg-gui-wgpu", version = "0.10.1", default-features = false }
 winit = "0.30"
 wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 # Facade only — a library must not print. Binaries choose a logger (or none,
@@ -81,6 +81,25 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 # `png` agg-gui encodes them with.
 [dev-dependencies]
 png = "0.17"
+
+# Live-window tests: one real window per process, its event loop on the main
+# thread (winit on macOS requires it), so each is a `harness = false` binary
+# with its own `main`. A device lost, or a panic, in the middle of a frame
+# (`tests/live/support/lost_device.rs`).
+[[test]]
+name = "lost_device_mid_frame_tests"
+path = "tests/live/lost_device_mid_frame_tests.rs"
+harness = false
+
+[[test]]
+name = "lost_device_mid_frame_software_tests"
+path = "tests/live/lost_device_mid_frame_software_tests.rs"
+harness = false
+
+[[test]]
+name = "panic_mid_frame_teardown_tests"
+path = "tests/live/panic_mid_frame_teardown_tests.rs"
+harness = false
 
 # No unsafe code in this crate: the compiler refuses it. The workspace's
 # rule on unsafe is in agg-os (its src/lib.rs).

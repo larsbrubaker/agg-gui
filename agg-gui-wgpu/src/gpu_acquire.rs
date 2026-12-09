@@ -300,17 +300,24 @@ impl Gpu {
                     return self.skip_unconfigured(now);
                 }
                 match self.surface.get_current_texture() {
-                    T::Success(f) | T::Suboptimal(f) => Ok(FrameAcquire::Frame(f)),
+                    T::Success(f) | T::Suboptimal(f) => Ok(self.hand_out(f)),
                     // Still nothing after the reconfigure: come back next
                     // frame rather than wait for an unrelated event.
                     _ => Ok(FrameAcquire::Skip(RetryWake::Now)),
                 }
             }
             _ => match first {
-                T::Success(f) | T::Suboptimal(f) => Ok(FrameAcquire::Frame(f)),
+                T::Success(f) | T::Suboptimal(f) => Ok(self.hand_out(f)),
                 _ => Ok(FrameAcquire::Skip(RetryWake::Now)),
             },
         }
+    }
+
+    /// A frame acquired, recorded as the frame in flight
+    /// (`gpu_surface_release.rs`) before it is handed out.
+    fn hand_out(&self, frame: wgpu::SurfaceTexture) -> FrameAcquire {
+        self.frame_in_flight.hold(&frame.texture);
+        FrameAcquire::Frame(frame)
     }
 
     /// Legacy form of [`Self::try_acquire_frame`], kept for existing callers.

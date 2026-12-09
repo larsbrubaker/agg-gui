@@ -8,6 +8,29 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.10.1]
+
+### Fixed
+
+- An app on Vulkan no longer panics (`Trying to destroy a SwapchainAcquireSemaphore that is still
+  in use by a SurfaceTexture`) when a window's `Gpu` is dropped after its device was lost in the
+  middle of a frame (after the frame was acquired, before it was presented; an out-of-memory on
+  submit loses the device there), and no longer aborts when the `Gpu` is dropped while a panic
+  raised in the middle of a frame unwinds. The `Gpu` now destroys the frame it last handed out
+  before it releases its surface, as wgpu 31 does itself.
+
+### Added
+
+- `Gpu::release_for_rebuild`: releases a lost device's `Gpu` so that a new one can be made for the
+  same window. On DX12 it first lets the dead device finish with the window's swap chain buffers;
+  without that, Windows refuses the new device a swap chain for the window, and `Gpu::new` fails
+  with `GpuInitError::ConfigureSurface`. Device-loss recovery should call it instead of dropping
+  the old `Gpu`.
+- `DeviceLostFlag::simulate_loss`, for tests of device-loss recovery: it loses the device the way
+  a driver does, invalid at once with its flag raised at once. `Device::destroy` alone raises the
+  flag only at the next poll, and that poll also releases the device's resources, which hides what
+  a loss in the middle of a frame leaves behind.
+
 ## [0.10.0]
 
 ### Changed

@@ -27,6 +27,9 @@
 //! browser's WebGPU does not destroy a mapped buffer's range on loss, so the
 //! reads it would guard do not panic.
 //!
+//! [`DeviceLostFlag::simulate_loss`] loses a device on purpose, the way a
+//! driver reports a loss, for tests of device-loss recovery.
+//!
 //! Made by [`crate::Gpu`] and [`crate::HeadlessGpu`] for their devices, and
 //! by [`DeviceLostFlag::watch`] for a device an app opens itself; handed to
 //! [`crate::WgpuGfxCtx::set_device_lost`], and seen by custom render passes
@@ -87,6 +90,27 @@ impl DeviceLostFlag {
     /// and message); `None` while it is not lost.
     pub fn lost_reason(&self) -> Option<String> {
         self.loss.lost_reason()
+    }
+
+    /// Lose `device` the way a driver reports a loss, for tests of
+    /// device-loss recovery (an app's own, and this workspace's).
+    ///
+    /// The device is invalid at once (every later call on it fails) and this
+    /// flag is raised at once, with no poll in between. `Device::destroy`
+    /// alone raises the flag only at the next poll that finds the queue
+    /// empty, and that poll also releases the device's resources, which
+    /// hides what a loss in the middle of a frame leaves behind (an acquired
+    /// surface texture).
+    ///
+    /// `self` must be the flag of `device` ([`crate::Gpu::device_lost_flag`],
+    /// [`crate::HeadlessGpu::device_lost_flag`],
+    /// [`crate::WgpuGfxCtx::device_lost`]): raising another device's flag
+    /// would report a loss that device never had. Native only, as
+    /// [`Self::watch`] is.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn simulate_loss(&self, device: &wgpu::Device) {
+        device.destroy();
+        self.loss.record("simulated device loss".to_owned());
     }
 
     /// The record itself, for the crate's bounded waits.

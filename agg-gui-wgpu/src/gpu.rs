@@ -14,6 +14,12 @@
 //! `gpu_surface_acquire.rs` (what to do with each acquire status) and
 //! `crate::surface_retry` (when to retry a failed configure).
 //!
+//! What a lost device's surface needs before it is released, so the `Gpu`
+//! can be dropped and a new one made for the same window (the frame last
+//! acquired destroyed on Vulkan, the dead device drained on DX12), lives in
+//! the child module `gpu_surface_release.rs`
+//! ([`Gpu::release_for_rebuild`]).
+//!
 //! The adapter and device requests run inside agg-sharp's start-up budget
 //! (`crate::gpu_budget::create_within_budget`, [`GpuConfig::startup_budget`]),
 //! and [`Gpu::release_within_budget`] drains the GPU inside its teardown
@@ -42,6 +48,8 @@ pub use acquire::{FrameAcquire, RetryWake, SurfaceError};
 mod adapter;
 #[path = "gpu_surface_acquire.rs"]
 mod surface_acquire;
+#[path = "gpu_surface_release.rs"]
+mod surface_release;
 pub(crate) use adapter::adapter_options;
 pub use adapter::{is_fallback_adapter, AdapterSummary};
 pub use surface_acquire::{surface_acquire_action, SurfaceAcquire};
@@ -400,6 +408,11 @@ pub struct Gpu {
     /// The adapter the device was opened on, kept for what a device cannot
     /// report (see [`Gpu::wgpu_adapter`]).
     wgpu_adapter: wgpu::Adapter,
+    /// The frame last acquired, destroyed before the surface is released
+    /// (`gpu_surface_release.rs`). Must stay declared immediately before
+    /// `surface`: fields drop in declaration order, and it has to act
+    /// before the surface goes.
+    frame_in_flight: surface_release::FrameInFlight,
     surface: wgpu::Surface<'static>,
     surface_format: wgpu::TextureFormat,
     config: wgpu::SurfaceConfiguration,
@@ -527,11 +540,13 @@ impl Gpu {
         acquire::try_configure(&device, &surface, &surface_config, &device_lost)
             .map_err(GpuInitError::ConfigureSurface)?;
 
+        let frame_in_flight = surface_release::FrameInFlight::for_backend(adapter_info.backend);
         Ok(Self {
             device: Arc::new(device),
             queue: Arc::new(queue),
             adapter_info,
             wgpu_adapter: adapter,
+            frame_in_flight,
             surface,
             surface_format,
             config: surface_config,
@@ -610,6 +625,11 @@ impl Gpu {
         &self.wgpu_adapter
     }
 
+    /// The window's surface, for what `Gpu` does not wrap (its capabilities,
+    /// for example). Acquire frames with [`Self::try_acquire_frame`], which
+    /// records the frame so the `Gpu` can release it if the device is lost
+    /// before it is presented; a frame taken with
+    /// `Surface::get_current_texture` directly is not recorded.
     pub fn surface(&self) -> &wgpu::Surface<'static> {
         &self.surface
     }
@@ -645,8 +665,8 @@ impl Gpu {
     /// followed by the release too; both return `true`. See
     /// `gpu_budget::release_after_drain` for the whole decision.
     ///
-    /// Device-loss recovery should simply drop the old `Gpu` instead: it is
-    /// not on a deadline and wants the old device really gone.
+    /// Device-loss recovery calls [`Self::release_for_rebuild`] instead: it
+    /// is not on a deadline and wants the old device really gone.
     pub fn release_within_budget(self, budget: Duration) -> bool {
         let device = Arc::clone(&self.device);
         let already_lost = self.device_lost();
@@ -659,6 +679,23 @@ impl Gpu {
             BACKGROUND_THREAD_AVAILABLE,
             None,
         )
+    }
+
+    /// Release a lost device's surface so that a new `Gpu` can be made for
+    /// the same window. Device-loss recovery calls this in place of a plain
+    /// drop, before it creates the replacement.
+    ///
+    /// On DX12 it first waits (bounded) for the dead device to triage what
+    /// it was given, which drops its references to the swap chain's back
+    /// buffers; then it drops the bundle. A plain drop is still safe (it does
+    /// not panic), but on DX12 it can leave the window's swap chain alive,
+    /// and the next `Gpu::new` for the window then fails with
+    /// [`GpuInitError::ConfigureSurface`]. Other holders of the old device or
+    /// queue (a render context, an app renderer) may be dropped afterwards.
+    /// The why is in `gpu_surface_release.rs`.
+    pub fn release_for_rebuild(self) {
+        surface_release::drain_before_release(&self.device, self.adapter_info.backend);
+        drop(self);
     }
 
     /// Reconfigure the swap chain for a new physical size. A zero-sized
@@ -682,112 +719,5 @@ impl Gpu {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        clamp_surface_size, pick_alpha_mode, pick_present_mode, pick_surface_format, GpuInitError,
-    };
-
-    #[test]
-    fn empty_capability_lists_are_an_error_not_a_panic() {
-        // A surface that reports no formats / no alpha modes is a broken or
-        // torn-down surface (headless RDP session, adapter lost mid-init).
-        // Indexing `[0]` there took the whole app down; callers get an error.
-        assert!(matches!(
-            pick_surface_format(&[]),
-            Err(GpuInitError::NoSurfaceFormats)
-        ));
-        assert!(matches!(
-            pick_alpha_mode(&[]),
-            Err(GpuInitError::NoAlphaModes)
-        ));
-    }
-
-    #[test]
-    fn non_srgb_format_is_preferred_and_first_is_the_fallback() {
-        use wgpu::TextureFormat as F;
-        // The renderer writes linear-space colour, so an sRGB surface would
-        // gamma-correct it twice — prefer any non-sRGB format on offer.
-        assert_eq!(
-            pick_surface_format(&[F::Bgra8UnormSrgb, F::Bgra8Unorm]).unwrap(),
-            F::Bgra8Unorm
-        );
-        // All-sRGB surface: fall back to the surface's own preference (first).
-        assert_eq!(
-            pick_surface_format(&[F::Bgra8UnormSrgb, F::Rgba8UnormSrgb]).unwrap(),
-            F::Bgra8UnormSrgb
-        );
-    }
-
-    #[test]
-    fn alpha_mode_takes_the_surface_preference() {
-        use wgpu::CompositeAlphaMode as A;
-        assert_eq!(
-            pick_alpha_mode(&[A::Opaque, A::PreMultiplied]).unwrap(),
-            A::Opaque
-        );
-    }
-
-    #[test]
-    fn unsupported_present_mode_falls_back_to_fifo() {
-        use wgpu::PresentMode as P;
-        // Only Fifo on offer (the guaranteed-everywhere mode): an explicit
-        // Mailbox/Immediate request would be a validation error.
-        assert_eq!(pick_present_mode(&[P::Fifo], P::Mailbox), P::Fifo);
-        assert_eq!(pick_present_mode(&[P::Fifo], P::Immediate), P::Fifo);
-        // Supported explicit modes pass through.
-        assert_eq!(
-            pick_present_mode(&[P::Fifo, P::Mailbox], P::Mailbox),
-            P::Mailbox
-        );
-        // wgpu resolves the Auto modes itself, so they are never rewritten —
-        // they do not appear in `caps.present_modes`.
-        assert_eq!(pick_present_mode(&[P::Fifo], P::AutoVsync), P::AutoVsync);
-        assert_eq!(
-            pick_present_mode(&[P::Fifo], P::AutoNoVsync),
-            P::AutoNoVsync
-        );
-        // A surface that reports nothing at all still yields a legal mode.
-        assert_eq!(pick_present_mode(&[], P::Immediate), P::Fifo);
-    }
-
-    #[test]
-    fn optional_features_default_empty_and_build() {
-        let cfg = super::GpuConfig::new("t");
-        assert_eq!(cfg.optional_features, wgpu::Features::empty());
-        let cfg = cfg.with_optional_features(wgpu::Features::FLOAT32_BLENDABLE);
-        assert_eq!(cfg.optional_features, wgpu::Features::FLOAT32_BLENDABLE);
-        // The request mask: an adapter without the feature yields an empty
-        // request rather than a failed `request_device`.
-        assert_eq!(
-            cfg.optional_features & wgpu::Features::empty(),
-            wgpu::Features::empty()
-        );
-    }
-
-    #[test]
-    fn surface_retry_budget_defaults_to_ten_seconds_and_builds() {
-        use std::time::Duration;
-        let cfg = super::GpuConfig::new("t");
-        assert_eq!(cfg.surface_retry_budget, Duration::from_secs(10));
-        let cfg = cfg.with_surface_retry_budget(Duration::from_secs(3));
-        assert_eq!(cfg.surface_retry_budget, Duration::from_secs(3));
-    }
-
-    #[test]
-    fn memory_hints_default_to_performance_and_build() {
-        use crate::GpuMemoryHints;
-        let cfg = super::GpuConfig::new("t");
-        assert_eq!(cfg.memory_hints, GpuMemoryHints::Performance);
-        let cfg = cfg.with_memory_hints(GpuMemoryHints::MemoryUsage);
-        assert_eq!(cfg.memory_hints, GpuMemoryHints::MemoryUsage);
-    }
-
-    #[test]
-    fn surface_size_clamped_to_max_dim() {
-        assert_eq!(clamp_surface_size(10224, 5925, 8192), (8192, 5925));
-        assert_eq!(clamp_surface_size(0, 0, 8192), (1, 1));
-        assert_eq!(clamp_surface_size(1280, 720, 8192), (1280, 720));
-        // Degenerate zero limit still yields a valid 1x1.
-        assert_eq!(clamp_surface_size(100, 100, 0), (1, 1));
-    }
-}
+#[path = "gpu_tests.rs"]
+mod tests;

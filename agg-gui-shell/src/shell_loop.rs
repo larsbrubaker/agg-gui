@@ -669,9 +669,14 @@ impl<H: ShellHost> ShellLoop<H> {
             return Ok(());
         }
         log::warn!("agg-gui-shell: wgpu device lost — rebuilding device and surface");
-        // Drop the dead device and its surface BEFORE creating the
+        // Release the dead device and its surface BEFORE creating the
         // replacement: two live surfaces for one window is not portable.
-        drop(self.gpu.take());
+        // `release_for_rebuild`, not a plain drop: on DX12 the dead device
+        // must first let go of the window's swap-chain buffers, or the new
+        // swap chain is refused. Why: agg-gui-wgpu's `gpu_surface_release.rs`.
+        if let Some(old) = self.gpu.take() {
+            old.release_for_rebuild();
+        }
         let size = self.window.inner_size();
         let gpu = Gpu::new(
             Arc::clone(&self.window),

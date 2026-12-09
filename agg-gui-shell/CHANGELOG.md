@@ -8,6 +8,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.10.1]
+
+### Fixed
+
+- On Vulkan, a device lost in the middle of a frame is rebuilt and the window repaints, where the
+  shell panicked; a panic in the middle of a frame unwinds instead of aborting the process.
+- On DX12, a lost device is rebuilt, where the rebuild failed with `configure wgpu surface: ...
+  Invalid surface` and the app exited: Windows refused a second swap chain for the window while
+  the lost device still held the first one's buffers.
+
+### Changed
+
+- agg-gui-shell requires agg-gui-wgpu 0.10.1 (it required 0.10.0), for
+  `Gpu::release_for_rebuild`.
+
 ## [0.10.0]
 
 ### Changed
