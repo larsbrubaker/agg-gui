@@ -1,6 +1,9 @@
 //! Fire-and-forget HTTP(S) GET used by `MarkdownView`'s remote images
 //! (`widgets/markdown/image_loader.rs`).
 //!
+//! It is public too (`agg_gui::fetch_bytes`), for a host that fetches bytes it keeps (a
+//! picture it caches decoded, say) rather than handing them straight to a view.
+//!
 //! [`fetch_bytes`] calls its completion callback with the response body (or an
 //! error message) once the request finishes; it never blocks the caller.
 //!
@@ -17,7 +20,7 @@
 //!   the main thread when the promise resolves.
 
 /// Result of a GET: the body of a 2xx response, or a human-readable reason.
-pub(crate) type FetchResult = Result<Vec<u8>, String>;
+pub type FetchResult = Result<Vec<u8>, String>;
 
 /// Largest body accepted, in bytes.  ureq's default cap is 10 MB; remote
 /// markdown images (screenshots, animated GIFs) can exceed that.
@@ -27,7 +30,7 @@ const MAX_BODY_BYTES: u64 = 256 * 1024 * 1024;
 /// GET `url` and hand the outcome to `on_done`.  Non-2xx statuses are
 /// reported as errors.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn fetch_bytes(url: String, on_done: impl FnOnce(FetchResult) + Send + 'static) {
+pub fn fetch_bytes(url: String, on_done: impl FnOnce(FetchResult) + Send + 'static) {
     let agent = native_agent().clone();
     let spawned = std::thread::Builder::new()
         .name("agg-gui-http".into())
@@ -42,7 +45,7 @@ pub(crate) fn fetch_bytes(url: String, on_done: impl FnOnce(FetchResult) + Send 
 /// GET `url` and hand the outcome to `on_done`.  Non-2xx statuses are
 /// reported as errors.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn fetch_bytes(url: String, on_done: impl FnOnce(FetchResult) + Send + 'static) {
+pub fn fetch_bytes(url: String, on_done: impl FnOnce(FetchResult) + Send + 'static) {
     ehttp::fetch(ehttp::Request::get(url), move |result| {
         on_done(match result {
             Ok(response) if response.ok => Ok(response.bytes),

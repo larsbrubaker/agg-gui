@@ -128,6 +128,9 @@ impl From<image::ImageError> for SvgRenderError {
 #[derive(Clone, Default)]
 pub struct SvgParseOptions {
     resources_dir: Option<PathBuf>,
+    /// Whether an `<image>` that names a file (not a `data:` url) is read; see
+    /// [`SvgParseOptions::without_external_files`].
+    no_external_files: bool,
     font_family: Option<String>,
     #[cfg(feature = "svg-text")]
     fontdb: Option<Arc<usvg::fontdb::Database>>,
@@ -141,6 +144,18 @@ impl SvgParseOptions {
     /// Resolve relative image references from `resources_dir`.
     pub fn with_resources_dir(mut self, resources_dir: impl Into<PathBuf>) -> Self {
         self.resources_dir = Some(resources_dir.into());
+        self
+    }
+
+    /// Read no file an `<image>` names: only `data:` urls draw. For SVG bytes
+    /// from elsewhere (the web, a user's document), whose `<image href>` could
+    /// otherwise make the host read any path, a network share (an SMB
+    /// connection that can hand over the user's credentials on Windows), a
+    /// device or a pipe. The markdown image decoder and
+    /// [`crate::decode_image_bytes`] parse this way; the defaults read files,
+    /// for an app's own assets and the resvg test suite (`*_with_resources`).
+    pub fn without_external_files(mut self) -> Self {
+        self.no_external_files = true;
         self
     }
 
@@ -178,6 +193,16 @@ fn system_svg_parse_options() -> SvgParseOptions {
 #[cfg(not(feature = "svg-text"))]
 fn system_svg_parse_options() -> SvgParseOptions {
     SvgParseOptions::new()
+}
+
+/// The default options (fonts included) with [`SvgParseOptions::without_external_files`]:
+/// how SVG bytes from elsewhere are parsed.
+pub(crate) fn untrusted_svg_parse_options() -> SvgParseOptions {
+    default_svg_parse_options_cell()
+        .read()
+        .map(|options| options.clone())
+        .unwrap_or_default()
+        .without_external_files()
 }
 
 /// Replace the default SVG parse options used by convenience render helpers.
@@ -222,7 +247,7 @@ fn parse_svg_tree(data: &[u8], resources_dir: Option<&Path>) -> Result<usvg::Tre
 pub fn parse_svg(data: &[u8], svg_options: &SvgParseOptions) -> Result<usvg::Tree, SvgRenderError> {
     let mut options = usvg::Options {
         resources_dir: svg_options.resources_dir.clone(),
-        image_href_resolver: nested_image::image_href_resolver(),
+        image_href_resolver: nested_image::image_href_resolver(!svg_options.no_external_files),
         ..Default::default()
     };
     if let Some(font_family) = &svg_options.font_family {

@@ -125,10 +125,10 @@ pub use image_view::ImageView;
 pub use inspector::{InspectorPanel, InspectorSavedState};
 pub use label::{Label, LabelAlign};
 pub use markdown::{
-    clear_remote_image_loader_on_this_thread, default_remote_image_loader, heading_slug,
-    remote_image_loader_on_this_thread, remote_images_in_flight,
+    clear_remote_image_loader_on_this_thread, decode_image_bytes, default_remote_image_loader,
+    heading_slug, remote_image_loader_on_this_thread, remote_images_in_flight,
     remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
-    set_remote_image_loader_on_this_thread, HttpRemoteImageLoader, MarkdownBlockKind,
+    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, MarkdownBlockKind,
     MarkdownHeading, MarkdownTableCell, MarkdownView, RemoteImageDone, RemoteImageLoader,
 };
 pub use menu::{

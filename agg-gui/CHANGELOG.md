@@ -10,6 +10,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `decode_image_bytes(bytes)` decodes a picture file (PNG, JPEG, GIF, WebP, BMP, ICO, SVG) the
+  way a remote image loader's bytes are decoded, into a `DecodedImage` (RGBA8 pixels, size and
+  the pixel density the file declares). A host that keeps decoded pictures itself serves them
+  to views through `MarkdownView::with_image_provider` or the rich editor's
+  `set_image_provider`, so a view built again has them at its first layout.
+- `fetch_bytes(url, on_done)` and `FetchResult`, the GET behind `HttpRemoteImageLoader`, are
+  public, for a host that fetches bytes it keeps rather than handing them straight to a view.
+
 - `detect_system_theme()` reads the operating system's light / dark setting (the browser's
   `prefers-color-scheme` on wasm32) and answers `ThemePreference::Dark` or `Light`. It takes about
   20 µs on Windows; an app on `System` that polls it every couple of seconds from a frame hook, to
@@ -37,6 +45,16 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `Visuals::for_preference(ThemePreference::System)` gives the palette of the OS theme instead of
   always the dark one. A build with `default-features = false` keeps the dark palette for `System`
   unless it turns `system-theme` on.
+
+### Fixed
+
+- An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
+  included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only
+  `data:` urls draw. Before, usvg's default resolver read any path the SVG named, with no size
+  cap, so a web SVG could make a native app open a network share (an SMB connection that can
+  hand over the user's credentials on Windows), a device or a pipe. The new
+  `SvgParseOptions::without_external_files()` is how such bytes are parsed; the other SVG
+  helpers still read files, for an app's own assets.
 
 ## [0.8.2]
 

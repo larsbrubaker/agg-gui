@@ -37,6 +37,9 @@
 //! for its own App's images while other tests load theirs (a thread bound
 //! with [`crate::ui_thread::mark_current_thread_as_ui_thread_with_own_queue`]
 //! counts only its own loads).
+//!
+//! [`decode_image_bytes`] is the same decoder for a host that keeps pictures it decoded itself
+//! and serves them to views through an image provider.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -409,6 +412,36 @@ pub(crate) fn load_remote_image(
     true
 }
 
+/// A picture decoded by [`decode_image_bytes`]: RGBA8 pixels (straight alpha), top row first,
+/// `width × height`, and the pixel density its file declares (image pixels per logical point,
+/// 1 when it declares none; `crate::image_density`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecodedImage {
+    /// The pixels, `width * height * 4` bytes.
+    pub rgba: Vec<u8>,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Image pixels per logical point.
+    pub density: u32,
+}
+
+/// Decode a picture file's bytes exactly as [`RemoteImageDone::deliver_bytes`] does (PNG,
+/// JPEG, GIF, WebP, BMP, ICO and SVG; an animated GIF gives its first frame), for a host that
+/// keeps decoded pictures itself and hands them to views through an image provider
+/// (`MarkdownView::with_image_provider`, the rich editor's `set_image_provider`), so a view
+/// built again has its pictures at its first layout. `None` when the bytes are not a picture.
+pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
+    let image = decode_image(bytes)?;
+    Some(DecodedImage {
+        rgba: Arc::try_unwrap(image.data).unwrap_or_else(|shared| (*shared).clone()),
+        width: image.width,
+        height: image.height,
+        density: image.density,
+    })
+}
+
 fn decode_image(bytes: &[u8]) -> Option<ImagePixels> {
     if looks_like_svg(bytes) {
         return decode_svg(bytes);
@@ -441,7 +474,9 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 }
 
 fn decode_svg(bytes: &[u8]) -> Option<ImagePixels> {
-    let fb = crate::svg::render_svg_to_framebuffer(bytes).ok()?;
+    // The bytes come from the web or a user's document: their `<image>` hrefs read no file.
+    let options = crate::svg::untrusted_svg_parse_options();
+    let fb = crate::svg::render_svg_to_framebuffer_with_options(bytes, &options).ok()?;
     let width = fb.width();
     let height = fb.height();
     let mut pixels = fb.pixels_flipped();

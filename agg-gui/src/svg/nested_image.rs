@@ -7,12 +7,17 @@
 //! nested document's data-URL images, so `parse_svg` (in `svg.rs`) installs the
 //! resolver built here, which parses every nested SVG with an image resolver
 //! that resolves nothing. Raster images go through usvg's own resolvers.
+//!
+//! An `<image>` that names a file (any href that is not a `data:` url) is read
+//! only when the parse options allow it (`SvgParseOptions::without_external_files`
+//! turns it off for SVG bytes from elsewhere).
 
 use std::path::Path;
 use std::sync::Arc;
 
-/// usvg's image resolvers, except that an SVG image is parsed with images off.
-pub(super) fn image_href_resolver() -> usvg::ImageHrefResolver<'static> {
+/// usvg's image resolvers, except that an SVG image is parsed with images off,
+/// and that with `read_files` false a file href resolves to nothing.
+pub(super) fn image_href_resolver(read_files: bool) -> usvg::ImageHrefResolver<'static> {
     let default_data = usvg::ImageHrefResolver::default_data_resolver();
     let default_string = usvg::ImageHrefResolver::default_string_resolver();
     usvg::ImageHrefResolver {
@@ -29,6 +34,9 @@ pub(super) fn image_href_resolver() -> usvg::ImageHrefResolver<'static> {
             },
         ),
         resolve_string: Box::new(move |href: &str, opts: &usvg::Options| {
+            if !read_files {
+                return None;
+            }
             match default_string(href, opts)? {
                 usvg::ImageKind::SVG(_) => {
                     let data = std::fs::read(opts.get_abs_path(Path::new(href))).ok()?;

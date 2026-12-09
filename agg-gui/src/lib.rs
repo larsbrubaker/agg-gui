@@ -222,6 +222,7 @@ pub use font_settings::current_typography_epoch;
 pub use framebuffer::Framebuffer;
 pub use geometry::{Point, Rect, Size};
 pub use gfx_ctx::GfxCtx;
+pub use http_fetch::{fetch_bytes, FetchResult};
 pub use icon_image::{IconImage, IconPixelFilter};
 pub use image_density::{encode_png_rgba_at_density, image_pixel_density};
 pub use layout_props::{resolve_fit_or_stretch, HAnchor, Insets, VAnchor, WidgetBase};
@@ -291,31 +292,32 @@ pub use widget_background::{render_background, render_progress_fill};
 pub use widgets::{
     clear_remote_image_loader_on_this_thread, color_wheel_picker_dialog,
     color_wheel_picker_dialog_with_on_close, current_scroll_style, current_scroll_visibility,
-    default_remote_image_loader, heading_slug, paint_sparkline, remote_image_loader_on_this_thread,
-    remote_images_in_flight, remote_images_in_flight_on_this_thread,
-    set_default_remote_image_loader, set_remote_image_loader_on_this_thread, set_scroll_style,
-    set_scroll_visibility, set_tooltip_timings, shared_frame_history, shared_run_mode,
-    single_font_resolver, tooltip_timings, Align, Align2, AnchorChoice, AnchorPicker, AnchorSide,
-    BarTab, BarTabResponse, Button, CellInfo, Checkbox, ClickAwayAction, Clickable, CloseReason,
-    CollapseSide, CollapsingHeader, ColorPicker, ColorWheelPicker, ComboBox, ComboBoxDisabledStyle,
-    ComboBoxFontRefresh, ComboBoxStateStyle, ComboBoxStyle, Conditional, Container, DragValue,
-    FlexColumn, FlexRow, FlowLeftRightWithWrapping, FrameHistory, GroupBox, HandleShape, HardBreak,
-    HeaderInfo, HttpRemoteImageLoader, Hyperlink, ImageView, InspectorPanel, InspectorSavedState,
-    Label, LabelAlign, MarkdownBlockKind, MarkdownHeading, MarkdownTableCell, MarkdownView,
-    MenuBar, MenuBarStrip, MenuEntry, MenuItem, MenuResponse, MenuSelection, MenuShortcut,
-    ModalSheet, NodeGlyph, NodeIcon, Opacity, Padding, PerformanceView, Popup, PopupClickOutcome,
-    PopupCloseBehavior, PopupMenu, ProgressBar, QrView, RadioButton, RadioGroup, Rebuilder,
-    RectAlign, RemoteImageDone, RemoteImageLoader, ReorderList, Resize, ResponsiveImageWidget,
-    RichCommand, RichDoc, RichEditHandle, RichTextEdit, RichTextToolbar, RichTextView, RunMode,
-    RunModeDesc, RunModeRow, Scene, SceneTransform, ScrollAlign, ScrollBarColor, ScrollBarKind,
-    ScrollBarStyle, ScrollBarVisibility, ScrollThumbRest, ScrollView, SegmentedControl, Separator,
-    SharedFrameHistory, SharedResolver, ShortcutKey, SizedBox, SkipIfFirstSpace, Slider,
-    SliderClamping, SliderOrientation, SliderStyle, Spacer, Spinner, SpinnerSize, Splitter,
-    SplitterCollapsed, SplitterRatio, Stack, TabView, Table, TableBuilder, TableColumn, TableRows,
-    TextArea, TextAreaScrollInfo, TextEditState, TextField, TextHAlign, TextVAlign, Toast,
-    ToastHost, ToastId, ToastKind, Toasts, ToggleSwitch, ToggleSwitchStyle, Tooltip,
-    TooltipTimings, TopMenu, TreeView, TreeViewEvent, TumbleCube, TumbleCubeCamera, Window,
-    WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
+    decode_image_bytes, default_remote_image_loader, heading_slug, paint_sparkline,
+    remote_image_loader_on_this_thread, remote_images_in_flight,
+    remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
+    set_remote_image_loader_on_this_thread, set_scroll_style, set_scroll_visibility,
+    set_tooltip_timings, shared_frame_history, shared_run_mode, single_font_resolver,
+    tooltip_timings, Align, Align2, AnchorChoice, AnchorPicker, AnchorSide, BarTab, BarTabResponse,
+    Button, CellInfo, Checkbox, ClickAwayAction, Clickable, CloseReason, CollapseSide,
+    CollapsingHeader, ColorPicker, ColorWheelPicker, ComboBox, ComboBoxDisabledStyle,
+    ComboBoxFontRefresh, ComboBoxStateStyle, ComboBoxStyle, Conditional, Container, DecodedImage,
+    DragValue, FlexColumn, FlexRow, FlowLeftRightWithWrapping, FrameHistory, GroupBox, HandleShape,
+    HardBreak, HeaderInfo, HttpRemoteImageLoader, Hyperlink, ImageView, InspectorPanel,
+    InspectorSavedState, Label, LabelAlign, MarkdownBlockKind, MarkdownHeading, MarkdownTableCell,
+    MarkdownView, MenuBar, MenuBarStrip, MenuEntry, MenuItem, MenuResponse, MenuSelection,
+    MenuShortcut, ModalSheet, NodeGlyph, NodeIcon, Opacity, Padding, PerformanceView, Popup,
+    PopupClickOutcome, PopupCloseBehavior, PopupMenu, ProgressBar, QrView, RadioButton, RadioGroup,
+    Rebuilder, RectAlign, RemoteImageDone, RemoteImageLoader, ReorderList, Resize,
+    ResponsiveImageWidget, RichCommand, RichDoc, RichEditHandle, RichTextEdit, RichTextToolbar,
+    RichTextView, RunMode, RunModeDesc, RunModeRow, Scene, SceneTransform, ScrollAlign,
+    ScrollBarColor, ScrollBarKind, ScrollBarStyle, ScrollBarVisibility, ScrollThumbRest,
+    ScrollView, SegmentedControl, Separator, SharedFrameHistory, SharedResolver, ShortcutKey,
+    SizedBox, SkipIfFirstSpace, Slider, SliderClamping, SliderOrientation, SliderStyle, Spacer,
+    Spinner, SpinnerSize, Splitter, SplitterCollapsed, SplitterRatio, Stack, TabView, Table,
+    TableBuilder, TableColumn, TableRows, TextArea, TextAreaScrollInfo, TextEditState, TextField,
+    TextHAlign, TextVAlign, Toast, ToastHost, ToastId, ToastKind, Toasts, ToggleSwitch,
+    ToggleSwitchStyle, Tooltip, TooltipTimings, TopMenu, TreeView, TreeViewEvent, TumbleCube,
+    TumbleCubeCamera, Window, WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
 };
 
 // The read-only scroll bar query (`ScrollView::scroll_bar_properties`) and

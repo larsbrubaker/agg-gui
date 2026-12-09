@@ -161,10 +161,10 @@ pub use emphasis::MarkdownRunStyle;
 pub use headings::{heading_slug, MarkdownHeading};
 pub use html_form::{markdown_html, markdown_html_collapsed};
 pub use image_loader::{
-    clear_remote_image_loader_on_this_thread, default_remote_image_loader,
+    clear_remote_image_loader_on_this_thread, decode_image_bytes, default_remote_image_loader,
     remote_image_loader_on_this_thread, remote_images_in_flight,
     remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
-    set_remote_image_loader_on_this_thread, HttpRemoteImageLoader, RemoteImageDone,
+    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, RemoteImageDone,
     RemoteImageLoader,
 };
 pub use introspect::{MarkdownBlockKind, MarkdownTableCell, MarkdownTextBlock, MarkdownWord};
