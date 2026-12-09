@@ -30,11 +30,27 @@ pub enum ThemePreference {
     #[default]
     Dark,
     Light,
-    /// Follow the OS setting.  Unimplemented for now — falls back to `Dark`.
+    /// Follow the OS setting, read by [`detect_system_theme`]; see
+    /// [`ThemePreference::resolve`].
+    ///
+    /// [`detect_system_theme`]: crate::system_theme::detect_system_theme
     System,
 }
 
 impl ThemePreference {
+    /// The concrete theme this preference stands for right now: `Dark` and
+    /// `Light` are themselves, `System` asks the OS through
+    /// [`detect_system_theme`](crate::system_theme::detect_system_theme).
+    /// Never returns `System`. An app following the OS live calls this again
+    /// every so often and re-applies its visuals when the answer changes.
+    pub fn resolve(self) -> ThemePreference {
+        match self {
+            ThemePreference::Dark => ThemePreference::Dark,
+            ThemePreference::Light => ThemePreference::Light,
+            ThemePreference::System => crate::system_theme::detect_system_theme(),
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             ThemePreference::Dark => "dark",
@@ -412,9 +428,10 @@ impl Visuals {
         }
     }
 
-    /// Choose a palette from a [`ThemePreference`].  `System` falls back to dark.
+    /// Choose a palette from a [`ThemePreference`]. `System` uses the OS
+    /// theme at the time of the call ([`ThemePreference::resolve`]).
     pub fn for_preference(pref: ThemePreference) -> Self {
-        match pref {
+        match pref.resolve() {
             ThemePreference::Light => Self::light(),
             _ => Self::dark(),
         }

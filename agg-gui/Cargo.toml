@@ -60,9 +60,14 @@ foldhash = { version = "0.2", default-features = false }
 # a GPU renderer uploads a vertex slice as bytes without copying it.
 # MIT OR Apache-2.0 OR Zlib.
 bytemuck = { version = "1", optional = true, features = ["derive"] }
+# The OS light / dark setting for `ThemePreference::System` (`system_theme.rs`,
+# the `system-theme` feature): the registry on Windows, user defaults on macOS,
+# the freedesktop portal (zbus) on Linux, `matchMedia` on wasm32.
+# MIT OR Apache-2.0.
+dark-light = { version = "1", optional = true }
 
 [features]
-default        = ["reflect", "svg-text"]
+default        = ["reflect", "svg-text", "system-theme"]
 # clipboard: the native system clipboard through arboard, plus the platform
 # APIs arboard wraps for `clipboard::has_image`'s cheap format check (arboard
 # itself can only answer by decoding the picture).
@@ -98,6 +103,11 @@ bytemuck       = ["dep:bytemuck"]
 # `svg_fontdb_from_font_data` do not exist. Default-on so SVGs with text keep
 # drawing it; an app whose SVGs hold no text can turn it off.
 svg-text       = ["usvg/text", "usvg/system-fonts", "usvg/memmap-fonts"]
+# system-theme: `detect_system_theme` asks the OS (or the browser) whether it
+# is in light or dark mode, so `ThemePreference::System` follows it. On Linux
+# it brings zbus for the freedesktop portal. Default-on so `System` works out
+# of the box; without it `System` means Dark.
+system-theme   = ["dep:dark-light"]
 
 # HTTP(S) fetch for remote markdown images (`http_fetch.rs`).  Native: ureq's
 # blocking client over rustls with the RustCrypto provider and the Mozilla

@@ -1,0 +1,202 @@
+//! The stock vector icons (`crate::stock_icons`) painted through the software
+//! [`GfxCtx`] at device scale 1 and 2, read back pixel by pixel: the icon
+//! stays inside its rect, uses exactly the colour it is given, and its
+//! straight edges are crisp (whole device pixels, no half-covered fringe).
+
+use super::*;
+use crate::draw_ctx::DrawCtx;
+use crate::geometry::Rect;
+use crate::stock_icons::paint_panel_left_icon;
+
+/// A colour no channel of which is 0 or 255, so a blend or a wrong colour shows.
+const INK: Color = Color {
+    r: 0.2,
+    g: 0.6,
+    b: 0.8,
+    a: 1.0,
+};
+const INK_RGB: [u8; 3] = [51, 153, 204];
+/// The icon's rect in logical units (Y up).
+const RECT: Rect = Rect {
+    x: 4.0,
+    y: 5.0,
+    width: 14.0,
+    height: 12.0,
+};
+
+/// Paints the icon at `scale` over black and returns the framebuffer.
+fn paint_at(scale: f64) -> Framebuffer {
+    let side = (24.0 * scale) as u32;
+    let mut fb = Framebuffer::new(side, side);
+    {
+        let mut gfx = GfxCtx::new(&mut fb);
+        let ctx: &mut dyn DrawCtx = &mut gfx;
+        ctx.clear(Color::rgba(0.0, 0.0, 0.0, 1.0));
+        ctx.scale(scale, scale);
+        paint_panel_left_icon(ctx, RECT, INK);
+    }
+    fb
+}
+
+fn is_ink(p: [u8; 4]) -> bool {
+    (0..3).all(|i| (p[i] as i32 - INK_RGB[i] as i32).abs() <= 1)
+}
+
+fn is_background(p: [u8; 4]) -> bool {
+    p[0] == 0 && p[1] == 0 && p[2] == 0
+}
+
+/// The device-pixel box of [`RECT`] at `scale`: (x0, y0, x1, y1), end-exclusive.
+fn device_box(scale: f64) -> (u32, u32, u32, u32) {
+    let d = |v: f64| (v * scale).round() as u32;
+    (
+        d(RECT.x),
+        d(RECT.y),
+        d(RECT.x + RECT.width),
+        d(RECT.y + RECT.height),
+    )
+}
+
+fn check_scale(scale: f64) {
+    let fb = paint_at(scale);
+    let (x0, y0, x1, y1) = device_box(scale);
+    let line = (scale * 1.2).round().max(1.0) as u32;
+    let mid_y = (y0 + y1) / 2;
+    let mid_x = (x0 + x1) / 2;
+    // Nothing outside the rect.
+    for y in 0..fb.height() {
+        for x in 0..fb.width() {
+            let inside = (x0..x1).contains(&x) && (y0..y1).contains(&y);
+            if !inside {
+                assert!(
+                    is_background(sample(&fb, x, y)),
+                    "scale {scale}: ink outside the rect at ({x}, {y})"
+                );
+            }
+        }
+    }
+    // The outline's straight edges: every pixel of the line is full ink, the next one in is
+    // untouched (crisp, no fringe).
+    for i in 0..line {
+        assert!(
+            is_ink(sample(&fb, x0 + i, mid_y)),
+            "scale {scale}: left edge"
+        );
+        assert!(
+            is_ink(sample(&fb, x1 - 1 - i, mid_y)),
+            "scale {scale}: right edge"
+        );
+        assert!(
+            is_ink(sample(&fb, mid_x, y0 + i)),
+            "scale {scale}: bottom edge"
+        );
+        assert!(
+            is_ink(sample(&fb, mid_x, y1 - 1 - i)),
+            "scale {scale}: top edge"
+        );
+    }
+    assert!(
+        is_background(sample(&fb, x0 + line, mid_y)),
+        "scale {scale}: inside the left edge"
+    );
+    assert!(
+        is_background(sample(&fb, x1 - 1 - line, mid_y)),
+        "scale {scale}: inside the right edge"
+    );
+    // The divider, a third of the way across, with hollow panes on both sides of it.
+    let divider = x0 + ((x1 - x0) as f64 / 3.0).round() as u32;
+    for i in 0..line {
+        assert!(
+            is_ink(sample(&fb, divider + i, mid_y)),
+            "scale {scale}: divider"
+        );
+    }
+    assert!(
+        is_background(sample(&fb, divider - 1, mid_y)),
+        "scale {scale}: left pane is hollow"
+    );
+    assert!(
+        is_background(sample(&fb, divider + line, mid_y)),
+        "scale {scale}: left of the right pane is hollow"
+    );
+    assert!(
+        is_background(sample(&fb, (divider + x1) / 2, mid_y)),
+        "scale {scale}: right pane is hollow"
+    );
+}
+
+#[test]
+fn panel_left_icon_is_a_crisp_box_with_a_left_divider_at_1x() {
+    check_scale(1.0);
+}
+
+#[test]
+fn panel_left_icon_is_a_crisp_box_with_a_left_divider_at_2x() {
+    check_scale(2.0);
+}
+
+#[test]
+fn panel_left_icon_paints_nothing_for_an_empty_rect() {
+    let mut fb = Framebuffer::new(8, 8);
+    {
+        let mut gfx = GfxCtx::new(&mut fb);
+        let ctx: &mut dyn DrawCtx = &mut gfx;
+        ctx.clear(Color::rgba(0.0, 0.0, 0.0, 1.0));
+        paint_panel_left_icon(ctx, Rect::new(2.0, 2.0, 0.0, 4.0), INK);
+    }
+    for y in 0..8 {
+        for x in 0..8 {
+            assert!(is_background(sample(&fb, x, y)));
+        }
+    }
+}
+
+/// Through a toolbar-style icon-only `Button`, the icon takes the button's text colour,
+/// which follows the theme.
+#[test]
+fn panel_left_icon_in_a_button_uses_the_theme_text_colour() {
+    let font = std::sync::Arc::new(crate::text::Font::from_slice(TEST_FONT).expect("font"));
+    for visuals in [
+        crate::theme::Visuals::dark(),
+        crate::theme::Visuals::light(),
+    ] {
+        crate::theme::set_visuals(visuals.clone());
+        let mut button = Button::new("", std::sync::Arc::clone(&font))
+            .with_ghost()
+            .with_active_fn(|| false)
+            .with_min_size(Size::new(30.0, 28.0))
+            .with_icon_painter(|ctx, size, color| {
+                let r = Rect::new(
+                    (size.width - 14.0) / 2.0,
+                    (size.height - 12.0) / 2.0,
+                    14.0,
+                    12.0,
+                );
+                paint_panel_left_icon(ctx, r, color)
+            });
+        let used = button.layout(Size::new(100.0, 40.0));
+        button.set_bounds(crate::geometry::Rect::new(
+            0.0,
+            0.0,
+            used.width,
+            used.height,
+        ));
+        let mut fb = Framebuffer::new(used.width as u32, used.height as u32);
+        {
+            let mut gfx = GfxCtx::new(&mut fb);
+            gfx.clear(visuals.panel_fill);
+            crate::widget::paint_subtree(&mut button, &mut gfx);
+        }
+        let text = visuals.text_color;
+        let want = [text.r, text.g, text.b].map(|c| (c * 255.0).round() as i32);
+        // The left edge of the icon box, half way up.
+        let x = ((used.width - 14.0) / 2.0).round() as u32;
+        let y = (used.height / 2.0) as u32;
+        let p = sample(&fb, x, y);
+        assert!(
+            (0..3).all(|i| (p[i] as i32 - want[i]).abs() <= 2),
+            "icon pixel {p:?}, text colour {want:?}"
+        );
+    }
+    crate::theme::set_visuals(crate::theme::Visuals::dark());
+}

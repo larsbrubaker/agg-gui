@@ -9,8 +9,8 @@
 //! it into a menu makes the mobile flow noticeably worse.
 //!
 //! Exports:
-//! - `detect_system_theme` / `apply_theme_visuals` — unchanged helpers
-//!   called by `app_builder.rs` during startup.
+//! - `apply_theme_visuals` — installs the palette for a theme preference
+//!   and accent; called by `app_builder.rs` during startup.
 //! - `build_top_bar_inner` — builds the FlexRow that fills the
 //!   `TopMenuBar`.  Signature kept identical to the previous
 //!   implementation so `app_builder.rs` doesn't need to change.
@@ -25,27 +25,12 @@ use agg_gui::{
     MenuItem, Modifiers, Rect, Size, SizedBox, ThemePreference, TopMenu, Visuals, Widget,
 };
 
-// ── Theme helpers (re-exported from the previous module) ─────────────────────
+// ── Theme helper ─────────────────────────────────────────────────────────────
 
-/// Detect OS colour scheme and return the matching `ThemePreference`.
-pub fn detect_system_theme() -> ThemePreference {
-    match dark_light::detect() {
-        dark_light::Mode::Light | dark_light::Mode::Default => ThemePreference::Light,
-        dark_light::Mode::Dark => ThemePreference::Dark,
-    }
-}
-
-/// Apply visuals matching the selected theme and accent swatch.
+/// Apply visuals matching the selected theme and accent swatch. `System`
+/// reads the OS theme through `agg_gui::detect_system_theme`.
 pub fn apply_theme_visuals(pref: ThemePreference, accent: AccentColor) {
-    let base = match pref {
-        ThemePreference::Light => Visuals::light(),
-        ThemePreference::Dark => Visuals::dark(),
-        ThemePreference::System => match detect_system_theme() {
-            ThemePreference::Light => Visuals::light(),
-            _ => Visuals::dark(),
-        },
-    };
-    set_visuals(base.with_accent_color(accent));
+    set_visuals(Visuals::for_preference(pref).with_accent_color(accent));
 }
 
 // ── Demos menu data ──────────────────────────────────────────────────────────

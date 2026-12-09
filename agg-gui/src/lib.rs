@@ -47,6 +47,7 @@
 //! - [`frame_capture`] — a one-shot capture of the next drawn frame (or a
 //!   region of it) that app code asks for and every shell serves.
 //! - [`theme`] — dark / light / system visuals read via `ctx.visuals()`.
+//! - [`system_theme`] — the OS light / dark setting behind `ThemePreference::System`.
 //! - [`overlay_insets`] + [`widgets::ReserveInset`] + [`card`] — safe-area
 //!   overlay placement: reserved screen edges (the on-screen keyboard
 //!   reserves itself), and anchored info cards that measure, word-wrap,
@@ -153,7 +154,9 @@ pub mod selection_control_size;
 pub mod shared_size_group;
 pub mod shell_input;
 pub mod snap;
+pub mod stock_icons;
 pub mod svg;
+pub mod system_theme;
 pub mod text;
 pub mod theme;
 pub mod tilt;
@@ -232,6 +235,7 @@ pub use snap::{
     compute_snap, next_snap_id, ResizeEdge as SnapResizeEdge, SnapGuide, SnapId, SnapMode,
     SnapOverlay, SnapResult, Snappable, DEFAULT_THRESHOLD as SNAP_DEFAULT_THRESHOLD,
 };
+pub use stock_icons::paint_panel_left_icon;
 #[cfg(feature = "svg-text")]
 pub use svg::svg_fontdb_from_font_data;
 pub use svg::{
@@ -249,6 +253,7 @@ pub use svg::{
     SvgRenderError, SvgTree, DEFAULT_ALPHA_TOLERANCE, DEFAULT_MISMATCH_RATIO,
     DEFAULT_OPAQUE_RGB_TOLERANCE, DEFAULT_TRANSLUCENT_RGB_TOLERANCE, DEFAULT_VISUAL_RGB_TOLERANCE,
 };
+pub use system_theme::{detect_system_theme, system_theme_cached, SYSTEM_THEME_REFRESH};
 pub use text::{
     elide_text, elide_to_width, ellipsize_to_width, ellipsize_with, measure_text_metrics,
     EllipsisMode, Font, TextMetrics,

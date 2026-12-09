@@ -65,7 +65,7 @@ pub fn build_demo_ui(
     let initial_theme = initial_state
         .as_ref()
         .map(|s| s.theme_pref)
-        .unwrap_or_else(top_bar::detect_system_theme);
+        .unwrap_or_else(agg_gui::detect_system_theme);
     let initial_accent = initial_state
         .as_ref()
         .map(|s| s.accent_color)

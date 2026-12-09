@@ -8,6 +8,36 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `detect_system_theme()` reads the operating system's light / dark setting (the browser's
+  `prefers-color-scheme` on wasm32) and answers `ThemePreference::Dark` or `Light`. It takes about
+  20 µs on Windows; an app on `System` that polls it every couple of seconds from a frame hook, to
+  follow the user switching the OS theme while it runs, calls `system_theme_cached()` (below). It comes from the `dark-light` crate behind
+  the new `system-theme` feature, on by default; without the feature the answer is always Dark.
+  Apps that copied the demo's `detect_system_theme` can call this one instead.
+- `system_theme_cached()` is `detect_system_theme()` for polling from a UI thread. On Linux and the
+  BSDs a reading opens a D-Bus connection to the freedesktop portal (or spawns `dconf`), which can
+  block for milliseconds or longer; `system_theme_cached()` answers from the last reading and
+  starts a fresh one on a background thread at most every `SYSTEM_THEME_REFRESH` (2 s), so the
+  caller never waits after the first call (which reads directly, so the first frame is right). It
+  does the same on Windows; on macOS (AppKit's appearance belongs to the main thread) and wasm32
+  it reads directly.
+- `ThemePreference::resolve()` turns a preference into the theme it stands for now: `Dark` and
+  `Light` are themselves, `System` asks `detect_system_theme()`. It never returns `System`.
+- A `stock_icons` module of vector icons for symbols Font Awesome 4.7 lacks, starting with
+  `paint_panel_left_icon(ctx, rect, color)`: the "panel left" sidebar toggle (a rounded box with a
+  divider a third of the way in, as in VS Code). It fills `rect` in `color` with one-logical-pixel
+  lines on whole device pixels, so it is crisp at any scale. Show it on an icon-only `Button` with
+  `with_icon_painter(|ctx, size, color| paint_panel_left_icon(ctx, rect_in(size), color))`; the
+  painter gets the button's text colour, so the icon follows the theme like a glyph label.
+
+### Changed
+
+- `Visuals::for_preference(ThemePreference::System)` gives the palette of the OS theme instead of
+  always the dark one. A build with `default-features = false` keeps the dark palette for `System`
+  unless it turns `system-theme` on.
+
 ## [0.8.2]
 
 ### Fixed
