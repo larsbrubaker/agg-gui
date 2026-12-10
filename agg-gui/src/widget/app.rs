@@ -195,6 +195,15 @@ impl App {
     /// Register a legacy global key handler invoked only after the widget tree
     /// has ignored the key. Prefer widget-owned key handling for new behavior.
     ///
+    /// Return `true` for a key the handler acted on. That answer matters for
+    /// Ctrl+Tab / Ctrl+Shift+Tab (and the Meta variants): they are offered
+    /// here *before* focus traversal and never to widgets, and a `true`
+    /// stops the traversal. A handler that records every key should answer
+    /// `false` for Tab chords it does not use, or keyboard focus can no
+    /// longer leave a widget that consumes plain Tab. While a modal is
+    /// showing the chord is not offered and focus traverses; that includes a
+    /// `with_key_passthrough` sheet, a known limitation.
+    ///
     /// # Example
     /// ```ignore
     /// app.set_global_key_handler(|key, mods| {
@@ -279,7 +288,8 @@ impl App {
     ///
     /// A pending blur ([`crate::focus::request_blur`] /
     /// [`crate::focus::release_focus`]) is applied first, as `set_focus(None)`
-    /// so the widget that had focus receives `FocusLost`.
+    /// so the widget that had focus receives `FocusLost`; a traversal request
+    /// ([`crate::focus::request_focus_traversal`]) last.
     fn apply_pending_focus(&mut self) {
         if let Some(blur) = crate::focus::take_blur_request() {
             let applies = match blur {
@@ -293,16 +303,18 @@ impl App {
                 self.set_focus(None);
             }
         }
-        let Some(id) = crate::focus::take_focus_request() else {
-            return;
-        };
-        let mut all: Vec<Vec<usize>> = Vec::new();
-        collect_focusable(self.root.as_ref(), &mut Vec::new(), &mut all);
-        let target = all.into_iter().find(|p| {
-            widget_at_path_ref(self.root.as_ref(), p).is_some_and(|w| w.focus_id() == Some(id))
-        });
-        if let Some(path) = target {
-            self.set_focus(Some(path));
+        if let Some(id) = crate::focus::take_focus_request() {
+            let mut all: Vec<Vec<usize>> = Vec::new();
+            collect_focusable(self.root.as_ref(), &mut Vec::new(), &mut all);
+            let target = all.into_iter().find(|p| {
+                widget_at_path_ref(self.root.as_ref(), p).is_some_and(|w| w.focus_id() == Some(id))
+            });
+            if let Some(path) = target {
+                self.set_focus(Some(path));
+            }
+        }
+        if let Some(forward) = crate::focus::take_focus_traversal_request() {
+            self.advance_focus(forward);
         }
     }
 
@@ -759,41 +771,5 @@ impl App {
         if self.focus.is_none() {
             self.advance_focus(true);
         }
-    }
-
-    /// Move focus to the next (or previous) focusable widget in paint order.
-    fn advance_focus(&mut self, forward: bool) {
-        self.set_focus_visible(true);
-        let mut all: Vec<Vec<usize>> = Vec::new();
-        collect_focusable(self.root.as_ref(), &mut vec![], &mut all);
-        if all.is_empty() {
-            return;
-        }
-        let current_idx = self
-            .focus
-            .as_ref()
-            .and_then(|f| all.iter().position(|p| p == f));
-        let next_idx = match current_idx {
-            None => {
-                if forward {
-                    0
-                } else {
-                    all.len() - 1
-                }
-            }
-            Some(i) => {
-                if forward {
-                    (i + 1) % all.len()
-                } else {
-                    if i == 0 {
-                        all.len() - 1
-                    } else {
-                        i - 1
-                    }
-                }
-            }
-        };
-        let next_path = all[next_idx].clone();
-        self.set_focus(Some(next_path));
     }
 }

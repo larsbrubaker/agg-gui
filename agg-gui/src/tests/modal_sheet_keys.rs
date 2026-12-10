@@ -191,3 +191,26 @@ fn a_passthrough_sheets_content_hears_a_key_once_and_the_app_behind_hears_it() {
     assert_eq!(*behind.heard.borrow(), vec![Key::F(5)]);
     assert_eq!(*behind.global.borrow(), vec![Key::F(5)]);
 }
+
+/// Under a showing sheet nothing behind it hears keys, so the global handler
+/// is not offered Ctrl+Tab either: it traverses focus as always.
+#[test]
+fn a_sheet_keeps_ctrl_tab_from_the_global_handler() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let sheet = ModalSheet::new(
+        Rc::new(Cell::new(true)),
+        Box::new(KeyListener::new(&heard, None)),
+    );
+    let (mut app, behind) = app_with(sheet);
+
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    app.on_key_down(Key::Tab, ctrl);
+    assert!(
+        behind.global.borrow().is_empty(),
+        "the global handler is not offered it"
+    );
+    assert!(heard.borrow().is_empty(), "nor is the sheet's content");
+}

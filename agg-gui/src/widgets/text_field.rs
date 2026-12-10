@@ -7,7 +7,8 @@
 //! - Character / word navigation (arrows, Ctrl+arrow, Home, End)
 //! - Up / Down / PageUp / PageDown and (read-only) Space are consumed, so they
 //!   never leak to app shortcuts; wrappers claim keys first through
-//!   `with_key_intercept` (see `text_field/vertical_keys.rs`)
+//!   `with_key_intercept` (see `text_field/vertical_keys.rs`). Ctrl/Cmd+PageUp
+//!   and Ctrl/Cmd+PageDown are left to the app (switching document tabs)
 //! - Keyboard selection (Shift+movement), Ctrl+A select-all
 //! - Mouse click to position cursor, drag to extend selection
 //! - Double-click to select the word under the cursor

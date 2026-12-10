@@ -10,6 +10,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `claim_web_key_chord(key)`, `release_web_key_chord` and `is_web_key_chord_claimed`: the web
+  keyboard bridge cancels the browser's default for Ctrl/Cmd+`key` (with or without Shift, never
+  Alt) on a named key the app claims, as `claim_web_shortcut` does for characters. Ctrl/Cmd+PageUp
+  / PageDown, for an app that switches its own tabs with them, are the reason. A browser that
+  reserves a chord for itself ignores the cancel and still switches its own tabs.
+- `focus::request_focus_traversal(forward)` moves keyboard focus to the next or previous focusable
+  widget, as Tab / Shift+Tab do, at the next layout: for an app key that cycles focus between
+  areas (F6) from a key handler, which cannot reach the `App`.
 - `decode_image_bytes(bytes)` decodes a picture file (PNG, JPEG, GIF, WebP, BMP, ICO, SVG) the
   way a remote image loader's bytes are decoded, into a `DecodedImage` (RGBA8 pixels, size and
   the pixel density the file declares). A host that keeps decoded pictures itself serves them
@@ -45,6 +53,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `Visuals::for_preference(ThemePreference::System)` gives the palette of the OS theme instead of
   always the dark one. A build with `default-features = false` keeps the dark palette for `System`
   unless it turns `system-theme` on.
+- Ctrl+Tab and Ctrl+Shift+Tab (and the Cmd / Meta variants) go to the app's global key handler
+  (`App::set_global_key_handler`) before focus traversal, so an app can claim them, say to switch
+  document tabs. A handler that returns `true` for the chord stops the traversal; `false` leaves
+  it as before. Widgets still never see the chord, so a widget that consumes plain Tab cannot trap
+  focus. While a modal is showing the handler is not offered the chord and focus traverses; a
+  `ModalSheet::with_key_passthrough` sheet blocks the offer too, a known limitation (the `App`
+  cannot tell a passthrough sheet from any other modal). Migration: a global key
+  handler that answers `true` for every key (a recorder) now swallows Ctrl+Tab; make it answer
+  `false` for keys it does not act on.
+- Ctrl+PageUp and Ctrl+PageDown (and the Cmd / Meta variants, with or without Shift) are left
+  unconsumed by every text widget (`TextField`, `TextArea`, `RichTextEdit`,
+  `RichMarkdownEditWidget`), so they reach the app's unconsumed-key path and global key handler
+  while a text widget is focused, say to switch document tabs. Plain and Shift+PageUp / PageDown
+  still move the caret or scroll.
 
 ### Fixed
 

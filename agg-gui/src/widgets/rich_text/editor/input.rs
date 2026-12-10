@@ -177,12 +177,14 @@ impl RichTextEdit {
                 };
                 self.core.borrow_mut().set_caret(target, shift);
             }
-            Key::PageUp => {
+            // Ctrl/Cmd+PageUp / PageDown are the app's (a tabbed app switches
+            // documents with them), so they are left unconsumed.
+            Key::PageUp if !cmd => {
                 let n = self.page_lines(caret) as isize;
                 let target = self.pos_by_visual_line(caret, -n);
                 self.core.borrow_mut().set_caret(target, shift);
             }
-            Key::PageDown => {
+            Key::PageDown if !cmd => {
                 let n = self.page_lines(caret) as isize;
                 let target = self.pos_by_visual_line(caret, n);
                 self.core.borrow_mut().set_caret(target, shift);

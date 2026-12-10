@@ -8,6 +8,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `WebShellConfig::with_claimed_key_chord(key)` and the `claimed_key_chords` field claim Ctrl/Cmd
+  chords of named keys from the browser at start (`agg_gui::claim_web_key_chord`), such as
+  `Key::PageDown` / `Key::PageUp` for an app that switches its own tabs with them. A config built
+  with a struct literal needs the new field (`claimed_key_chords: Vec::new()`).
+
 ## [0.9.0]
 
 ### Changed

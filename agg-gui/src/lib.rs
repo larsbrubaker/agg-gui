@@ -202,7 +202,10 @@ mod web_paste;
 /// Pure logic, compiled everywhere so its tests run natively; used by
 /// `web_adapter`.
 mod web_key_policy;
-pub use web_key_policy::{claim_web_shortcut, is_web_shortcut_claimed, release_web_shortcut};
+pub use web_key_policy::{
+    claim_web_key_chord, claim_web_shortcut, is_web_key_chord_claimed, is_web_shortcut_claimed,
+    release_web_key_chord, release_web_shortcut,
+};
 
 // Re-export the most commonly used types at the crate root.
 pub use app_state::{OsWindowHandle, OsWindowState};

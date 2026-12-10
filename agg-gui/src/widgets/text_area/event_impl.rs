@@ -227,11 +227,14 @@ impl TextArea {
                         };
                         self.move_cursor_to(target, shift);
                     }
-                    Key::PageUp => {
+                    // Ctrl/Cmd+PageUp / PageDown are the app's (a tabbed app
+                    // switches documents with them), so they fall through to
+                    // the `_` arm and stay unconsumed.
+                    Key::PageUp if !cmd => {
                         let n = self.page_lines() as isize;
                         self.move_lines(-n, shift);
                     }
-                    Key::PageDown => {
+                    Key::PageDown if !cmd => {
                         let n = self.page_lines() as isize;
                         self.move_lines(n, shift);
                     }

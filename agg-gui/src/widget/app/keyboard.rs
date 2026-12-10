@@ -2,9 +2,13 @@
 //! modal path, the focused widget, focus traversal, unconsumed-key
 //! accelerators, the root-level default / cancel action and finally the
 //! legacy global handler, and the on-screen keyboard's synthesized keys.
-//! Split out of `app.rs` (800-line guardrail);
+//! Ctrl/Meta+Tab is the exception: it skips the widgets and goes to the
+//! global handler first, then to focus traversal.
+//! Focus traversal (`advance_focus`, also behind `App::focus_first`) lives
+//! here too. Split out of `app.rs` (800-line guardrail);
 //! pointer input lives in `pointer.rs`, wheel routing stays in `app.rs`.
 
+use super::tree_paths::collect_focusable;
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::Point;
 use crate::widget::tree::{
@@ -66,7 +70,9 @@ impl App {
         // to traversal when it Ignores them — that "consume Tab to opt out" is
         // the established way for an editor to keep Tab for itself.
         if key == Key::Tab && (mods.ctrl || mods.meta) {
-            self.advance_focus(!mods.shift);
+            if !self.global_handler_claims_ctrl_tab(mods) {
+                self.advance_focus(!mods.shift);
+            }
             return;
         }
         let event = Event::KeyDown {
@@ -118,6 +124,62 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Offer Ctrl/Meta+Tab (with or without Shift) to the app's global key
+    /// handler ahead of focus traversal, so an app can claim the chord (a
+    /// tabbed editor switching documents). Returns `true` when the handler
+    /// answers that it handled the key. Widgets never see the chord, so the
+    /// escape hatch out of a Tab-consuming widget only closes when the app
+    /// itself says so. Under a showing modal nothing behind it hears keys
+    /// (`ModalSheet`), so the handler is not offered it and focus traverses.
+    /// A `with_key_passthrough` sheet blocks the offer too, although it lets
+    /// other keys through to the app: a known limitation, because the `App`
+    /// sees only that a modal is active, not whether it passes keys through.
+    fn global_handler_claims_ctrl_tab(&mut self, mods: Modifiers) -> bool {
+        if active_modal_path(self.root.as_ref()).is_some() {
+            return false;
+        }
+        match self.global_key_handler {
+            Some(ref mut handler) => handler(Key::Tab, mods),
+            None => false,
+        }
+    }
+
+    /// Move focus to the next (or previous) focusable widget in paint order.
+    pub(super) fn advance_focus(&mut self, forward: bool) {
+        self.set_focus_visible(true);
+        let mut all: Vec<Vec<usize>> = Vec::new();
+        collect_focusable(self.root.as_ref(), &mut vec![], &mut all);
+        if all.is_empty() {
+            return;
+        }
+        let current_idx = self
+            .focus
+            .as_ref()
+            .and_then(|f| all.iter().position(|p| p == f));
+        let next_idx = match current_idx {
+            None => {
+                if forward {
+                    0
+                } else {
+                    all.len() - 1
+                }
+            }
+            Some(i) => {
+                if forward {
+                    (i + 1) % all.len()
+                } else {
+                    if i == 0 {
+                        all.len() - 1
+                    } else {
+                        i - 1
+                    }
+                }
+            }
+        };
+        let next_path = all[next_idx].clone();
+        self.set_focus(Some(next_path));
     }
 
     /// Enter → the tree's first visible `default_action` widget;

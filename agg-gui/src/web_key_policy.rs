@@ -5,8 +5,13 @@
 //!
 //! An app claims more Ctrl/Cmd shortcuts from the browser with
 //! [`claim_web_shortcut`] (Ctrl/Cmd+S for its own Save, so the browser's
-//! "Save Page As" does not open). Claims are per thread, the browser's UI
-//! thread being the only one that sees key events.
+//! "Save Page As" does not open), and Ctrl/Cmd chords of named keys with
+//! [`claim_web_key_chord`] (Ctrl/Cmd+PageUp / PageDown for a tabbed app's
+//! own tab switching). Claims are per thread, the browser's UI thread being
+//! the only one that sees key events. A claim cancels the browser's default
+//! action with `preventDefault()`, which is all a page can do: a browser
+//! that reserves a chord for itself (several keep Ctrl+PageUp / PageDown and
+//! Ctrl+Tab to switch their own tabs) still acts on it.
 
 use std::cell::RefCell;
 
@@ -15,6 +20,8 @@ use crate::event::{Key, Modifiers};
 std::thread_local! {
     /// Lowercased keys an app claimed through [`claim_web_shortcut`].
     static CLAIMED: RefCell<Vec<char>> = const { RefCell::new(Vec::new()) };
+    /// Named keys (not characters) an app claimed through [`claim_web_key_chord`].
+    static CLAIMED_CHORDS: RefCell<Vec<Key>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The keys every app gets: the clipboard and undo/redo set. Bare
@@ -57,6 +64,46 @@ pub fn is_web_shortcut_claimed(key: char) -> bool {
     BUILT_IN_CLAIMS.contains(&key) || CLAIMED.with(|c| c.borrow().contains(&key))
 }
 
+/// Claim Ctrl/Cmd+`key` (with or without Shift, never with Alt) from the
+/// browser for a named key such as [`Key::PageUp`] / [`Key::PageDown`]: the
+/// web keyboard bridge then `preventDefault()`s it after forwarding it to the
+/// app, so the browser does not also act on it (switching its own tabs on
+/// Ctrl+PageUp / PageDown). A browser that reserves the chord ignores the
+/// cancel and acts anyway. A [`Key::Char`] is the same claim as
+/// [`claim_web_shortcut`]. Native builds have no browser, so a claim changes
+/// nothing there.
+pub fn claim_web_key_chord(key: Key) {
+    if let Key::Char(c) = key {
+        claim_web_shortcut(c);
+        return;
+    }
+    CLAIMED_CHORDS.with(|c| {
+        let mut c = c.borrow_mut();
+        if !c.contains(&key) {
+            c.push(key);
+        }
+    });
+}
+
+/// Give Ctrl/Cmd+`key` back to the browser after [`claim_web_key_chord`]
+/// (for a [`Key::Char`], as [`release_web_shortcut`]).
+pub fn release_web_key_chord(key: &Key) {
+    if let Key::Char(c) = key {
+        release_web_shortcut(*c);
+        return;
+    }
+    CLAIMED_CHORDS.with(|c| c.borrow_mut().retain(|k| k != key));
+}
+
+/// Whether Ctrl/Cmd+`key` is claimed for the app ([`claim_web_key_chord`];
+/// for a [`Key::Char`], [`is_web_shortcut_claimed`]).
+pub fn is_web_key_chord_claimed(key: &Key) -> bool {
+    match key {
+        Key::Char(c) => is_web_shortcut_claimed(*c),
+        _ => CLAIMED_CHORDS.with(|c| c.borrow().contains(key)),
+    }
+}
+
 /// Whether a forwarded keydown should suppress the browser's default
 /// action.  The listeners sit at window level, so this must block only
 /// page side effects of in-app typing (space scrolls, arrows scroll,
@@ -65,7 +112,7 @@ pub fn is_web_shortcut_claimed(key: char) -> bool {
 /// shortcuts like Ctrl+R / Cmd+L, and the F-keys stay with the browser.
 /// Ctrl/Cmd A, Z, Y and the Shift variants of C and X are the app's
 /// clipboard/undo set and are claimed, as is any key an app claimed with
-/// [`claim_web_shortcut`]. Bare Ctrl/Cmd+C and Ctrl/Cmd+X are still
+/// [`claim_web_shortcut`] or [`claim_web_key_chord`]. Bare Ctrl/Cmd+C and Ctrl/Cmd+X are still
 /// forwarded to the app but never suppressed
 /// ([`runs_browser_clipboard_command`]). Alt combos (Alt+Left = history
 /// back, AltGr chars report ctrl+alt) are never suppressed.
@@ -84,7 +131,7 @@ pub(crate) fn should_prevent_default(k: &Key, mods: Modifiers) -> bool {
         return false;
     }
     if mods.ctrl || mods.meta {
-        return matches!(k, Key::Char(c) if is_web_shortcut_claimed(*c)) && !mods.alt;
+        return is_web_key_chord_claimed(k) && !mods.alt;
     }
     if mods.alt {
         return false;
@@ -329,5 +376,57 @@ mod tests {
         release_web_shortcut('c');
         assert!(is_web_shortcut_claimed('C'));
         assert!(is_web_shortcut_claimed('Z'));
+    }
+
+    /// Ctrl/Cmd+PageUp / PageDown switch the browser's own tabs until an app
+    /// claims them (a tabbed app that switches its documents with them).
+    #[test]
+    fn a_named_key_chord_stays_with_the_browser_until_the_app_claims_it() {
+        release_web_key_chord(&Key::PageDown);
+        release_web_key_chord(&Key::PageUp);
+        for key in [Key::PageDown, Key::PageUp] {
+            assert!(!should_prevent_default(&key, ctrl()), "{key:?}");
+            assert!(!should_prevent_default(&key, cmd()), "{key:?}");
+        }
+        claim_web_key_chord(Key::PageDown);
+        claim_web_key_chord(Key::PageUp);
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl()
+        };
+        for key in [Key::PageDown, Key::PageUp] {
+            assert!(is_web_key_chord_claimed(&key));
+            assert!(should_prevent_default(&key, ctrl()), "Ctrl+{key:?}");
+            assert!(should_prevent_default(&key, cmd()), "Cmd+{key:?}");
+            assert!(
+                should_prevent_default(&key, ctrl_shift),
+                "Ctrl+Shift+{key:?}"
+            );
+            let ctrl_alt = Modifiers {
+                alt: true,
+                ..ctrl()
+            };
+            assert!(!should_prevent_default(&key, ctrl_alt), "never with Alt");
+        }
+        // Other named chords are untouched, and plain PageDown is page
+        // scrolling, cancelled for in-app typing either way.
+        assert!(!should_prevent_default(&Key::Home, ctrl()));
+        assert!(should_prevent_default(&Key::PageDown, plain()));
+        release_web_key_chord(&Key::PageDown);
+        release_web_key_chord(&Key::PageUp);
+        assert!(!should_prevent_default(&Key::PageDown, ctrl()));
+        assert!(!is_web_key_chord_claimed(&Key::PageUp));
+    }
+
+    /// A character passed as a key chord is the same claim as
+    /// [`claim_web_shortcut`].
+    #[test]
+    fn a_character_key_chord_is_a_shortcut_claim() {
+        claim_web_key_chord(Key::Char('K'));
+        assert!(is_web_shortcut_claimed('k'));
+        assert!(is_web_key_chord_claimed(&Key::Char('k')));
+        assert!(should_prevent_default(&Key::Char('k'), ctrl()));
+        release_web_key_chord(&Key::Char('k'));
+        assert!(!is_web_shortcut_claimed('k'));
     }
 }

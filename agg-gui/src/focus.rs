@@ -32,6 +32,12 @@
 //! [`request_focus`] for the same `id`. When a blur and a focus request are
 //! both pending, the blur is applied first.
 //!
+//! [`request_focus_traversal`] moves focus to the next (or previous)
+//! focusable widget as Tab does, on the next `layout`: for an app key that
+//! moves focus between areas (F6) from a handler that cannot reach the `App`.
+//! It is applied after any blur and focus request, so it moves on from where
+//! those leave focus.
+//!
 //! [`FocusStamp`] is the `App`'s record, kept in each widget's
 //! [`WidgetBase`](crate::layout_props::WidgetBase), of which widget it last
 //! told it has focus (see `widget/app/focus_change.rs`).
@@ -46,6 +52,7 @@ std::thread_local! {
     static PENDING_FOCUS: Cell<Option<FocusId>> = const { Cell::new(None) };
     static PENDING_BLUR: Cell<Option<BlurRequest>> = const { Cell::new(None) };
     static LAST_FOCUS_STAMP: Cell<u64> = const { Cell::new(0) };
+    static PENDING_TRAVERSAL: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// Marks the widget the [`App`](crate::widget::App) last sent `FocusGained`.
@@ -161,4 +168,21 @@ pub fn take_blur_request() -> Option<BlurRequest> {
 /// Discard any pending blur request without acting on it.
 pub fn clear_blur_request() {
     PENDING_BLUR.with(|c| c.set(None));
+}
+
+/// Request that keyboard focus move to the next focusable widget (`forward`)
+/// or the previous one on the next frame, in the order Tab and Shift+Tab
+/// traverse, wrapping at the ends; with nothing focused it lands on the first
+/// (or last). Shows the focus ring, as a key traversal does. Safe to call from
+/// a key handler (the app's global key handler binding F6, say). The latest
+/// request wins. Wakes the host loop.
+pub fn request_focus_traversal(forward: bool) {
+    PENDING_TRAVERSAL.with(|c| c.set(Some(forward)));
+    crate::animation::request_draw();
+}
+
+/// Read-and-clear the pending traversal request (`Some(forward)`). Called by
+/// the `App` once per `layout`, after [`take_focus_request`].
+pub fn take_focus_traversal_request() -> Option<bool> {
+    PENDING_TRAVERSAL.with(|c| c.replace(None))
 }

@@ -136,7 +136,11 @@ impl RichMarkdownEditWidget {
 
     fn key_down(&mut self, key: &Key, modifiers: crate::event::Modifiers) -> EventResult {
         let page = (self.bounds.height - 16.0).max(20.0);
+        // Ctrl/Cmd+PageUp / PageDown are the app's (a tabbed app switches
+        // documents with them): they neither scroll nor reach the editor's keys.
+        let app_chord = modifiers.ctrl || modifiers.meta;
         let page_step = match key {
+            Key::PageUp | Key::PageDown if app_chord => return EventResult::Ignored,
             Key::PageUp => Some(-page),
             Key::PageDown => Some(page),
             _ => None,

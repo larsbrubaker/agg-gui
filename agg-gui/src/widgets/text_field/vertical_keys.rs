@@ -5,7 +5,10 @@
 //! Mirrors agg-sharp `InternalTextEditWidget.OnKeyDown`: the edit widget
 //! handles Up, Down, PageUp, PageDown and Space itself, read-only or not, so
 //! none of them escape to the app's shortcuts while a text box has the
-//! keyboard. In a single-line field the line above / below is the same line,
+//! keyboard. Ctrl/Cmd+PageUp and Ctrl/Cmd+PageDown are the exception: they
+//! are the app's (a tabbed app switches documents with them), and every text
+//! widget in agg-gui leaves them unconsumed (`tests/ctrl_page_keys.rs`).
+//! In a single-line field the line above / below is the same line,
 //! so `GotoLineAbove` / `GotoLineBelow` leave the caret where it is; an
 //! unshifted press only ends the selection (Up / Down collapse it to its
 //! start / end, as C#'s `turnOffSelection` does before moving). Command+Up /
@@ -114,7 +117,9 @@ impl TextField {
                 self.ensure_cursor_visible();
                 Some(EventResult::Consumed)
             }
-            Key::PageUp | Key::PageDown => {
+            // Ctrl/Cmd+PageUp / PageDown are the app's (a tabbed app switches
+            // documents with them): `None` here, and the main match ignores them.
+            Key::PageUp | Key::PageDown if !(mods.ctrl || mods.meta) => {
                 // One line only, so a page is the same line: the caret stays.
                 self.flush_pending();
                 if ends_selection {
