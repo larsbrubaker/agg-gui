@@ -19,6 +19,7 @@ use super::*;
 use crate::event::MouseButton;
 use crate::icon_font::XMARK;
 use crate::tests::paint_recorder::PaintRecorder;
+use crate::text::measure_text_metrics;
 use crate::widget::App;
 use crate::widgets::menu::MenuItem;
 use crate::widgets::FlexColumn;
@@ -41,20 +42,32 @@ impl Model {
     fn apply(&self, event: &DocumentTabsEvent) {
         let mut tabs = self.tabs.borrow_mut();
         match *event {
-            DocumentTabsEvent::Activate(i) => {
+            DocumentTabsEvent::Activate { index: i, .. } => {
                 for (j, t) in tabs.iter_mut().enumerate() {
                     t.active = i == j;
                 }
             }
-            DocumentTabsEvent::Close(i) if i < tabs.len() => {
+            DocumentTabsEvent::Close { index: i, .. } if i < tabs.len() => {
                 tabs.remove(i);
             }
-            DocumentTabsEvent::Reorder { from, to } if from < tabs.len() && to < tabs.len() => {
+            DocumentTabsEvent::Reorder { from, to, .. } if from < tabs.len() && to < tabs.len() => {
                 let tab = tabs.remove(from);
                 tabs.insert(to, tab);
             }
             _ => {}
         }
+    }
+
+    /// Make tab `index` the active one, as the app would on its own.
+    pub(super) fn activate(&self, index: usize) {
+        for (j, t) in self.tabs.borrow_mut().iter_mut().enumerate() {
+            t.active = index == j;
+        }
+    }
+
+    /// Remove the tab with `id`, as the app would on its own (no event).
+    pub(super) fn remove(&self, id: u64) {
+        self.tabs.borrow_mut().retain(|t| t.id != id);
     }
 
     /// The titles in the model's order.
@@ -67,7 +80,7 @@ impl Model {
             .borrow()
             .iter()
             .filter_map(|e| match *e {
-                DocumentTabsEvent::Reorder { from, to } => Some((from, to)),
+                DocumentTabsEvent::Reorder { from, to, .. } => Some((from, to)),
                 _ => None,
             })
             .collect()
@@ -201,18 +214,24 @@ fn hit_testing_finds_the_tab_and_its_close_button() {
 fn a_click_activates_the_tab() {
     let mut r = rig(&["A", "B", "C"]);
     click(&mut r, 2.0 * TAB_W + 20.0, MouseButton::Left);
-    assert_eq!(events(&r), vec![DocumentTabsEvent::Activate(2)]);
+    assert_eq!(
+        events(&r),
+        vec![DocumentTabsEvent::Activate { index: 2, id: 3 }]
+    );
 }
 
 #[test]
 fn the_close_button_and_a_middle_click_close() {
     let mut r = rig(&["A", "B", "C"]);
     click(&mut r, TAB_W + 75.0, MouseButton::Left);
-    assert_eq!(events(&r), vec![DocumentTabsEvent::Close(1)]);
+    assert_eq!(
+        events(&r),
+        vec![DocumentTabsEvent::Close { index: 1, id: 2 }]
+    );
     frame(&mut r);
     assert_eq!(r.model.order(), ["A", "C"]);
     click(&mut r, TAB_W + 20.0, MouseButton::Middle);
-    assert_eq!(events(&r)[1], DocumentTabsEvent::Close(1));
+    assert_eq!(events(&r)[1], DocumentTabsEvent::Close { index: 1, id: 3 });
     frame(&mut r);
     assert_eq!(r.model.order(), ["A"]);
 }
@@ -228,7 +247,10 @@ fn a_double_click_pins_the_tab() {
         .on_mouse_up(x, MID_Y, MouseButton::Left, Modifiers::default());
     assert_eq!(
         events(&r),
-        vec![DocumentTabsEvent::Activate(1), DocumentTabsEvent::Pin(1)]
+        vec![
+            DocumentTabsEvent::Activate { index: 1, id: 2 },
+            DocumentTabsEvent::Pin { index: 1, id: 2 }
+        ]
     );
 }
 
@@ -265,10 +287,10 @@ fn the_wheel_scrolls_an_overflowing_strip_sideways() {
 #[test]
 fn the_active_tab_scrolls_into_view() {
     let mut r = rig_with(&["A", "B", "C", "D", "E", "F", "G", "H"], 300.0, |s| s);
-    r.model.apply(&DocumentTabsEvent::Activate(7));
+    r.model.activate(7);
     frame(&mut r);
     assert_eq!(strip(&mut r.app).scroll_x(), 8.0 * TAB_W - 300.0);
-    r.model.apply(&DocumentTabsEvent::Activate(0));
+    r.model.activate(0);
     frame(&mut r);
     assert_eq!(strip(&mut r.app).scroll_x(), 0.0);
 }
@@ -362,4 +384,190 @@ fn without_a_menu_a_right_click_does_nothing() {
     click(&mut r, TAB_W + 20.0, MouseButton::Right);
     assert!(!strip(&mut r.app).has_active_modal());
     assert!(events(&r).is_empty());
+}
+
+#[test]
+fn after_a_close_the_hover_and_tooltip_follow_the_tab_now_under_the_pointer() {
+    let mut r = rig(&["A", "B", "C"]);
+    // B's ×: hovered, with B's tooltip.
+    r.app.on_mouse_move(TAB_W + 75.0, MID_Y);
+    assert_eq!(strip(&mut r.app).tooltip_text(), Some("/docs/B"));
+    click(&mut r, TAB_W + 75.0, MouseButton::Left);
+    // Layout alone (no paint) brings the hover up to date.
+    r.app.layout(r.view);
+    assert_eq!(r.model.order(), ["A", "C"]);
+    let s = strip(&mut r.app);
+    assert_eq!(s.hover, Some(1), "C slid under the pointer");
+    assert!(s.hover_close);
+    assert_eq!(s.tooltip_text(), Some("/docs/C"), "not B's stale tooltip");
+    assert_eq!(s.tooltip_key(), Some(4), "keyed by C's id");
+}
+
+#[test]
+fn closing_the_last_tab_under_the_pointer_leaves_no_hover() {
+    let mut r = rig(&["A", "B", "C"]);
+    click(&mut r, 2.0 * TAB_W + 75.0, MouseButton::Left);
+    frame(&mut r);
+    assert_eq!(r.model.order(), ["A", "B"]);
+    let s = strip(&mut r.app);
+    // x 255 is past the + button (180..212) now.
+    assert_eq!((s.hover, s.hover_plus), (None, false));
+    assert_eq!(s.tooltip_text(), None);
+    assert_eq!(s.tooltip_key(), None);
+}
+
+#[test]
+fn the_tooltip_follows_a_change_to_the_hovered_tab() {
+    let mut r = rig(&["A", "B"]);
+    r.app.on_mouse_move(TAB_W + 20.0, MID_Y);
+    frame(&mut r);
+    r.model.tabs.borrow_mut()[1].tooltip = "/docs/B (deleted on disk)".to_owned();
+    r.model.tabs.borrow_mut()[1].missing = true;
+    frame(&mut r);
+    assert_eq!(
+        strip(&mut r.app).tooltip_text(),
+        Some("/docs/B (deleted on disk)")
+    );
+}
+
+#[test]
+fn a_keyboard_move_scrolls_the_active_tab_into_view() {
+    let mut r = rig_with(&["A", "B", "C", "D", "E", "F", "G", "H"], 300.0, |s| s);
+    let chord = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Modifiers::default()
+    };
+    for _ in 0..3 {
+        r.app.on_key_down(Key::PageDown, chord);
+        frame(&mut r);
+    }
+    assert_eq!(r.model.order()[3], "A");
+    assert_eq!(strip(&mut r.app).scroll_x(), 4.0 * TAB_W - 300.0);
+}
+
+fn with_menu(s: DocumentTabs) -> DocumentTabs {
+    s.with_context_menu(|_, _| vec![MenuItem::action("Close", "close").into()])
+}
+
+#[test]
+fn the_menu_closes_when_its_tab_goes_away() {
+    let mut r = rig_with(&["A", "B", "C"], 600.0, with_menu);
+    click(&mut r, TAB_W + 20.0, MouseButton::Right);
+    frame(&mut r);
+    assert!(strip(&mut r.app).has_active_modal());
+    r.model.remove(2);
+    frame(&mut r);
+    assert!(!strip(&mut r.app).has_active_modal(), "B's menu closed");
+    assert!(events(&r).is_empty());
+}
+
+#[test]
+fn a_menu_action_for_a_tab_closed_meanwhile_is_dropped() {
+    let mut r = rig_with(&["A", "B", "C"], 600.0, with_menu);
+    click(&mut r, TAB_W + 20.0, MouseButton::Right);
+    frame(&mut r);
+    // B goes away with no layout before the choice.
+    r.model.remove(2);
+    r.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    r.app.on_key_down(Key::Enter, Modifiers::default());
+    assert!(events(&r).is_empty(), "{:?}", events(&r));
+    assert_eq!(r.model.order(), ["A", "C"], "no other tab was closed");
+}
+
+#[test]
+fn an_event_for_a_tab_that_moved_meanwhile_is_dropped() {
+    let mut r = rig(&["A", "B", "C"]);
+    // A goes away with no layout: index 1 is C now, not the B the user clicked.
+    r.model.remove(1);
+    click(&mut r, TAB_W + 75.0, MouseButton::Left);
+    assert!(events(&r).is_empty(), "{:?}", events(&r));
+    assert_eq!(r.model.order(), ["B", "C"]);
+}
+
+#[test]
+fn a_preview_title_is_elided_to_fit_with_its_slant() {
+    let long = "a_very_long_file_name_that_cannot_possibly_fit_in_one_tab.rs";
+    let italic = font().variant_with_faux_style(true, false);
+    let room = MAX_TAB_WIDTH - PAD_X - GAP_BEFORE_CLOSE * 2.0 - CLOSE;
+    // Over a range of sizes, so some leave less slack after the "…" than
+    // the slant needs.
+    for step in 0..24 {
+        let size = 10.0 + step as f64 * 0.25;
+        let mut r = rig_with(&[long], 600.0, |s| s.with_font_size(size));
+        r.model.tabs.borrow_mut()[0].preview = true;
+        frame(&mut r);
+        let shown = strip(&mut r.app).titles()[0].clone();
+        let slant = crate::text::FAUX_ITALIC_SHEAR * size;
+        let drawn = measure_text_metrics(&italic, &shown, size).width + slant;
+        assert!(drawn <= room, "size {size}: {shown}: {drawn} > {room}");
+    }
+}
+
+#[test]
+fn tabs_scrolled_out_of_sight_are_not_painted() {
+    let mut r = rig_with(&["A", "B", "C", "D", "E", "F", "G", "H"], 300.0, |s| s);
+    let drawn: Vec<String> = frame(&mut r).texts.into_iter().map(|t| t.0).collect();
+    // D spans 270..360: partly in view.
+    for seen in ["A", "B", "C", "D"] {
+        assert!(drawn.iter().any(|t| t == seen), "{seen} painted: {drawn:?}");
+    }
+    for hidden in ["E", "F", "G", "H"] {
+        assert!(
+            !drawn.iter().any(|t| t == hidden),
+            "{hidden} skipped: {drawn:?}"
+        );
+    }
+}
+
+/// Per-frame cost of the strip with 30 tabs while one is dragged, rendered
+/// into a real framebuffer. A measurement, not a check: run it in release
+/// with `cargo test -p agg-gui --release --lib frame_cost -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn frame_cost_with_thirty_tabs_while_dragging() {
+    let titles: Vec<String> = (0..30)
+        .map(|i| match i % 3 {
+            0 => format!("mod_{i}.rs"),
+            1 => format!("a_much_longer_source_file_name_number_{i}_that_elides.rs"),
+            _ => format!("Cargo.toml — crate-{i}"),
+        })
+        .collect();
+    let names: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let width = 1600.0;
+    let mut r = rig_with(&names, width, |s| s);
+    let y = MID_Y;
+    r.app.on_mouse_move(300.0, y);
+    r.app
+        .on_mouse_down(300.0, y, MouseButton::Left, Modifiers::default());
+    r.app.on_mouse_move(320.0, y);
+    assert!(strip(&mut r.app).is_dragging());
+    let mut fb = crate::framebuffer::Framebuffer::new(width as u32, 32);
+    let frames = 300;
+    let (mut layout_t, mut paint_t) = (Duration::ZERO, Duration::ZERO);
+    for i in 0..frames {
+        crate::clock::advance(FRAME);
+        // The pointer wanders over the middle of the strip, so tabs keep sliding.
+        let x = 600.0 + 400.0 * ((i as f64) * 0.05).sin();
+        r.app.on_mouse_move(x, y);
+        let s = strip(&mut r.app);
+        let t0 = std::time::Instant::now();
+        s.layout(Size::new(width, 100.0));
+        let t1 = std::time::Instant::now();
+        {
+            let mut ctx = crate::GfxCtx::new(&mut fb);
+            s.paint(&mut ctx);
+        }
+        let t2 = std::time::Instant::now();
+        layout_t += t1 - t0;
+        paint_t += t2 - t1;
+    }
+    let per = |d: Duration| d.as_secs_f64() * 1e3 / frames as f64;
+    println!(
+        "DocumentTabs, 30 tabs, dragging: layout {:.3} ms, paint {:.3} ms, total {:.3} ms per frame",
+        per(layout_t),
+        per(paint_t),
+        per(layout_t + paint_t)
+    );
 }

@@ -162,3 +162,79 @@ fn holding_the_drag_at_the_edge_scrolls_the_strip() {
         "dropped among the scrolled-in tabs: {reorders:?}"
     );
 }
+
+#[test]
+fn a_drop_after_the_tabs_changed_without_a_layout_is_cancelled_rather_than_misapplied() {
+    let mut r = rig(&["A", "B", "C", "D"]);
+    drag(&mut r, 20.0, 215.0);
+    assert!(strip(&mut r.app).is_dragging());
+    // A goes away and nothing lays out before the drop: index 0 is B now.
+    r.model.remove(1);
+    up(&mut r, 215.0);
+    assert!(r.model.reorders().is_empty(), "{:?}", r.model.reorders());
+    assert_eq!(r.model.order(), ["B", "C", "D"]);
+    for _ in 0..30 {
+        frame(&mut r);
+    }
+    assert_eq!(shown_x(&mut r, 0), 0.0);
+}
+
+#[test]
+fn another_tab_closing_mid_drag_keeps_the_drag_on_its_tab() {
+    let mut r = rig(&["A", "B", "C", "D"]);
+    // B grabbed 20 px in, its left edge carried to 270.
+    drag(&mut r, TAB_W + 20.0, 290.0);
+    r.model.remove(1);
+    frame(&mut r);
+    assert!(strip(&mut r.app).is_dragging());
+    up(&mut r, 290.0);
+    // B is index 0 now; its edge is held to the end of the run (180), slot 2.
+    assert_eq!(r.model.reorders(), vec![(0, 2)]);
+    let reorder = r.model.events.borrow().last().cloned();
+    assert_eq!(
+        reorder,
+        Some(DocumentTabsEvent::Reorder {
+            from: 0,
+            to: 2,
+            id: 2
+        })
+    );
+    frame(&mut r);
+    assert_eq!(r.model.order(), ["C", "D", "B"]);
+}
+
+#[test]
+fn the_dragged_tab_closing_mid_drag_ends_the_drag() {
+    let mut r = rig(&["A", "B", "C"]);
+    drag(&mut r, 20.0, 200.0);
+    r.model.remove(1);
+    frame(&mut r);
+    assert!(!strip(&mut r.app).is_dragging());
+    up(&mut r, 200.0);
+    assert!(r.model.reorders().is_empty());
+    assert_eq!(r.model.order(), ["B", "C"]);
+}
+
+#[test]
+fn a_close_mid_drag_that_shrinks_the_scroll_keeps_the_tab_under_the_pointer() {
+    let names = ["A", "B", "C", "D", "E", "F", "G", "H"];
+    let mut r = rig_with(&names, 300.0, |s| s);
+    r.app.on_mouse_move(100.0, MID_Y);
+    r.app.on_mouse_wheel(100.0, MID_Y, -100.0);
+    frame(&mut r);
+    let max = 8.0 * TAB_W + 32.0 - 300.0;
+    assert_eq!(strip(&mut r.app).scroll_x(), max);
+    // H (630..720 in content) is at 178..268 on screen; grab it 22 px in, move left.
+    drag(&mut r, 200.0, 150.0);
+    frame(&mut r);
+    assert_eq!(shown_x(&mut r, 7), 128.0);
+    for id in 1..=4 {
+        r.model.remove(id);
+    }
+    // One layout pass of the strip alone.
+    strip(&mut r.app).layout(Size::new(300.0, 100.0));
+    // E F G H: the scroll clamps to 392 - 300 = 92 and H stays under the pointer.
+    assert_eq!(strip(&mut r.app).scroll_x(), 92.0);
+    assert_eq!(shown_x(&mut r, 3), 128.0);
+    up(&mut r, 150.0);
+}

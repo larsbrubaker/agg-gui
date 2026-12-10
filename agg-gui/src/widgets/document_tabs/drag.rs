@@ -86,17 +86,18 @@ impl DocumentTabs {
         let Some((index, on_close)) = self.hit(pos) else {
             return EventResult::Ignored;
         };
+        let Some(id) = self.id_at(index) else {
+            return EventResult::Ignored;
+        };
         match button {
-            MouseButton::Left if on_close => self.emit(DocumentTabsEvent::Close(index)),
+            MouseButton::Left if on_close => self.emit(DocumentTabsEvent::Close { index, id }),
             MouseButton::Left => {
                 if crate::event::current_click_count() >= 2 {
-                    self.emit(DocumentTabsEvent::Pin(index));
+                    self.emit(DocumentTabsEvent::Pin { index, id });
                 } else {
-                    let id = self.tabs.get(index).map(|t| t.id);
-                    self.emit(DocumentTabsEvent::Activate(index));
+                    self.emit(DocumentTabsEvent::Activate { index, id });
                     // A finger's drag is a pan (the header), never a lift.
-                    if let (Some(id), false) = (id, crate::touch_emulation::last_press_was_touch())
-                    {
+                    if !crate::touch_emulation::last_press_was_touch() {
                         self.press = Some(Press {
                             id,
                             start_world: crate::widget::current_mouse_world().unwrap_or(pos),
@@ -111,7 +112,7 @@ impl DocumentTabs {
                 if crate::touch_emulation::touch_pan_travel().is_some() {
                     return EventResult::Ignored;
                 }
-                self.emit(DocumentTabsEvent::Close(index));
+                self.emit(DocumentTabsEvent::Close { index, id });
             }
             MouseButton::Right => {
                 if !self.open_menu(index, pos) {
@@ -151,7 +152,9 @@ impl DocumentTabs {
                 return EventResult::Consumed;
             }
             self.drop_tab();
-            self.update_hover(Some(pos));
+            // Hit-tested at the next layout, against the tabs as reordered.
+            self.pointer = Some(pos);
+            self.forget_hover();
             return EventResult::Consumed;
         }
         if button == MouseButton::Left && self.press.take().is_some() {
@@ -176,7 +179,7 @@ impl DocumentTabs {
             target: from,
             pointer_x: press.start_x - self.scroll_x,
         });
-        self.update_hover(None);
+        self.forget_hover();
     }
 
     /// The lifted tab follows the pointer at strip-local `pointer_x`.
@@ -208,7 +211,10 @@ impl DocumentTabs {
         self.drag = Some(d);
     }
 
-    /// Drop the lifted tab in its landing slot.
+    /// Drop the lifted tab in its landing slot. `emit` sends the reorder
+    /// only if the provider still has the dragged tab at `from`: tabs that
+    /// changed with no layout since cancel the drop rather than move another
+    /// tab, and the lifted one slides home.
     fn drop_tab(&mut self) {
         let Some(d) = self.drag.take() else {
             return;
@@ -220,6 +226,7 @@ impl DocumentTabs {
             self.emit(DocumentTabsEvent::Reorder {
                 from: d.from,
                 to: d.target,
+                id: d.id,
             });
         }
     }
@@ -341,7 +348,12 @@ impl DocumentTabs {
         if !command || !modifiers.shift || modifiers.alt || self.drag.is_some() {
             return EventResult::Ignored;
         }
-        let Some(from) = self.tabs.iter().position(|t| t.active) else {
+        let Some((from, id)) = self
+            .tabs
+            .iter()
+            .position(|t| t.active)
+            .map(|i| (i, self.tabs[i].id))
+        else {
             return EventResult::Ignored;
         };
         let to = match key {
@@ -350,7 +362,7 @@ impl DocumentTabs {
             _ => return EventResult::Ignored,
         };
         self.settling = true;
-        self.emit(DocumentTabsEvent::Reorder { from, to });
+        self.emit(DocumentTabsEvent::Reorder { from, to, id });
         EventResult::Consumed
     }
 }

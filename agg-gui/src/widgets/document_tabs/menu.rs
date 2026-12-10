@@ -27,6 +27,11 @@ pub(super) struct TabMenu {
 }
 
 impl TabMenu {
+    /// The id of the tab the menu is for.
+    pub(super) fn tab_id(&self) -> u64 {
+        self.id
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.menu.is_open()
     }
@@ -58,7 +63,7 @@ impl DocumentTabs {
         let mut menu = PopupMenu::new(entries);
         menu.open_at_local(pos);
         self.menu = Some(TabMenu { menu, id: tab.id });
-        self.update_hover(None);
+        self.forget_hover();
         crate::animation::request_draw();
         true
     }
@@ -100,7 +105,8 @@ impl DocumentTabs {
         }
     }
 
-    fn close_menu(&mut self) {
+    /// Close the menu (its tab went away, or it finished).
+    pub(super) fn close_menu(&mut self) {
         self.menu = None;
         crate::animation::request_draw();
     }

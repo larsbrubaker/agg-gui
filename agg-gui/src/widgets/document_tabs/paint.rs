@@ -33,7 +33,11 @@ impl DocumentTabs {
         ctx.clip_rect(0.0, 0.0, w, h);
         let lifted = self.drag.map(|d| d.from);
         for i in 0..self.slots.len() {
-            if Some(i) != lifted {
+            // Tabs scrolled out of sight cost nothing.
+            let seen = self
+                .tab_rect(i)
+                .is_some_and(|r| r.x + r.width > 0.0 && r.x < w);
+            if seen && Some(i) != lifted {
                 self.paint_tab(ctx, &v, i, false);
             }
         }

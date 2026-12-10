@@ -22,9 +22,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   per open file). It is model-agnostic: the app passes a closure returning its tabs
   (`DocumentTab`: a stable id, title, tooltip and the flags active, dirty, preview and missing),
   read every layout and paint, and a handler that receives `DocumentTabsEvent`s (`Activate`,
-  `Close`, `Pin` on a double click, `Reorder { from, to }`, `New` from the + button, and
+  `Close`, `Pin` on a double click, `Reorder { from, to, id }`, `New` from the + button, and
   `MenuAction` from the context menu whose entries the app supplies through
-  `with_context_menu`). Titles elide to fit 90–240 px tabs; unsaved tabs show a dot that turns
+  `with_context_menu`). Each event carries its tab's id with its index, and one whose index no
+  longer holds that id when it is sent (the tabs changed since the last layout) is dropped. Titles elide to fit 90–240 px tabs; unsaved tabs show a dot that turns
   into × on hover; preview tabs are faux italic, missing files struck through. A tab dragged
   past the threshold slides its neighbours aside, scrolls the strip at its edges, and Escape
   cancels; Ctrl+Shift+PageUp / PageDown (Cmd on macOS) moves the active tab when the focused

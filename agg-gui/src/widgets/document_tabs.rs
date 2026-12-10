@@ -8,8 +8,17 @@
 //! every layout and paint, so the strip always shows the app's live state;
 //! what the user does comes back as a [`DocumentTabsEvent`] to the app's
 //! handler, which changes its model (the strip never reorders or closes
-//! anything itself). Unrelated to [`TabView`](crate::widgets::TabView), a
-//! container that owns its pages.
+//! anything itself). Every event names its tab by id as well as by index,
+//! and the strip reads the provider once more just before sending one: an
+//! event whose index no longer holds that id (the tabs changed since the
+//! last layout) is dropped, so it never lands on a different tab. Unrelated
+//! to [`TabView`](crate::widgets::TabView), a container that owns its pages.
+//!
+//! Laying out (`document_tabs/layout.rs`) sizes the tabs, keeps the scroll in
+//! range and the active tab in view, and brings the drag, the menu (closed
+//! when its tab goes away) and the hover up to date. The hover
+//! (`document_tabs/hover.rs`) is the last pointer position hit-tested again
+//! at every layout, so it and the tooltip follow the tabs as they move.
 //!
 //! # Look
 //!
@@ -19,11 +28,13 @@
 //! - The active tab takes the document surface's colour
 //!   ([`document_surface`]) with a 2 px accent line on top; a hovered tab is
 //!   tinted.
-//! - A preview tab's title is faux italic and dimmed; a missing file's title
-//!   is struck through.
+//! - A preview tab's title is faux italic and dimmed, measured with the
+//!   slant's overhang so the elided title fits; a missing file's title is
+//!   struck through.
 //! - The close × shows on the active and the hovered tab; a dirty tab shows a
 //!   dot there instead, which turns into the × while the tab is hovered.
 //! - A + button after the last tab asks for a new tab.
+//! - Only the tabs in view are painted.
 //! - Colours come from the theme's [`Visuals`]; icons
 //!   are Font Awesome 4.7 code points drawn through the font's fallback
 //!   chain, so pass a font built with
@@ -41,9 +52,11 @@
 //!   open the slot it would land in, the slot whose left edge is nearest the
 //!   lifted tab's. The slot maths and the slide ease are
 //!   [`ReorderList`](crate::widgets::ReorderList)'s, shared through
-//!   `reorder_slots.rs`. Release in a new slot sends `Reorder { from, to }`
-//!   (remove at `from`, insert at `to`); Escape or a lost pointer capture
-//!   puts the tab back. Holding the pointer within the edge zone of the
+//!   `reorder_slots.rs`. Release in a new slot sends `Reorder { from, to, id }`
+//!   (remove at `from`, insert at `to`); Escape, a lost pointer capture, or
+//!   the dragged tab going away puts the tab back, and a drop whose tab is
+//!   no longer at `from` is cancelled. Another tab closing mid-drag keeps the
+//!   drag on its tab. Holding the pointer within the edge zone of the
 //!   strip while dragging scrolls the strip toward that edge
 //!   ([`edge_speed`](crate::widgets::scroll_view::edge_scroll), the same
 //!   ramp a `ScrollView` uses), and the landing slot follows. A finger press
@@ -55,7 +68,8 @@
 //!   widget leaves them alone (`Widget::on_unconsumed_key`); an editor that
 //!   eats them should forward them, or the app can bind them itself.
 //! - The wheel (either axis) scrolls the strip sideways when the tabs do not
-//!   fit, and the active tab is scrolled into view whenever it changes.
+//!   fit, and the active tab is scrolled into view whenever it changes or
+//!   moves (a keyboard move, a close beside it).
 //!
 //! # Context menu (`document_tabs/menu.rs`)
 //!
@@ -64,7 +78,9 @@
 //! [`PopupMenu`](crate::widgets::PopupMenu) at the click point (modal while
 //! open, painted as its global overlay) and sends the chosen action as
 //! `MenuAction`, naming the tab by id and by its index at that moment, so an
-//! action lands on the right document even if the tabs changed meanwhile.
+//! action lands on the right document even if the tabs changed meanwhile;
+//! the menu closes when its tab goes away, and an action for a tab already
+//! gone is dropped.
 
 use std::sync::Arc;
 
@@ -75,12 +91,14 @@ use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
-use crate::text::{measure_text_metrics, Font};
+use crate::text::Font;
 use crate::theme::Visuals;
 use crate::widget::Widget;
 use crate::widgets::menu::MenuEntry;
 
 mod drag;
+mod hover;
+mod layout;
 mod menu;
 mod paint;
 
@@ -147,18 +165,22 @@ impl DocumentTab {
     }
 }
 
-/// What the user asked of the tabs. Indices are positions in the provider's
-/// list as of the last layout.
+/// What the user asked of the tabs. Each names its tab by id and by its
+/// index in the provider's list; the strip reads the provider again just
+/// before sending and drops an event whose index no longer holds that id
+/// (the tabs changed since the last layout), so an event never lands on a
+/// different tab. An app may act on either.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DocumentTabsEvent {
     /// Show this tab's document (a press on the tab).
-    Activate(usize),
+    Activate { index: usize, id: u64 },
     /// Close this tab (its ×, or a middle click).
-    Close(usize),
+    Close { index: usize, id: u64 },
     /// Keep this tab open: a double click (turns a preview tab permanent).
-    Pin(usize),
-    /// Move the tab at `from` so it ends up at `to` (remove, then insert).
-    Reorder { from: usize, to: usize },
+    Pin { index: usize, id: u64 },
+    /// Move tab `id`, now at `from`, so it ends up at `to` (remove, then
+    /// insert).
+    Reorder { from: usize, to: usize, id: u64 },
     /// The + button.
     New,
     /// A context-menu entry was chosen for tab `id`, now at `index`.
@@ -167,6 +189,20 @@ pub enum DocumentTabsEvent {
         id: u64,
         action: String,
     },
+}
+
+impl DocumentTabsEvent {
+    /// The tab the event is about, `(index, id)`; `None` for `New`.
+    pub fn tab(&self) -> Option<(usize, u64)> {
+        match *self {
+            Self::Activate { index, id }
+            | Self::Close { index, id }
+            | Self::Pin { index, id }
+            | Self::MenuAction { index, id, .. } => Some((index, id)),
+            Self::Reorder { from, id, .. } => Some((from, id)),
+            Self::New => None,
+        }
+    }
 }
 
 type TabsProvider = Box<dyn Fn() -> Vec<DocumentTab>>;
@@ -207,10 +243,15 @@ pub struct DocumentTabs {
     tabs_w: f64,
     content_w: f64,
     scroll_x: f64,
+    /// The last pointer position over the strip (strip-local), hit-tested
+    /// again at every layout so the hover follows the tabs as they change.
+    pointer: Option<Point>,
     hover: Option<usize>,
     hover_close: bool,
     hover_plus: bool,
-    last_active: Option<u64>,
+    /// The active tab's id and index as of the last layout: it is scrolled
+    /// into view when either changes (activated, moved, or shifted by a close).
+    last_active: Option<(u64, usize)>,
     tooltip: Option<String>,
     menu: Option<menu::TabMenu>,
 
@@ -251,6 +292,7 @@ impl DocumentTabs {
             tabs_w: 0.0,
             content_w: 0.0,
             scroll_x: 0.0,
+            pointer: None,
             hover: None,
             hover_close: false,
             hover_plus: false,
@@ -352,10 +394,30 @@ impl DocumentTabs {
         Rect::new(self.tabs_w - self.scroll_x, 0.0, PLUS_W, self.bounds.height)
     }
 
+    /// Send `event` to the app if its tab is still where the strip saw it
+    /// (see [`DocumentTabsEvent`]); the hover is re-hit-tested at the next
+    /// layout, against the tabs as they are then.
     fn emit(&mut self, event: DocumentTabsEvent) {
-        (self.handler)(event);
         crate::animation::request_layout();
         crate::animation::request_draw();
+        if let Some((index, id)) = event.tab() {
+            let fresh = (self.provider)();
+            let in_place = fresh.get(index).is_some_and(|t| t.id == id);
+            let lands = match event {
+                DocumentTabsEvent::Reorder { to, .. } => to < fresh.len(),
+                _ => true,
+            };
+            if !in_place || !lands {
+                return;
+            }
+        }
+        self.forget_hover();
+        (self.handler)(event);
+    }
+
+    /// The id of tab `index` as of the last layout.
+    fn id_at(&self, index: usize) -> Option<u64> {
+        self.tabs.get(index).map(|t| t.id)
     }
 
     fn max_scroll(&self) -> f64 {
@@ -366,117 +428,6 @@ impl DocumentTabs {
         let x = x.clamp(0.0, self.max_scroll());
         if (x - self.scroll_x).abs() > f64::EPSILON {
             self.scroll_x = x;
-            crate::animation::request_draw();
-        }
-    }
-
-    fn measure(&self, text: &str) -> f64 {
-        measure_text_metrics(&self.font, text, self.font_size).width
-    }
-
-    /// Lay the tabs out from the provider's current list, carrying each
-    /// tab's shown position across by id so a reordered tab slides.
-    fn rebuild_slots(&mut self) {
-        let old: Vec<(u64, f64)> = self
-            .tabs
-            .iter()
-            .zip(&self.slots)
-            .map(|(t, s)| (t.id, s.shown_x))
-            .collect();
-        self.tabs = (self.provider)();
-        let text_room_max = MAX_TAB_WIDTH - PAD_X - GAP_BEFORE_CLOSE * 2.0 - CLOSE;
-        let mut x = 0.0;
-        let mut slots = Vec::with_capacity(self.tabs.len());
-        for tab in &self.tabs {
-            let text_w = self.measure(&tab.title).min(text_room_max);
-            let w = (PAD_X + text_w + GAP_BEFORE_CLOSE * 2.0 + CLOSE)
-                .clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH);
-            let room = w - PAD_X - GAP_BEFORE_CLOSE * 2.0 - CLOSE;
-            let shown_x = old
-                .iter()
-                .find(|(id, _)| *id == tab.id)
-                .map_or(x, |&(_, sx)| sx);
-            slots.push(Slot {
-                x,
-                w,
-                shown_x,
-                title: elide(&self.font, self.font_size, &tab.title, room),
-            });
-            x += w;
-        }
-        self.slots = slots;
-        self.tabs_w = x;
-        self.content_w = x + if self.new_button { PLUS_W } else { 0.0 };
-        self.refit_drag();
-        let active = self.tabs.iter().find(|t| t.active).map(|t| t.id);
-        if active != self.last_active {
-            self.last_active = active;
-            if let Some(slot) = active
-                .and_then(|id| self.tabs.iter().position(|t| t.id == id))
-                .and_then(|i| self.slots.get(i))
-            {
-                let (left, right) = (slot.x, slot.x + slot.w);
-                if left < self.scroll_x {
-                    self.scroll_x = left;
-                } else if right > self.scroll_x + self.bounds.width && self.bounds.width > 0.0 {
-                    self.scroll_x = right - self.bounds.width;
-                }
-            }
-        }
-        self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll());
-    }
-
-    /// Refresh the flags (dirty, active, …) from the provider at paint time
-    /// when the tabs themselves are unchanged; a changed list waits for the
-    /// next layout.
-    fn refresh_flags(&mut self) {
-        let fresh = (self.provider)();
-        let same = fresh.len() == self.tabs.len()
-            && fresh
-                .iter()
-                .zip(&self.tabs)
-                .all(|(a, b)| a.id == b.id && a.title == b.title);
-        if same {
-            self.tabs = fresh;
-        } else {
-            crate::animation::request_layout();
-        }
-    }
-
-    /// The tab under `pos`, and whether `pos` is on its close button.
-    fn hit(&self, pos: Point) -> Option<(usize, bool)> {
-        (0..self.slots.len()).find_map(|i| {
-            let r = self.tab_rect(i)?;
-            if !contains(r, pos) || r.x + r.width <= 0.0 {
-                return None;
-            }
-            let on_close = self.close_rect(i).is_some_and(|c| contains(c, pos));
-            Some((i, on_close))
-        })
-    }
-
-    fn update_hover(&mut self, pos: Option<Point>) {
-        let pos = pos.filter(|_| self.drag.is_none());
-        let (hover, hover_close) = match pos.and_then(|p| self.hit(p)) {
-            Some((i, c)) => (Some(i), c),
-            None => (None, false),
-        };
-        let hover_plus = self.new_button && pos.is_some_and(|p| contains(self.plus_rect(), p));
-        if hover != self.hover || hover_close != self.hover_close || hover_plus != self.hover_plus {
-            self.hover = hover;
-            self.hover_close = hover_close;
-            self.hover_plus = hover_plus;
-            self.tooltip = match (hover, hover_plus) {
-                (Some(i), _) => self.tabs.get(i).map(|t| {
-                    if t.tooltip.is_empty() {
-                        t.title.clone()
-                    } else {
-                        t.tooltip.clone()
-                    }
-                }),
-                (None, true) => Some(self.new_tab_tooltip.clone()),
-                _ => None,
-            };
             crate::animation::request_draw();
         }
     }
@@ -504,24 +455,6 @@ pub fn document_surface(v: &Visuals) -> Color {
     } else {
         v.widget_bg
     }
-}
-
-/// `text` cut to fit `width` at `size`, ending in "…" when cut (one
-/// character at a time, so it keeps as much as fits).
-fn elide(font: &Font, size: f64, text: &str, width: f64) -> String {
-    let measure = |s: &str| measure_text_metrics(font, s, size).width;
-    if measure(text) <= width {
-        return text.to_owned();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    while !chars.is_empty() {
-        chars.pop();
-        let candidate: String = chars.iter().collect::<String>() + "…";
-        if measure(&candidate) <= width {
-            return candidate;
-        }
-    }
-    String::new()
 }
 
 /// Whether `p` falls inside `r` (edges included).
@@ -613,9 +546,11 @@ impl Widget for DocumentTabs {
     }
 
     fn tooltip_key(&self) -> Option<u64> {
-        match (self.hover, self.hover_plus) {
-            (Some(i), _) => Some(i as u64 + 1),
-            (None, true) => Some(u64::MAX),
+        match (self.hover.and_then(|i| self.id_at(i)), self.hover_plus) {
+            // Keyed by the tab's id, so a tooltip never carries over to
+            // another tab that slid under the pointer.
+            (Some(id), _) => Some(id.wrapping_add(1)),
+            (None, true) => Some(0),
             _ => None,
         }
     }

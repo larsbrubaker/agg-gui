@@ -61,14 +61,14 @@ impl Docs {
     fn apply(&self, event: DocumentTabsEvent) {
         let mut tabs = self.tabs.borrow_mut();
         match event {
-            DocumentTabsEvent::Activate(i) => Docs::activate(&mut tabs, i),
-            DocumentTabsEvent::Close(i) => Docs::close(&mut tabs, i),
-            DocumentTabsEvent::Pin(i) => {
-                if let Some(t) = tabs.get_mut(i) {
+            DocumentTabsEvent::Activate { index, .. } => Docs::activate(&mut tabs, index),
+            DocumentTabsEvent::Close { index, .. } => Docs::close(&mut tabs, index),
+            DocumentTabsEvent::Pin { index, .. } => {
+                if let Some(t) = tabs.get_mut(index) {
                     t.preview = false;
                 }
             }
-            DocumentTabsEvent::Reorder { from, to } => {
+            DocumentTabsEvent::Reorder { from, to, .. } => {
                 if from < tabs.len() && to < tabs.len() {
                     let t = tabs.remove(from);
                     tabs.insert(to, t);
