@@ -31,7 +31,9 @@
 //!   list), paints above the others on a shadow, and the others slide out of
 //!   its way to open the slot it would land in, the slot whose top is nearest
 //!   the lifted row's top. Rows slide with an exponential ease timed on the UI
-//!   clock, stepped each layout ([`SLIDE_TIME_CONSTANT`]).
+//!   clock, stepped each layout ([`SLIDE_TIME_CONSTANT`]). The slot maths
+//!   and the ease live in `reorder_slots.rs`, shared with the horizontal
+//!   [`DocumentTabs`](crate::widgets::DocumentTabs).
 //! - **Release** in a new slot reorders the list's own children (so a caller
 //!   that does not rebuild shows the new order) and calls
 //!   [`ReorderList::on_reorder`] with `(from, to)`: remove the row at `from`,
@@ -62,6 +64,10 @@ use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
 use crate::widget::Widget;
+use crate::widgets::reorder_slots::{
+    ease_toward, landing_index, slide_fraction, starts_with_gap_at, FIRST_SLIDE_SECS,
+    MAX_SLIDE_SECS,
+};
 
 mod drag;
 mod row;
@@ -82,13 +88,6 @@ pub const DEFAULT_REORDER_GAP: f64 = 8.0;
 /// Time constant (seconds) of the rows' slide toward their slots: each
 /// layout closes `1 - e^(-dt / τ)` of the remaining distance.
 pub const SLIDE_TIME_CONSTANT: f64 = 0.05;
-
-/// Distance (px) under which a sliding row snaps to its slot.
-const SNAP_DISTANCE: f64 = 0.5;
-
-/// The step assumed for a slide's first layout, which has no previous
-/// layout to time from.
-const FIRST_SLIDE_SECS: f64 = 1.0 / 60.0;
 
 /// A press that may still become a drag (or a tap).
 #[derive(Clone, Copy, Debug)]
@@ -272,7 +271,7 @@ impl ReorderList {
     /// is its slot).
     fn target_tops(&self) -> Vec<f64> {
         match self.drag {
-            Some(d) => tops_with_gap_at(&self.heights, self.gap, d.from, d.target),
+            Some(d) => starts_with_gap_at(&self.heights, self.gap, d.from, d.target),
             None => self.tops.clone(),
         }
     }
@@ -297,10 +296,13 @@ impl ReorderList {
         let dt = match (animating, self.last_slide) {
             (false, _) => 0.0,
             (true, None) => FIRST_SLIDE_SECS,
-            (true, Some(t)) => now.saturating_duration_since(t).as_secs_f64().min(0.1),
+            (true, Some(t)) => now
+                .saturating_duration_since(t)
+                .as_secs_f64()
+                .min(MAX_SLIDE_SECS),
         };
         self.last_slide = animating.then_some(now);
-        let k = 1.0 - (-dt / SLIDE_TIME_CONSTANT).exp();
+        let k = slide_fraction(dt, SLIDE_TIME_CONSTANT);
         let lifted = self.drag.map(|d| (d.from, d.lifted_top));
         let mut moving = false;
         for (i, &target) in targets.iter().enumerate() {
@@ -308,13 +310,9 @@ impl ReorderList {
             let top = match (lifted, shown) {
                 (Some((from, top)), _) if from == i => top,
                 (_, Some(shown)) if animating => {
-                    let next = shown + (target - shown) * k;
-                    if (target - next).abs() < SNAP_DISTANCE {
-                        target
-                    } else {
-                        moving = true;
-                        next
-                    }
+                    let (next, on_its_way) = ease_toward(shown, target, k);
+                    moving |= on_its_way;
+                    next
                 }
                 _ => target,
             };
@@ -448,56 +446,6 @@ impl Widget for ReorderList {
             ("dragging", self.drag.is_some().to_string()),
         ]
     }
-}
-
-/// The landing index for a row of `heights[from]` lifted to `lifted_top`:
-/// the slot, among the other rows in order, whose top is nearest it.
-fn landing_index(heights: &[f64], gap: f64, from: usize, lifted_top: f64) -> usize {
-    let mut best = 0;
-    let mut best_distance = f64::INFINITY;
-    let mut slot_top = 0.0;
-    let others = heights
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| i != from)
-        .map(|(_, &h)| h);
-    let mut slot = 0;
-    for h in others.map(Some).chain(std::iter::once(None)) {
-        let distance = (slot_top - lifted_top).abs();
-        if distance < best_distance {
-            best_distance = distance;
-            best = slot;
-        }
-        if let Some(h) = h {
-            slot_top += h + gap;
-            slot += 1;
-        }
-    }
-    best
-}
-
-/// The tops (down from the list's top, indexed like `heights`) of every row
-/// when row `from` moves to index `target`; `from`'s entry is its slot.
-fn tops_with_gap_at(heights: &[f64], gap: f64, from: usize, target: usize) -> Vec<f64> {
-    let mut tops = vec![0.0; heights.len()];
-    let mut cursor = 0.0;
-    let mut slot = 0;
-    for (i, &h) in heights.iter().enumerate() {
-        if i == from {
-            continue;
-        }
-        if slot == target {
-            tops[from] = cursor;
-            cursor += heights[from] + gap;
-        }
-        tops[i] = cursor;
-        cursor += h + gap;
-        slot += 1;
-    }
-    if slot == target && from < heights.len() {
-        tops[from] = cursor;
-    }
-    tops
 }
 
 #[cfg(test)]

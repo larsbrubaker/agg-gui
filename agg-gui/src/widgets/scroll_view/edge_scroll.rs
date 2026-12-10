@@ -241,7 +241,7 @@ impl ScrollView {
 /// `lo..hi`: positive toward `hi` when the pointer is in (or past) the band
 /// inside `hi`, negative toward `lo` likewise, zero in between. The bands
 /// never overlap, however small the viewport.
-fn edge_speed(pos: f64, lo: f64, hi: f64, request: EdgeScroll) -> f64 {
+pub(crate) fn edge_speed(pos: f64, lo: f64, hi: f64, request: EdgeScroll) -> f64 {
     let zone = request.zone.min((hi - lo) * 0.5);
     if zone <= 0.0 {
         return 0.0;

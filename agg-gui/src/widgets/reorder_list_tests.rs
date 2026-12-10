@@ -351,10 +351,10 @@ fn the_landing_slot_is_the_one_whose_top_is_nearest() {
 #[test]
 fn the_rows_open_a_gap_at_the_landing_slot() {
     let h = [40.0, 40.0, 40.0];
-    assert_eq!(tops_with_gap_at(&h, 10.0, 0, 0), vec![0.0, 50.0, 100.0]);
-    assert_eq!(tops_with_gap_at(&h, 10.0, 0, 2), vec![100.0, 0.0, 50.0]);
-    assert_eq!(tops_with_gap_at(&h, 10.0, 2, 0), vec![50.0, 100.0, 0.0]);
-    assert_eq!(tops_with_gap_at(&h, 10.0, 1, 2), vec![0.0, 100.0, 50.0]);
+    assert_eq!(starts_with_gap_at(&h, 10.0, 0, 0), vec![0.0, 50.0, 100.0]);
+    assert_eq!(starts_with_gap_at(&h, 10.0, 0, 2), vec![100.0, 0.0, 50.0]);
+    assert_eq!(starts_with_gap_at(&h, 10.0, 2, 0), vec![50.0, 100.0, 0.0]);
+    assert_eq!(starts_with_gap_at(&h, 10.0, 1, 2), vec![0.0, 100.0, 50.0]);
 }
 
 /// Rows named `names`, each with a focusable button at its right end.

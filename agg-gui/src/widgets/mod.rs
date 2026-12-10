@@ -62,6 +62,7 @@ pub mod radio_button;
 pub mod radio_group;
 pub mod rebuilder;
 pub mod reorder_list;
+pub(crate) mod reorder_slots;
 pub mod reserve_inset;
 pub mod resize;
 pub mod responsive_image_widget;
