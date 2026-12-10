@@ -6,7 +6,9 @@
 //! on-screen keyboard's word replacement, through `insert_str`) (and fire `on_change` — see
 //! `callbacks.rs` — and record one undo step each — see `undo.rs`), while `move_cursor_to`/`move_char`/`move_line` reposition
 //! the caret without touching the text. They are `pub(super)` so the sibling
-//! `widget_impl` and `scroll` modules can drive them.
+//! `widget_impl` and `scroll` modules can drive them. Every text-changing
+//! funnel returns without a change while the area is read-only
+//! (`read_only.rs`), whatever path reached it.
 
 use super::*;
 
@@ -16,6 +18,9 @@ impl TextArea {
     /// the edit is one undo step (`undo.rs`). The text filter judges it first
     /// and may refuse it or cut it short (`text_filter.rs`).
     pub(super) fn insert_str(&mut self, s: &str) {
+        if self.read_only {
+            return;
+        }
         let (normalized, _) = normalize_line_endings(s, 0);
         let Some(s) = self.text_filter_cut(normalized.as_str()) else {
             return;
@@ -40,6 +45,9 @@ impl TextArea {
     /// the supplied side.  `-1` = backspace, `+1` = delete, `0` = just
     /// collapse the selection (cut path).
     pub(super) fn delete(&mut self, dir: i32) {
+        if self.read_only {
+            return;
+        }
         self.begin_undoable_edit();
         let mut st = self.edit.borrow_mut();
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
@@ -86,6 +94,9 @@ impl TextArea {
     /// matching every mainstream editor; only when the selection is empty does
     /// the word-boundary deletion kick in.
     pub(super) fn delete_word(&mut self, dir: i32) {
+        if self.read_only {
+            return;
+        }
         self.begin_undoable_edit();
         let mut st = self.edit.borrow_mut();
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
@@ -135,6 +146,9 @@ impl TextArea {
     /// line to the caret. As in C#, deleting is "select back to there, then
     /// delete the selection", so an active selection is deleted instead.
     pub(super) fn delete_to_line_start(&mut self) {
+        if self.read_only {
+            return;
+        }
         let start = self.visual_line_start_at_cursor();
         {
             let mut st = self.edit.borrow_mut();
@@ -155,6 +169,9 @@ impl TextArea {
     /// line start does not move, so the fresh indent falls *inside* the
     /// selection (matching common code editors). Drives the multi-line Tab.
     pub(super) fn indent_selection(&mut self) {
+        if self.read_only {
+            return;
+        }
         if self.text_filter.is_some() {
             let st = self.edit.borrow();
             let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
@@ -198,6 +215,9 @@ impl TextArea {
     /// a position inside a removed run clamps to its line start. Drives
     /// Shift+Tab.
     pub(super) fn outdent_selection(&mut self) {
+        if self.read_only {
+            return;
+        }
         self.begin_undoable_edit();
         let mut st = self.edit.borrow_mut();
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
@@ -478,10 +498,11 @@ impl TextArea {
     /// Put `text` in place of the `bytes` bytes before a collapsed caret as
     /// one undo step ([`Widget::replace_before_caret`]): the word is
     /// selected and `text` inserted over it, and the step starts from where
-    /// the last edit left the caret. `false` (nothing changed) while disabled,
-    /// with a selection or composition, or when the filter refuses `text`.
+    /// the last edit left the caret. `false` (nothing changed) while disabled
+    /// or read-only, with a selection or composition, or when the filter
+    /// refuses `text`.
     pub(super) fn replace_before_caret_now(&mut self, bytes: usize, text: &str) -> bool {
-        if !self.enabled_now() || self.composition.is_some() {
+        if !self.enabled_now() || self.read_only || self.composition.is_some() {
             return false;
         }
         let (normalized, _) = normalize_line_endings(text, 0);

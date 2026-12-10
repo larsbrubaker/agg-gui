@@ -44,6 +44,9 @@
 //!   * an unwrapped mode ([`with_word_wrap`](TextArea::with_word_wrap)`(false)`,
 //!     `no_wrap.rs`, agg-sharp `TextEditWidget.WordWrap = false`): each line
 //!     stays whole and the area scrolls sideways to keep the caret in view.
+//!   * a read-only mode ([`with_read_only`](TextArea::with_read_only),
+//!     `read_only.rs`): focus, caret, selection, copy and scrolling without
+//!     edits, unlike a disabled area (`enabled.rs`), which takes no input.
 //!
 //!   * undo / redo (`undo.rs`, agg-sharp's `TextEditUndoHistory`): every
 //!     edit one step, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and Ctrl+Y, and
@@ -122,63 +125,6 @@ fn clipboard_set(text: &str) {
 }
 
 // ─── TextArea widget ─────────────────────────────────────────────────────────
-
-/// Snapshot of every input that affects the cached backbuffer bitmap
-/// (background + selection band + wrapped text). `layout` compares the current
-/// sig against the last one and drops the LCD/RGBA cache on any difference, so
-/// typing / selecting re-rasterise but an idle (blinking-only) frame just
-/// re-blits the cached pixels.
-///
-/// Deliberately excludes cursor-blink phase, the floating scrollbar, and the
-/// border — all paint in `paint_overlay` after the cache blit, so they never
-/// force a re-raster. While the band is active it also excludes the *raw*
-/// scroll offset: the widget rasters an over-scan band anchored in content
-/// space, so plain scrolling within the band only moves the blit offset. Only
-/// the band *anchor* and its margins are tracked then, so re-anchoring (offset
-/// left the band) still re-rasters exactly once. Without a band (content fits,
-/// or a frameless area) the raster is taken at the live offset, which the sig
-/// then tracks. Typography- and theme-driven invalidation (font
-/// swap, LCD/hinting toggle, dark/light flip) is handled by the framework via
-/// the epoch checks in `paint_subtree_backbuffered`, so this sig only tracks the
-/// widget's own state.
-#[derive(Clone, PartialEq)]
-struct TextAreaSig {
-    epoch: u64,
-    cursor: usize,
-    anchor: usize,
-    focused: bool,
-    hovered: bool,
-    /// The band anchor (content-space offset the backbuffer is rastered at) and
-    /// its over-scan extents — NOT the live scroll offset. Scrolling within the
-    /// band leaves these unchanged, so the cache stays valid and only the blit
-    /// offset moves; re-anchoring (offset left the band) changes the anchor and
-    /// forces one re-raster. `band_active` distinguishes the bounds-sized path.
-    band_active: bool,
-    band_anchor_bits: u64,
-    band_over_top_bits: u64,
-    band_over_bottom_bits: u64,
-    w_bits: u64,
-    h_bits: u64,
-    h_align: TextHAlign,
-    v_align: TextVAlign,
-    font_size_bits: u64,
-    /// Whether the background and border are painted (see `frame.rs`).
-    frame: bool,
-    /// The live scroll offset while the band is inactive: the raster is then
-    /// taken at that offset (a frameless area scrolls without a band), so a
-    /// scroll must re-raster. Always `0` bits while the band is active.
-    unbanded_offset_bits: u64,
-    /// How far the text has scrolled sideways (`no_wrap.rs`); always `0`
-    /// bits while the area wraps.
-    h_offset_bits: u64,
-    /// Whether lines wrap (`no_wrap.rs`): switching re-flows every line.
-    word_wrap: bool,
-    /// Whether the area is enabled: a disabled area draws its hint faded.
-    enabled: bool,
-    /// The muted byte range (`muted.rs`): text that turns final keeps its
-    /// bytes, so only the range says the colour changed.
-    muted: Option<(usize, usize)>,
-}
 
 /// A callback handed the current text.
 type TextCallback = Box<dyn FnMut(&str)>;
@@ -364,6 +310,9 @@ pub struct TextArea {
     /// Enabled state; see `text_area/enabled.rs`.
     enabled: bool,
     enabled_cell: Option<Rc<Cell<bool>>>,
+    /// Read-only: focus, selection and copy without edits; see
+    /// `text_area/read_only.rs`.
+    read_only: bool,
 }
 
 impl TextArea {
@@ -429,170 +378,8 @@ impl TextArea {
             composition: None,
             enabled: true,
             enabled_cell: None,
+            read_only: false,
         }
-    }
-
-    /// Build the backbuffer-cache invalidation signature from current state.
-    fn cache_sig(&self) -> TextAreaSig {
-        let st = self.edit.borrow();
-        TextAreaSig {
-            epoch: st.epoch,
-            cursor: st.cursor,
-            anchor: st.anchor,
-            focused: self.focused,
-            hovered: self.hovered,
-            band_active: self.band.active,
-            band_anchor_bits: self.band.anchor.to_bits(),
-            band_over_top_bits: self.band.over_top.to_bits(),
-            band_over_bottom_bits: self.band.over_bottom.to_bits(),
-            w_bits: self.bounds.width.to_bits(),
-            h_bits: self.bounds.height.to_bits(),
-            h_align: self.resolved_h_align(),
-            v_align: self.resolved_v_align(),
-            font_size_bits: self.font_size.to_bits(),
-            frame: self.frame,
-            unbanded_offset_bits: if self.band.active {
-                0
-            } else {
-                self.vbar.offset.to_bits()
-            },
-            h_offset_bits: self.h_offset.to_bits(),
-            word_wrap: self.word_wrap,
-            enabled: self.enabled_now(),
-            muted: self.muted_range(),
-        }
-    }
-
-    /// Start with `text` (line ends normalised to `'\n'`), the caret at its
-    /// end. The initial text is where undo stops.
-    pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        let (t, _) = normalize_line_endings(&text.into(), 0);
-        let cursor = t.len();
-        let epoch = self.edit.borrow().epoch.wrapping_add(1);
-        *self.edit.borrow_mut() = TextEditState {
-            text: t,
-            cursor,
-            anchor: cursor,
-            epoch,
-        };
-        self.clear_undo_history();
-        self
-    }
-
-    /// Placeholder text shown, dimmed, while the buffer is empty.
-    pub fn with_hint_text(mut self, hint: impl Into<String>) -> Self {
-        self.hint = hint.into();
-        self
-    }
-
-    /// Static horizontal alignment of the wrapped content.
-    pub fn with_content_h_align(mut self, a: TextHAlign) -> Self {
-        self.content_h_align = a;
-        self
-    }
-    /// Static vertical alignment of the wrapped content block.
-    pub fn with_content_v_align(mut self, a: TextVAlign) -> Self {
-        self.content_v_align = a;
-        self
-    }
-    /// Bind horizontal alignment to a live cell (wins over the static value).
-    pub fn with_h_align_cell(mut self, cell: Rc<Cell<TextHAlign>>) -> Self {
-        self.h_align_cell = Some(cell);
-        self
-    }
-    /// Bind vertical alignment to a live cell (wins over the static value).
-    pub fn with_v_align_cell(mut self, cell: Rc<Cell<TextVAlign>>) -> Self {
-        self.v_align_cell = Some(cell);
-        self
-    }
-
-    /// Adopt an externally-owned edit state so a caller can read the text /
-    /// selection and mutate it (clear, replace, move cursor) from outside the
-    /// widget tree. External text mutations must call
-    /// [`TextEditState::note_text_change`] so the wrap cache invalidates.
-    pub fn with_edit_state(mut self, state: Rc<RefCell<TextEditState>>) -> Self {
-        self.edit = state;
-        self.cached_wrap_width = -1.0;
-        self.clear_undo_history();
-        self
-    }
-
-    /// Stable id for the programmatic focus channel
-    /// ([`crate::focus::request_focus`]).
-    pub fn with_focus_id(mut self, id: FocusId) -> Self {
-        self.focus_request_id = Some(id);
-        self
-    }
-
-    /// Install a pre-default key-chord interceptor. It runs before the widget's
-    /// built-in key handling on every `KeyDown`; returning `true` consumes the
-    /// event and suppresses the default action for that key.
-    pub fn with_key_intercept(
-        mut self,
-        cb: impl FnMut(&Key, &Modifiers) -> bool + 'static,
-    ) -> Self {
-        self.on_key_chord = Some(Rc::new(RefCell::new(cb)));
-        self
-    }
-
-    /// Install a per-visual-line syntax highlighter (see [`LineHighlighter`]).
-    pub fn with_highlighter(
-        mut self,
-        cb: impl Fn(&str) -> Vec<(usize, usize, crate::color::Color)> + 'static,
-    ) -> Self {
-        self.highlighter = Some(Rc::new(cb));
-        self
-    }
-
-    /// Clone of the shared edit-state handle, for selection/text readback and
-    /// external mutation.
-    pub fn edit_state(&self) -> Rc<RefCell<TextEditState>> {
-        Rc::clone(&self.edit)
-    }
-
-    pub fn with_font_size(mut self, size: f64) -> Self {
-        self.font_size = size;
-        self
-    }
-    pub fn with_padding(mut self, p: f64) -> Self {
-        self.padding = p;
-        self
-    }
-
-    pub fn with_margin(mut self, m: Insets) -> Self {
-        self.base.margin = m;
-        self
-    }
-    pub fn with_h_anchor(mut self, h: HAnchor) -> Self {
-        self.base.h_anchor = h;
-        self
-    }
-    pub fn with_v_anchor(mut self, v: VAnchor) -> Self {
-        self.base.v_anchor = v;
-        self
-    }
-    pub fn with_min_size(mut self, s: Size) -> Self {
-        self.base.min_size = s;
-        self
-    }
-    pub fn with_max_size(mut self, s: Size) -> Self {
-        self.base.max_size = s;
-        self
-    }
-
-    /// Current text.  Cheap — clones the underlying `String`.
-    pub fn text(&self) -> String {
-        self.edit.borrow().text.clone()
-    }
-
-    /// Current byte-offset cursor position (for tests and inspectors).
-    pub fn cursor(&self) -> usize {
-        self.edit.borrow().cursor
-    }
-
-    /// Count of visual lines at the last layout pass (cache).
-    pub fn visual_line_count(&self) -> usize {
-        self.cached_lines.len()
     }
 
     /// Ensure the wrap cache matches the current text + width.
@@ -721,6 +508,7 @@ pub use scroll::TextAreaScrollInfo;
 pub use undo::normalize_line_endings;
 
 mod band;
+mod builders;
 mod callbacks;
 mod caret_api;
 mod context_menu;
@@ -734,13 +522,16 @@ mod ime;
 mod keyboard_hints;
 mod muted;
 mod no_wrap;
+mod read_only;
 mod scroll;
+mod sig;
 mod text_filter;
 mod touch_select;
 mod undo;
 mod widget_impl;
 mod wrap;
 
+use sig::TextAreaSig;
 use wrap::{wrap_text_indexed, WrappedLine};
 
 #[cfg(test)]
@@ -759,6 +550,8 @@ mod frame_tests;
 mod muted_tests;
 #[cfg(test)]
 mod no_wrap_tests;
+#[cfg(test)]
+mod read_only_tests;
 #[cfg(test)]
 mod redraw_tests;
 #[cfg(test)]

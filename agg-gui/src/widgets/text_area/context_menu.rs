@@ -4,8 +4,9 @@
 //! keyboard shortcuts (`KeyDown` handling in `widget_impl`) and the
 //! [`TextContextMenu`] items, so the two entry points can never drift.
 //! Presentation and event plumbing live in the shared
-//! [`crate::widgets::text_context_menu`] module. A `TextArea` is always
-//! editable, so Cut/Paste are only gated on the selection state.
+//! [`crate::widgets::text_context_menu`] module. Cut needs a selection, and
+//! Cut and Paste are refused while the area is read-only (`read_only.rs`);
+//! Copy and Select All always work.
 
 use super::*;
 use crate::widgets::text_context_menu::TextMenuAction;
@@ -26,8 +27,12 @@ impl TextArea {
         }
     }
 
-    /// Cut = copy the selection then delete it.
+    /// Cut = copy the selection then delete it. A read-only area neither
+    /// copies nor deletes.
     pub(super) fn clipboard_cut(&mut self) {
+        if self.read_only {
+            return;
+        }
         let sel = self.selected_text();
         if !sel.is_empty() {
             clipboard_set(&sel);
@@ -35,8 +40,12 @@ impl TextArea {
         }
     }
 
-    /// Paste the clipboard text at the caret / over the selection.
+    /// Paste the clipboard text at the caret / over the selection (not while
+    /// read-only).
     pub(super) fn clipboard_paste(&mut self) {
+        if self.read_only {
+            return;
+        }
         if let Some(t) = clipboard_get() {
             self.insert_str(&t);
         }
@@ -66,8 +75,7 @@ impl TextArea {
             self.move_cursor_to(off, false);
         }
         let has_sel = self.selection().map(|(l, h)| l != h).unwrap_or(false);
-        // A TextArea has no read-only mode: it is always editable.
-        self.context_menu.open(pos, has_sel, true);
+        self.context_menu.open(pos, has_sel, !self.read_only);
         self.focus_time = Some(crate::clock::now());
         crate::animation::request_draw();
     }
@@ -78,6 +86,7 @@ impl TextArea {
             TextMenuAction::Cut => self.clipboard_cut(),
             TextMenuAction::Copy => self.clipboard_copy(),
             // A browser reads the system clipboard for it, asynchronously.
+            TextMenuAction::Paste if self.read_only => {}
             TextMenuAction::Paste => {
                 crate::clipboard::system_paste::paste_or_request(|| self.clipboard_paste())
             }

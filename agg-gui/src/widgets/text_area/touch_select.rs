@@ -94,8 +94,8 @@ impl TouchSelectable for TextArea {
     }
 
     fn ts_editable(&self) -> bool {
-        // A TextArea has no read-only mode.
-        true
+        // A read-only area offers Copy and Select All, not Cut or Paste.
+        !self.read_only
     }
 
     fn ts_toolbar_allowed(&self) -> bool {

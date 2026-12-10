@@ -1,7 +1,8 @@
 //! What [`TextArea`] tells the on-screen keyboard about itself: multi-line
 //! sentences, and whether it wants word suggestions and autocorrect
 //! (`widgets/on_screen_keyboard/strip.rs`, `autocorrect.rs`), which an app
-//! turns off for text that isn't prose.
+//! turns off for text that isn't prose. A read-only area asks for no
+//! autocorrect (`read_only.rs`).
 
 use super::*;
 
@@ -19,7 +20,7 @@ impl TextArea {
     /// suggestions as [`with_autocorrect`](Self::with_autocorrect) says.
     pub(super) fn keyboard_hints(&self) -> crate::widgets::on_screen_keyboard::TextInputHints {
         crate::widgets::on_screen_keyboard::TextInputHints {
-            autocorrect: self.autocorrect,
+            autocorrect: self.autocorrect && !self.read_only,
             ..crate::widgets::on_screen_keyboard::TextInputHints::MULTI_LINE
         }
     }

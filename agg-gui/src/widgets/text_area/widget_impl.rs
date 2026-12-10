@@ -45,7 +45,8 @@ impl Widget for TextArea {
     }
 
     fn accepts_text_input(&self) -> bool {
-        self.enabled_now()
+        // A read-only area keeps focus but asks for no on-screen keyboard.
+        self.enabled_now() && !self.read_only
     }
 
     fn ime_cursor_area(&self) -> Option<Rect> {

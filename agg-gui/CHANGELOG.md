@@ -10,6 +10,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `TextArea::with_read_only(bool)`, `set_read_only` and `is_read_only`: a read-only area shows
+  text the user can select, copy and scroll but not change. Unlike `with_enabled(false)` it takes
+  focus and keeps its caret; caret navigation, Select All, Copy, the wheel and the scroll bar work.
+  Typing, Enter, Backspace, Delete, Cut, Paste, Undo, Redo, input-method commits and compositions,
+  and the on-screen keyboard's word replacement are refused; the right-click menu and the touch
+  toolbar offer Copy and Select All only, and the area asks for no on-screen keyboard
+  (`accepts_text_input` is false). Tab and Shift+Tab are left to focus traversal instead of
+  indenting. Typed characters, Space included, are left to the app; a read-only `TextField`
+  consumes Space instead. The key intercept still runs but may not change the text: a change it
+  makes is reverted after it returns, even one it did not announce with `note_text_change`, so an
+  app that loads or replaces a read-only area's text does it outside the callback. `undo`, `redo`, `can_undo` and `can_redo` do nothing / answer
+  `false` while read-only. Text the program sets (`set_text`, a bound `TextEditState`) is not
+  affected.
 - `claim_web_key_chord(key)`, `release_web_key_chord` and `is_web_key_chord_claimed`: the web
   keyboard bridge cancels the browser's default for Ctrl/Cmd+`key` (with or without Shift, never
   Alt) on a named key the app claims, as `claim_web_shortcut` does for characters. Ctrl/Cmd+PageUp

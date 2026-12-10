@@ -144,14 +144,22 @@ impl TextArea {
                 // built-in handling. Cloned out of `self` so the callback can
                 // freely borrow the shared edit state we also hold.
                 if let Some(cb) = self.on_key_chord.clone() {
+                    // A read-only area still runs the intercept (an app's
+                    // chords keep working) but puts back any edit it makes.
+                    let kept = self.keep_text_if_read_only();
                     self.begin_undoable_edit();
                     let epoch_before = self.edit.borrow().epoch;
-                    if (cb.borrow_mut())(key, modifiers) {
+                    let consumed = (cb.borrow_mut())(key, modifiers);
+                    if let Some(kept) = kept {
+                        self.restore_kept_text(kept, epoch_before);
+                    }
+                    if consumed {
                         // An interceptor that edits text advances the content
                         // epoch (via `note_text_change`); mirror the built-in
                         // funnels by re-wrapping, firing `on_change`, and
                         // scrolling the (possibly moved) caret back into view.
-                        if self.edit.borrow().epoch != epoch_before {
+                        // A read-only area's text was put back: no edit.
+                        if !self.read_only && self.edit.borrow().epoch != epoch_before {
                             self.record_edit();
                             self.mark_dirty();
                             self.notify_change();
@@ -169,6 +177,10 @@ impl TextArea {
                 // `text_key_bindings`.
                 let word = text_key_bindings::word_jump_requested(*modifiers);
                 let line = text_key_bindings::mac_command_requested(*modifiers);
+                // The keys that would edit a read-only area: see `read_only.rs`.
+                if let Some(result) = self.read_only_key(key, cmd) {
+                    return result;
+                }
                 match key {
                     Key::ArrowLeft => {
                         if word {

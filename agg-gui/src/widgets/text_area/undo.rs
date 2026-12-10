@@ -154,8 +154,12 @@ impl TextArea {
         self.undo.last_epoch = epoch;
     }
 
-    /// Undo the last edit (Cmd/Ctrl+Z). Nothing happens when there is none.
+    /// Undo the last edit (Cmd/Ctrl+Z). Nothing happens when there is none,
+    /// or while the area is read-only (`read_only.rs`).
     pub fn undo(&mut self) {
+        if self.read_only {
+            return;
+        }
         self.begin_undoable_edit();
         if !self.undo.buffer.can_undo() {
             return;
@@ -165,8 +169,12 @@ impl TextArea {
     }
 
     /// Redo the last undone edit (Cmd/Ctrl+Shift+Z, Ctrl+Y). Nothing happens
-    /// when there is none; a new edit after an undo forgets what was undone.
+    /// when there is none, or while the area is read-only; a new edit after
+    /// an undo forgets what was undone.
     pub fn redo(&mut self) {
+        if self.read_only {
+            return;
+        }
         self.begin_undoable_edit();
         if !self.undo.buffer.can_redo() {
             return;
@@ -175,14 +183,16 @@ impl TextArea {
         self.after_history_move();
     }
 
-    /// Whether [`undo`](Self::undo) has a step to take back.
+    /// Whether [`undo`](Self::undo) has a step to take back (never while
+    /// read-only).
     pub fn can_undo(&self) -> bool {
-        self.undo.buffer.can_undo()
+        !self.read_only && self.undo.buffer.can_undo()
     }
 
-    /// Whether [`redo`](Self::redo) has a step to reapply.
+    /// Whether [`redo`](Self::redo) has a step to reapply (never while
+    /// read-only).
     pub fn can_redo(&self) -> bool {
-        self.undo.buffer.can_redo()
+        !self.read_only && self.undo.buffer.can_redo()
     }
 
     /// Forget every step; the current text becomes where undo stops (C#'s

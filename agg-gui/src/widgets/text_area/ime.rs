@@ -10,6 +10,7 @@
 //! step and `on_change` are exactly those of typing the committed text, and a
 //! cancelled composition leaves the original text and selection. While a
 //! composition is showing, `text()` and a bound edit state include it.
+//! A read-only area (`read_only.rs`) takes no commit and no composition.
 //! Split out of `text_area.rs` (800-line cap).
 
 use super::*;
@@ -98,7 +99,7 @@ impl TextArea {
         composition: &str,
         in_text: bool,
     ) -> bool {
-        if self.composition.is_some() {
+        if self.composition.is_some() || self.read_only {
             return false;
         }
         let fits = {
@@ -150,6 +151,10 @@ impl TextArea {
     /// Handle [`Event::TextInput`] / [`Event::ImePreedit`]; `None` for any
     /// other event.
     pub(super) fn handle_ime_event(&mut self, event: &Event) -> Option<EventResult> {
+        if self.read_only {
+            return matches!(event, Event::TextInput { .. } | Event::ImePreedit { .. })
+                .then_some(EventResult::Ignored);
+        }
         match event {
             Event::TextInput { text } => {
                 // Restore the displaced selection, then insert over it: one
