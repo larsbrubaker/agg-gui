@@ -20,7 +20,11 @@
 //! overwrite it. Text the program sets as a baseline (`set_text`,
 //! `set_text_as_undo_baseline`, `with_text`, `clear_undo_history` and
 //! `TextAreaHistory::clear`) is not a step: it is where the next one starts.
-//! An input-method composition shown in the buffer (`ime.rs`) is neither.
+//! An input-method composition shown in the buffer (`ime.rs`) is neither:
+//! every edit funnel, undo and redo cancels it first (putting back the
+//! selection it displaced), so a preedit never enters the history, and one
+//! whose range a write from outside made stale is dropped without touching
+//! the text. A write that does not bump the epoch is not seen at all.
 //!
 //! The steps live in a [`TextAreaHistory`](super::TextAreaHistory) handle
 //! (`history.rs`, the stacks in `undo_stack.rs`): each area owns one unless
@@ -60,12 +64,11 @@ pub fn normalize_line_endings(text: &str, char_index: usize) -> (String, usize) 
 impl TextArea {
     /// Bring the history up to the buffer before an edit: a change made
     /// through the shared state by someone else becomes a step of its own.
-    /// Called by every edit funnel before it changes the text. Skipped while
-    /// a composition is shown in the buffer, which is no one's edit.
+    /// Called by every edit funnel (and undo and redo) before it changes the
+    /// text. A composition shown in the buffer is cancelled first, so the
+    /// preedit is never part of a step and its range is never left stale.
     pub(super) fn begin_undoable_edit(&mut self) {
-        if self.composition.is_some() {
-            return;
-        }
+        self.end_composition(true);
         let st = self.edit.borrow();
         self.history.inner_mut().undo.catch_up(&st);
     }
@@ -111,15 +114,45 @@ impl TextArea {
     }
 
     /// Whether [`undo`](Self::undo) has a step to take back (never while
-    /// read-only).
+    /// read-only). A composition shown in the buffer does not count: the
+    /// committed text is what is compared with the last step.
     pub fn can_undo(&self) -> bool {
-        !self.read_only && self.history.can_undo()
+        if self.read_only {
+            return false;
+        }
+        match self.live_committed_text() {
+            Some(committed) => {
+                let history = self.history.inner();
+                history.undo.step_count() > 0 || history.undo.differs_from_baseline(&committed)
+            }
+            None => self.history.can_undo(),
+        }
     }
 
     /// Whether [`redo`](Self::redo) has a step to reapply (never while
     /// read-only).
     pub fn can_redo(&self) -> bool {
-        !self.read_only && self.history.can_redo()
+        if self.read_only {
+            return false;
+        }
+        match self.live_committed_text() {
+            Some(committed) => {
+                let history = self.history.inner();
+                history.undo.redo_step_count() > 0
+                    && !history.undo.differs_from_baseline(&committed)
+            }
+            None => self.history.can_redo(),
+        }
+    }
+
+    /// The text without the composition, while one whose range still
+    /// describes the buffer is shown.
+    fn live_committed_text(&self) -> Option<String> {
+        let epoch = self.edit.borrow().epoch;
+        self.composition
+            .as_ref()
+            .filter(|c| c.epoch == epoch)
+            .map(|_| self.committed_text())
     }
 
     /// Forget every step; the current text becomes where undo stops (C#'s

@@ -188,7 +188,7 @@ pub use table::{
 };
 pub use text_area::{
     TextArea, TextAreaHistory, TextAreaScrollInfo, TextHAlign, TextVAlign,
-    DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS,
+    DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS,
 };
 pub use text_context_menu::{TextContextMenu, TextMenuAction};
 pub use text_field::{TextField, TextFieldTheme};

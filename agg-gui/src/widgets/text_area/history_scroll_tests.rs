@@ -196,3 +196,30 @@ fn a_zero_size_first_layout_waits_for_a_real_size() {
     second.layout(SIZE);
     assert!((second.scroll_offset() - 300.0).abs() < 1e-6);
 }
+
+#[test]
+fn a_saved_place_inside_a_multi_byte_character_restores_safely() {
+    let edit = state(&numbered_lines());
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut first = area_on(&history, 13.0, SIZE);
+    first.set_scroll_offset(first.cached_line_h * 51.0);
+    let (byte, _) = top(&first);
+    drop(first);
+    // Lines of a two-byte character, shifted so the saved byte falls on the
+    // second byte of one.
+    let pad = (byte + 2) % 3;
+    let text = format!("{}{}", "x".repeat(pad), "é\n".repeat(400));
+    assert!(!text.is_char_boundary(byte));
+    {
+        let mut st = edit.borrow_mut();
+        st.text = text;
+        st.cursor = 0;
+        st.anchor = 0;
+        st.note_text_change();
+    }
+    let second = area_on(&history, 13.0, SIZE);
+    let offset = second.scroll_offset();
+    assert!(offset.is_finite() && offset >= 0.0 && offset <= second.max_scroll_y());
+    let (row_start, _) = top(&second);
+    assert!(second.text().is_char_boundary(row_start));
+}

@@ -522,7 +522,7 @@ impl TextArea {
 pub use history::TextAreaHistory;
 pub use scroll::TextAreaScrollInfo;
 pub use undo::normalize_line_endings;
-pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS};
+pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS};
 
 mod band;
 mod builders;
@@ -565,6 +565,8 @@ mod disabled_tests;
 mod edit_complete_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod history_edge_tests;
 #[cfg(test)]
 mod history_scroll_tests;
 #[cfg(test)]

@@ -10,9 +10,11 @@
 //! over a text of `len` bytes keeps about `(n + 1) * len` bytes.
 //!
 //! Two limits bound that: at most [`MAX_UNDO_STEPS`] steps, and a byte
-//! budget ([`DEFAULT_UNDO_BYTE_BUDGET`] unless set) past which the oldest
-//! steps are dropped. The newest step is always kept, so a single edit to a
-//! text bigger than the budget can still be undone.
+//! budget ([`DEFAULT_UNDO_BYTE_BUDGET`] unless set). Past the budget the
+//! steps furthest from the text shown go first: redo steps from the far end
+//! of the redo stack, then the oldest undo steps, but never below
+//! [`MIN_UNDO_STEPS`], so a few edits to a text bigger than the budget can
+//! still be undone (a 5 MB file then keeps about 55 MB).
 //!
 //! The TextArea-facing half (the edit funnels, `undo`, `redo`, baselines)
 //! lives in `undo.rs`.
@@ -25,9 +27,14 @@ use crate::widgets::text_field_core::TextEditState;
 /// The most undo steps a history keeps (agg-sharp's `UndoBuffer` default).
 pub const MAX_UNDO_STEPS: usize = 200;
 
+/// The fewest undo steps the byte budget leaves (fewer only when fewer were
+/// made).
+pub const MIN_UNDO_STEPS: usize = 10;
+
 /// The bytes of text snapshots a history keeps before it drops its oldest
 /// steps, unless [`TextAreaHistory::set_byte_budget`](super::TextAreaHistory::set_byte_budget)
-/// says otherwise: 200 steps of a 40 KB file, or 8 of a 1 MB one.
+/// says otherwise: 200 steps of a 40 KB file; a bigger file keeps
+/// [`MIN_UNDO_STEPS`].
 pub const DEFAULT_UNDO_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
 /// The text, caret and selection one undo step restores.
@@ -184,6 +191,16 @@ impl TextAreaUndoHistory {
         self.undo.len()
     }
 
+    pub(super) fn redo_step_count(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// Whether `text` differs from where the next step starts: a change not
+    /// yet a step (judged on the committed text while a composition shows).
+    pub(super) fn differs_from_baseline(&self, text: &str) -> bool {
+        *self.last_recorded.text != *text
+    }
+
     pub(super) fn set_byte_budget(&mut self, bytes: usize) {
         self.byte_budget = bytes;
         self.enforce_limits();
@@ -213,14 +230,18 @@ impl TextAreaUndoHistory {
         self.enforce_limits();
     }
 
-    /// Drop the oldest steps past [`MAX_UNDO_STEPS`] or the byte budget,
-    /// always keeping the newest.
+    /// Drop the oldest steps past [`MAX_UNDO_STEPS`], then, past the byte
+    /// budget, the furthest redo steps and the oldest undo steps down to
+    /// [`MIN_UNDO_STEPS`].
     fn enforce_limits(&mut self) {
         if self.undo.len() > MAX_UNDO_STEPS {
             let excess = self.undo.len() - MAX_UNDO_STEPS;
             self.undo.drain(..excess);
         }
-        while self.undo.len() > 1 && self.memory_bytes() > self.byte_budget {
+        while !self.redo.is_empty() && self.memory_bytes() > self.byte_budget {
+            self.redo.remove(0);
+        }
+        while self.undo.len() > MIN_UNDO_STEPS && self.memory_bytes() > self.byte_budget {
             self.undo.remove(0);
         }
     }

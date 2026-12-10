@@ -20,6 +20,9 @@ use crate::ime::Preedit;
 /// the selection text it displaced, and the preedit it shows.
 #[derive(Clone, Debug)]
 pub(super) struct Composition {
+    /// The buffer's content epoch once the preedit was placed; a different
+    /// epoch means someone wrote the buffer since and the range is stale.
+    pub(super) epoch: u64,
     start: usize,
     len: usize,
     replaced: String,
@@ -38,6 +41,7 @@ impl TextArea {
     /// without, leave the caret where the composition began (a commit is about
     /// to insert there).
     pub(super) fn end_composition(&mut self, restore: bool) {
+        self.drop_stale_composition();
         let Some(c) = self.composition.take() else {
             return;
         };
@@ -56,6 +60,17 @@ impl TextArea {
             st.note_text_change();
         }
         self.mark_dirty();
+    }
+
+    /// Forget a composition whose range no longer describes the buffer
+    /// (someone wrote it since the preedit was placed), without touching the
+    /// text: the write stands, and nothing of the stale range is deleted.
+    pub(super) fn drop_stale_composition(&mut self) {
+        let epoch = self.edit.borrow().epoch;
+        if self.composition.as_ref().is_some_and(|c| c.epoch != epoch) {
+            self.composition = None;
+            self.mark_dirty();
+        }
     }
 
     /// The committed text: the buffer with any composition taken out (and
@@ -125,7 +140,9 @@ impl TextArea {
                 st.cursor = caret + end;
                 st.anchor = caret + end;
             }
+            let epoch = self.edit.borrow().epoch;
             self.composition = Some(Composition {
+                epoch,
                 start: caret,
                 len: end,
                 replaced: String::new(),
@@ -154,6 +171,9 @@ impl TextArea {
         if self.read_only {
             return matches!(event, Event::TextInput { .. } | Event::ImePreedit { .. })
                 .then_some(EventResult::Ignored);
+        }
+        if matches!(event, Event::TextInput { .. } | Event::ImePreedit { .. }) {
+            self.drop_stale_composition();
         }
         match event {
             Event::TextInput { text } => {
@@ -194,7 +214,9 @@ impl TextArea {
                     st.anchor = caret;
                     st.note_text_change();
                 }
+                let epoch = self.edit.borrow().epoch;
                 self.composition = Some(Composition {
+                    epoch,
                     start,
                     len: preedit.text.len(),
                     replaced,

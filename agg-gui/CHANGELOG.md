@@ -21,14 +21,18 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   text on top; it is restored once, at the first layout given a non-empty size, clamped to the
   text then (vertically to the last row, sideways to the widest unwrapped line). `clear()` forgets
   the steps for text replaced from outside that undo must not reach back past (a reload from
-  disk); `can_undo`, `can_redo`, `step_count`, `memory_bytes` and `edit_state` read it back, and
+  disk); `record_outside_change()` makes a write into the buffer an undo step at once (an app
+  command that writes the buffer, run several times, then undoes one run at a time);
+  `can_undo`, `can_redo`, `step_count`, `redo_step_count`, `memory_bytes` and `edit_state` read
+  it back, and
   `TextArea::history()` returns an area's handle. `with_edit_state` still starts a fresh history,
   except on a handle for that same state, whose steps it keeps whichever builder comes first;
   text from `with_text` goes into the handle's buffer whichever comes first.
-- `TextAreaHistory::with_byte_budget` / `set_byte_budget`, `DEFAULT_UNDO_BYTE_BUDGET` (8 MiB) and
-  `MAX_UNDO_STEPS` (200): a `TextArea`'s undo steps share their text snapshots (`Rc<str>`, one
-  copy per step instead of two), and the oldest steps are dropped once the snapshots pass the byte
-  budget; the newest step is always kept.
+- `TextAreaHistory::with_byte_budget` / `set_byte_budget`, `DEFAULT_UNDO_BYTE_BUDGET` (8 MiB),
+  `MAX_UNDO_STEPS` (200) and `MIN_UNDO_STEPS` (10): a `TextArea`'s undo steps share their text
+  snapshots (`Rc<str>`, one copy per step instead of two). Past the byte budget the steps furthest
+  from the text shown are dropped first, redo steps from the far end, then the oldest undo steps,
+  never below `MIN_UNDO_STEPS`.
 - `TextArea::with_read_only(bool)`, `set_read_only` and `is_read_only`: a read-only area shows
   text the user can select, copy and scroll but not change. Unlike `with_enabled(false)` it takes
   focus and keeps its caret; caret navigation, Select All, Copy, the wheel and the scroll bar work.
@@ -101,7 +105,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   no longer overwrites it. Before, it only became where the next step started, so undo jumped back
   past it. Text the program sets as a baseline (`set_text`, `set_text_as_undo_baseline`,
   `with_text`, `clear_undo_history`, `TextAreaHistory::clear`, or text already in the state when
-  the area binds it) is still not a step. Migration: an app that loads text into a bound state
+  the area binds it) is still not a step. An input-method composition shown in the buffer is
+  cancelled before any edit, undo or redo, so a preedit never becomes part of a step, and a
+  composition whose range an outside write made stale is dropped without deleting text. A write
+  that does not call `note_text_change` is not seen. Migration: an app that loads text into a bound state
   after building the area, and does not want it undoable, calls `clear_undo_history` (or
   `TextAreaHistory::clear`) after loading.
 

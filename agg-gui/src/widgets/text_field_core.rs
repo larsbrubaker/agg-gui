@@ -159,7 +159,10 @@ pub fn byte_at_x(font: &Font, text: &str, font_size: f64, target_x: f64) -> usiz
 /// the same shared handle* — the case where the widget's own internal
 /// invalidation never ran. Bump it via [`note_text_change`](Self::note_text_change)
 /// whenever `text` is modified through a shared reference; cursor/anchor-only
-/// moves must NOT bump it (they don't affect wrapping).
+/// moves must NOT bump it (they don't affect wrapping). A write that skips it
+/// is invisible to everything that watches the epoch: the wrap cache stays
+/// stale, and a `TextArea`'s undo history (`TextAreaHistory`) neither records
+/// it as a step nor notices the text moved under its last step.
 #[derive(Clone, Default)]
 pub struct TextEditState {
     pub text: String,

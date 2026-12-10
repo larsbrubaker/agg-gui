@@ -3,9 +3,10 @@
 //! handle continues its undo stack, an edit made outside the area is a step
 //! of its own, two handles never share a step, a read-only area built on a
 //! handle still refuses edits, the builder order does not matter, the steps
-//! share their text snapshots and stay within the byte budget, and an area
+//! share their text snapshots, and an area
 //! built without a handle keeps its own history as before. The scroll half
-//! is tested in `history_scroll_tests.rs`.
+//! is tested in `history_scroll_tests.rs`, the byte budget and the edge
+//! cases in `history_edge_tests.rs`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -321,29 +322,4 @@ fn neighbouring_steps_share_one_text_snapshot() {
     let bytes = history.memory_bytes();
     assert!(bytes <= 11 * 1010, "{bytes} bytes for 10 steps of 1000");
     assert!(bytes >= 11 * 1000);
-}
-
-#[test]
-fn the_byte_budget_drops_the_oldest_steps() {
-    let text = "z".repeat(300);
-    let history = TextAreaHistory::new(state(&text)).with_byte_budget(1000);
-    let mut ta = typed_steps(&history, 10);
-    // Three snapshots of ~300 bytes fit: two steps.
-    assert_eq!(history.step_count(), 2);
-    assert!(history.memory_bytes() <= 1000);
-    ta.undo();
-    ta.undo();
-    assert_eq!(ta.text().len(), 308, "the two newest steps undo");
-    assert!(!ta.can_undo(), "the older ones were dropped");
-}
-
-#[test]
-fn the_newest_step_is_kept_even_past_the_budget() {
-    let text = "z".repeat(5000);
-    let history = TextAreaHistory::new(state(&text));
-    history.set_byte_budget(100);
-    let mut ta = typed_steps(&history, 3);
-    assert_eq!(history.step_count(), 1);
-    ta.undo();
-    assert_eq!(ta.text().len(), 5002);
 }

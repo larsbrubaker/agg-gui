@@ -65,6 +65,8 @@ impl TextArea {
             self.history = TextAreaHistory::new(Rc::clone(&state));
             self.restore_scroll = false;
         }
+        // Text from an earlier `with_text` went into the state just replaced.
+        self.text_from_builder = false;
         self.edit = state;
         self.cached_wrap_width = -1.0;
         self

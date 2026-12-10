@@ -57,6 +57,14 @@ pub(super) struct HistoryInner {
 /// A shared handle on one buffer's undo / redo history and scroll position
 /// (see the module header). Clones share the same history.
 ///
+/// Whoever writes the buffer from outside the area must announce it with
+/// [`TextEditState::note_text_change`]: the history (like the area's wrap
+/// cache) notices a write only by the epoch it bumps, so a write that skips
+/// it is not seen and not undoable on its own. Such a write becomes a step
+/// when the area next edits, undoes or redoes, so several writes before then
+/// are one step; call [`record_outside_change`](Self::record_outside_change)
+/// after each write that should be a step of its own.
+///
 /// Build one area at a time on a handle. Two areas shown at once on the same
 /// handle share the undo steps correctly, but each writes its own scroll
 /// position into the handle as it moves, so the next rebuild returns to
@@ -116,7 +124,8 @@ impl TextAreaHistory {
     }
 
     /// Whether there is a step to undo, an outside change included (ignores
-    /// read-only; see [`TextArea::can_undo`]).
+    /// read-only and an input-method composition shown in the buffer; see
+    /// [`TextArea::can_undo`]).
     pub fn can_undo(&self) -> bool {
         let inner = self.0.borrow();
         let st = inner.edit.borrow();
@@ -130,6 +139,22 @@ impl TextAreaHistory {
         inner.undo.can_redo(&st)
     }
 
+    /// How many undone steps redo can reapply.
+    pub fn redo_step_count(&self) -> usize {
+        self.0.borrow().undo.redo_step_count()
+    }
+
+    /// Make a change written into the buffer from outside the area since the
+    /// last step an undo step now, rather than at the area's next edit, undo
+    /// or redo; nothing happens when there is none. For an app command that
+    /// writes the buffer (a Replace), so each run is undone on its own.
+    pub fn record_outside_change(&self) {
+        let mut inner = self.0.borrow_mut();
+        let edit = Rc::clone(&inner.edit);
+        let st = edit.borrow();
+        inner.undo.catch_up(&st);
+    }
+
     /// Whether this history belongs to `edit`.
     pub(super) fn is_for(&self, edit: &Rc<RefCell<TextEditState>>) -> bool {
         Rc::ptr_eq(&self.0.borrow().edit, edit)
@@ -139,7 +164,7 @@ impl TextAreaHistory {
         self.0.borrow_mut()
     }
 
-    fn inner(&self) -> Ref<'_, HistoryInner> {
+    pub(super) fn inner(&self) -> Ref<'_, HistoryInner> {
         self.0.borrow()
     }
 }
