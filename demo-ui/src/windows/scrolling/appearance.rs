@@ -16,9 +16,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use agg_gui::{
-    current_scroll_style, set_scroll_style, Checkbox, CollapsingHeader, DragValue, FlexColumn,
-    FlexRow, Font, Insets, Label, Rect, ScrollBarColor, ScrollBarKind, ScrollBarStyle,
-    ScrollBarVisibility, ScrollView, Separator, Size, SizedBox, Slider, Widget,
+    current_scroll_style, current_scroll_visibility, set_scroll_style, Checkbox, CollapsingHeader,
+    DragValue, FlexColumn, FlexRow, Font, Insets, Label, Rect, ScrollBarColor, ScrollBarKind,
+    ScrollBarStyle, ScrollBarVisibility, ScrollView, Separator, Size, SizedBox, Slider, Widget,
 };
 
 use super::helpers::{label, wrapped_label, SegRow};
@@ -248,7 +248,8 @@ fn apply_preset(cells: &StyleCells, preset: Preset, visibility: &Rc<Cell<ScrollB
 
 pub fn build(font: Arc<Font>) -> Box<dyn Widget> {
     let cells = StyleCells::build_from(current_scroll_style());
-    let visibility = Rc::new(Cell::new(ScrollBarVisibility::VisibleWhenNeeded));
+    // Start from the policy in force, so the selector shows what the bars do.
+    let visibility = Rc::new(Cell::new(current_scroll_visibility()));
     let content_len = Rc::new(Cell::new(2_usize));
 
     // Closure used by every control to rebuild and publish the global style.

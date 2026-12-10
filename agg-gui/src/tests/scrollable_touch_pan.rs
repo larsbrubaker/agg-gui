@@ -37,7 +37,7 @@ use std::time::Duration;
 use super::touch_pan_fixtures::{
     reset, screen, scroll_at, Board, Counts, Finger, Probe, DEV, FINGER, SECOND_FINGER,
 };
-use crate::widgets::scroll_view::ScrollBarStyle;
+use crate::widgets::scroll_view::{ScrollBarStyle, ScrollBarVisibility};
 use crate::{
     App, DrawCtx, Event, EventResult, Framebuffer, GfxCtx, Modifiers, MouseButton, Rect,
     ScrollView, Size, Widget,
@@ -56,6 +56,24 @@ struct View {
 /// A 200 x 100 window over 500 of content, with a 100 x 40 button showing at
 /// (20..120, 20..60); `extra` adds more to the content board.
 fn make_with(style: ScrollBarStyle, extra: impl FnOnce(Board) -> Board) -> View {
+    make_view(style, ScrollBarVisibility::default(), extra)
+}
+
+/// [`make_with`] over a floating bar that opts into auto-hide (shown only
+/// while hovered, dragged or panned), the bar a finger cannot find by hover.
+fn make_auto_hiding() -> View {
+    make_view(
+        ScrollBarStyle::floating(),
+        ScrollBarVisibility::VisibleWhenNeeded,
+        |b| b,
+    )
+}
+
+fn make_view(
+    style: ScrollBarStyle,
+    visibility: ScrollBarVisibility,
+    extra: impl FnOnce(Board) -> Board,
+) -> View {
     reset(1.0);
     let counts = Rc::new(Counts::default());
     let offset = Rc::new(Cell::new(0.0));
@@ -65,6 +83,7 @@ fn make_with(style: ScrollBarStyle, extra: impl FnOnce(Board) -> Board) -> View 
     );
     let scroll = ScrollView::new(Box::new(extra(content)))
         .with_style(style)
+        .with_bar_visibility(visibility)
         .with_offset_cell(Rc::clone(&offset));
     let root = Board::new(W, H).place(Rect::new(0.0, 0.0, W, H), Box::new(scroll));
     let mut app = App::new(Box::new(root));
@@ -188,7 +207,7 @@ fn a_mouse_drag_over_the_content_does_not_pan() {
 
 #[test]
 fn a_floating_bar_shows_while_touch_panning_and_fades_after() {
-    let mut v = make_with(ScrollBarStyle::floating(), |b| b);
+    let mut v = make_auto_hiding();
     crate::clock::start_virtual();
     let fade_target = |app: &mut App| {
         scroll_at(app, &[0])
@@ -375,7 +394,7 @@ fn a_pinch_reaches_a_widget_that_reads_fingers() {
 #[test]
 fn a_faded_out_floating_bar_is_panned_over_but_a_visible_bar_still_drags() {
     // a finger cannot see a faded-out bar, so a drag along the edge pans the content
-    let mut v = make_with(ScrollBarStyle::floating(), |b| b);
+    let mut v = make_auto_hiding();
     scroll_at(&mut v.app, &[0]).set_scroll_offset(200.0);
     v.app.layout(Size::new(W, H));
     assert_eq!(opacity(&mut v.app), 0.0);

@@ -7,7 +7,9 @@
 //! [`claim_web_shortcut`] (Ctrl/Cmd+S for its own Save, so the browser's
 //! "Save Page As" does not open), and Ctrl/Cmd chords of named keys with
 //! [`claim_web_key_chord`] (Ctrl/Cmd+PageUp / PageDown for a tabbed app's
-//! own tab switching). Claims are per thread, the browser's UI thread being
+//! own tab switching), and keys pressed without Ctrl/Cmd with
+//! [`claim_web_key`] (F3 / Shift+F3 for an app's own find next / previous,
+//! which the browser would otherwise take for its page search). Claims are per thread, the browser's UI thread being
 //! the only one that sees key events. A claim cancels the browser's default
 //! action with `preventDefault()`, which is all a page can do: a browser
 //! that reserves a chord for itself (several keep Ctrl+PageUp / PageDown and
@@ -22,6 +24,8 @@ std::thread_local! {
     static CLAIMED: RefCell<Vec<char>> = const { RefCell::new(Vec::new()) };
     /// Named keys (not characters) an app claimed through [`claim_web_key_chord`].
     static CLAIMED_CHORDS: RefCell<Vec<Key>> = const { RefCell::new(Vec::new()) };
+    /// Keys pressed without Ctrl/Cmd an app claimed through [`claim_web_key`].
+    static CLAIMED_KEYS: RefCell<Vec<Key>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The keys every app gets: the clipboard and undo/redo set. Bare
@@ -104,6 +108,36 @@ pub fn is_web_key_chord_claimed(key: &Key) -> bool {
     }
 }
 
+/// Claim `key` pressed without Ctrl/Cmd and without Alt (with or without
+/// Shift) from the browser: the web keyboard bridge then `preventDefault()`s
+/// it after forwarding it to the app. For the F-keys a page may take, such as
+/// F3 / Shift+F3 (the browser's find next / previous, which opens or focuses
+/// its own page search) for an app's own find. Characters, arrows and the
+/// other typing keys are cancelled for every app already
+/// ([`should_prevent_default`]); F1 is claimed for every app. Claim only keys
+/// the app handles, and leave the ones the user needs to reach the browser
+/// (F5 reload, F6 address bar, F11 full screen, F12 developer tools, Tab).
+/// Native builds have no browser, so a claim changes nothing there.
+pub fn claim_web_key(key: Key) {
+    CLAIMED_KEYS.with(|c| {
+        let mut c = c.borrow_mut();
+        if !c.contains(&key) {
+            c.push(key);
+        }
+    });
+}
+
+/// Give `key` back to the browser after [`claim_web_key`]. F1 stays claimed.
+pub fn release_web_key(key: &Key) {
+    CLAIMED_KEYS.with(|c| c.borrow_mut().retain(|k| k != key));
+}
+
+/// Whether `key` without Ctrl/Cmd is claimed for the app: F1, or a
+/// [`claim_web_key`] claim.
+pub fn is_web_key_claimed(key: &Key) -> bool {
+    *key == Key::F(1) || CLAIMED_KEYS.with(|c| c.borrow().contains(key))
+}
+
 /// Whether a forwarded keydown should suppress the browser's default
 /// action.  The listeners sit at window level, so this must block only
 /// page side effects of in-app typing (space scrolls, arrows scroll,
@@ -123,7 +157,8 @@ pub fn is_web_key_chord_claimed(key: &Key) -> bool {
 /// F-keys keep their browser meaning (F3 find, F5 reload, F6 address
 /// bar, F7 caret browsing, F11 full screen, F12 developer tools); keys
 /// with no browser action (F2, F4, ...) are forwarded either way, so
-/// suppressing them would change nothing.
+/// suppressing them would change nothing. An app takes more of them with
+/// [`claim_web_key`] (F3 for its own find next).
 // Only the wasm `web_adapter` calls this outside the tests.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn should_prevent_default(k: &Key, mods: Modifiers) -> bool {
@@ -136,8 +171,11 @@ pub(crate) fn should_prevent_default(k: &Key, mods: Modifiers) -> bool {
     if mods.alt {
         return false;
     }
+    if is_web_key_claimed(k) {
+        return true;
+    }
     match k {
-        Key::F(n) => *n == 1,
+        Key::F(_) => false,
         _ => matches!(
             k,
             Key::Char(_)
@@ -428,5 +466,39 @@ mod tests {
         assert!(should_prevent_default(&Key::Char('k'), ctrl()));
         release_web_key_chord(&Key::Char('k'));
         assert!(!is_web_shortcut_claimed('k'));
+    }
+
+    /// F3 / Shift+F3 open or step the browser's own page search until an app
+    /// claims F3 for its find next / previous; Ctrl+F3 and Alt+F3 stay the
+    /// browser's either way.
+    #[test]
+    fn a_bare_key_stays_with_the_browser_until_the_app_claims_it() {
+        release_web_key(&f(3));
+        let shift = Modifiers {
+            shift: true,
+            ..plain()
+        };
+        assert!(!should_prevent_default(&f(3), plain()));
+        assert!(!should_prevent_default(&f(3), shift));
+        claim_web_key(f(3));
+        claim_web_key(f(3));
+        assert!(is_web_key_claimed(&f(3)));
+        assert!(should_prevent_default(&f(3), plain()), "F3");
+        assert!(should_prevent_default(&f(3), shift), "Shift+F3");
+        let alt = Modifiers {
+            alt: true,
+            ..plain()
+        };
+        assert!(!should_prevent_default(&f(3), alt), "never with Alt");
+        assert!(!should_prevent_default(&f(3), ctrl()), "Ctrl+F3 is a chord");
+        // Other F-keys keep their browser meaning; F1 stays claimed.
+        assert!(!should_prevent_default(&f(5), plain()));
+        assert!(is_web_key_claimed(&f(1)));
+        release_web_key(&f(3));
+        assert!(!is_web_key_claimed(&f(3)));
+        assert!(!should_prevent_default(&f(3), plain()));
+        // Releasing the built-in F1 keeps it claimed.
+        release_web_key(&f(1));
+        assert!(should_prevent_default(&f(1), plain()));
     }
 }

@@ -555,6 +555,12 @@ fn test_scroll_view_reports_overlay_animation_draw_need() {
         .with_style(ScrollBarStyle::thin())
         .with_bar_visibility(crate::ScrollBarVisibility::AlwaysVisible);
     scroll.layout(Size::new(100.0, 100.0));
+    // An always-visible bar is at full opacity from its first frame, so the
+    // tween here is the thin bar growing under the hovering cursor.
+    let strip = scroll.scroll_bar_properties().vertical.strip;
+    scroll.on_event(&crate::Event::MouseMove {
+        pos: crate::Point::new(strip.x + strip.width * 0.5, 50.0),
+    });
 
     let mut fb = Framebuffer::new(100, 100);
     let mut ctx = GfxCtx::new(&mut fb);

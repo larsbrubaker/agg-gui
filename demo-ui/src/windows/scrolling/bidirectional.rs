@@ -115,7 +115,7 @@ mod tests {
 
     impl Drop for VisibilityGuard {
         fn drop(&mut self) {
-            set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded);
+            set_scroll_visibility(ScrollBarVisibility::default());
         }
     }
 

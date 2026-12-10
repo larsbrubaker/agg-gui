@@ -181,6 +181,7 @@ mod row_overflow;
 mod scene_focus;
 mod scroll_bar_appearance_tests;
 mod scroll_bar_classic_style_tests;
+mod scroll_bar_default_visibility;
 mod scroll_bar_device_scale_tests;
 mod scroll_fit_height;
 mod scroll_fixtures;

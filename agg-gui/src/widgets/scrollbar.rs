@@ -95,6 +95,15 @@ pub fn overflows(content: f64, viewport: f64) -> bool {
     content > viewport + OVERFLOW_TOLERANCE
 }
 
+/// Whether a bar auto-hides: a [`ScrollBarKind::Floating`] bar with
+/// [`ScrollBarVisibility::VisibleWhenNeeded`] shows only while hovered,
+/// dragged or touch-panned, and fades in and out. Every other combination
+/// shows whenever the content overflows (the default policy, see
+/// [`ScrollBarVisibility`]).
+pub fn auto_hides(style: ScrollBarStyle, visibility: ScrollBarVisibility) -> bool {
+    style.kind == ScrollBarKind::Floating && visibility == ScrollBarVisibility::VisibleWhenNeeded
+}
+
 impl ScrollbarAxis {
     /// The content overflows `viewport` ([`overflows`]), whether or not the
     /// axis scrolls.
@@ -304,6 +313,9 @@ impl ScrollbarAxis {
         (self.offset - old).abs() > 1e-6
     }
 
+    /// Whether the bar shows now: never when the content fits, else as
+    /// `visibility` says, an auto-hiding bar ([`auto_hides`]) only while
+    /// hovered, dragged or touch-panned.
     pub fn should_paint(
         &self,
         viewport: f64,
@@ -313,12 +325,14 @@ impl ScrollbarAxis {
         if !self.overflows(viewport) {
             return false;
         }
-        let floating = style.kind == ScrollBarKind::Floating;
         match visibility {
             ScrollBarVisibility::AlwaysHidden => false,
             ScrollBarVisibility::AlwaysVisible => true,
             ScrollBarVisibility::VisibleWhenNeeded => {
-                !floating || self.hovered_bar || self.dragging || self.touch_panning
+                !auto_hides(style, visibility)
+                    || self.hovered_bar
+                    || self.dragging
+                    || self.touch_panning
             }
         }
     }
@@ -380,9 +394,10 @@ impl ScrollbarAxis {
         geom: ScrollbarGeometry,
     ) -> Option<PreparedScrollbar> {
         let target = self.fade_target(viewport, style, visibility);
-        if style.kind == ScrollBarKind::Solid {
-            // A Solid bar has no auto-hide: it is there whenever the content
-            // overflows, at full opacity from its first frame (agg-sharp's
+        if !auto_hides(style, visibility) {
+            // A bar with no auto-hide (any Solid bar, and any bar that is not
+            // `VisibleWhenNeeded`) is there whenever the content overflows,
+            // at full opacity from its first frame (agg-sharp's
             // `ScrollBarAppearanceTests.DefaultsKeepTheLegacyGeometry`).
             self.visibility_anim = crate::animation::Tween::new(target, SCROLL_BAR_FADE_SECS);
         } else {

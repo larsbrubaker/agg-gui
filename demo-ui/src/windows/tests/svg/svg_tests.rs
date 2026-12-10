@@ -9,7 +9,7 @@ struct VisibilityGuard;
 
 impl Drop for VisibilityGuard {
     fn drop(&mut self) {
-        set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded);
+        set_scroll_visibility(ScrollBarVisibility::default());
     }
 }
 
@@ -37,7 +37,12 @@ fn svg_test_keeps_header_fixed_above_bidirectional_scroll_area() {
     let props = scroll.properties();
     assert_property(&props, "v_enabled", "true");
     assert_property(&props, "h_enabled", "true");
-    assert_property(&props, "bar_visibility", "VisibleWhenNeeded");
+    // The global default: a bar shows whenever its content overflows.
+    assert_property(
+        &props,
+        "bar_visibility",
+        &format!("{:?}", ScrollBarVisibility::default()),
+    );
     assert_positive_property(&props, "max_scroll");
     assert_positive_property(&props, "h_max_scroll");
 }

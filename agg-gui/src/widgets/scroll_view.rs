@@ -32,19 +32,23 @@ use super::scrollbar::{
     DEFAULT_GRAB_MARGIN,
 };
 
-/// How the scrollbar is shown.  Matches egui's `ScrollBarVisibility`.
+/// How the scrollbar is shown.  The names follow egui's `ScrollBarVisibility`.
 ///
-/// Hover-only behaviour is controlled by [`ScrollBarKind::Floating`] on the
-/// [`ScrollBarStyle`], not by this enum — a Floating bar with
-/// `VisibleWhenNeeded` only appears on hover; a Solid bar with
-/// `VisibleWhenNeeded` is always visible when content overflows.
+/// The default is [`Self::AlwaysVisible`]: a bar shows whenever its content
+/// overflows the view and is hidden when it fits, so a user can always see
+/// that there is more to scroll to. Auto-hide is the opt-in
+/// [`Self::VisibleWhenNeeded`] together with [`ScrollBarKind::Floating`]: such
+/// a bar stays out of sight until the cursor enters its hover zone (or it is
+/// dragged or touch-panned). A Solid bar never auto-hides, so for it the two
+/// are the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ScrollBarVisibility {
-    /// Paint whenever content overflows, regardless of hover.
+    /// Paint whenever content overflows, regardless of hover.  Default.
+    #[default]
     AlwaysVisible,
     /// Paint when content overflows.  If the style is `Floating` the bar
-    /// additionally hides until the cursor enters the hover zone.
-    #[default]
+    /// additionally hides until the cursor enters the hover zone
+    /// (auto-hide).
     VisibleWhenNeeded,
     /// Never paint — wheel/drag still work, but no visual indicator.
     AlwaysHidden,
@@ -292,7 +296,7 @@ impl ScrollBarStyle {
 
 std::thread_local! {
     static CURRENT_SCROLL_STYLE:      Cell<ScrollBarStyle>      = Cell::new(ScrollBarStyle::default());
-    static CURRENT_SCROLL_VISIBILITY: Cell<ScrollBarVisibility> = const { Cell::new(ScrollBarVisibility::VisibleWhenNeeded) };
+    static CURRENT_SCROLL_VISIBILITY: Cell<ScrollBarVisibility> = const { Cell::new(ScrollBarVisibility::AlwaysVisible) };
     static SCROLL_STYLE_EPOCH:        Cell<u64>                 = const { Cell::new(1) };
 }
 

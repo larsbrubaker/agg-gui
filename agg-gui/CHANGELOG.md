@@ -10,6 +10,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `claim_web_key(key)` / `release_web_key` / `is_web_key_claimed`: claim a key pressed without
+  Ctrl/Cmd (with or without Shift, never with Alt) from the browser, so the web keyboard bridge
+  `preventDefault()`s it after forwarding it to the app. For F-keys an app binds itself, such as
+  F3 / Shift+F3 for its own find next / previous, which the browser otherwise takes to open or
+  step its page search. F1 stays claimed for every app.
+
 - `TextAreaHistory` and `TextArea::with_history(handle)`: a shared, cloneable handle that keeps a
   `TextArea`'s undo / redo history and scroll position outside the widget, so an app that rebuilds
   its editor (switching tabs) continues the same undo stack and returns to the same place in the
@@ -98,6 +104,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   painter gets the button's text colour, so the icon follows the theme like a glyph label.
 
 ### Changed
+
+- Scroll bars show whenever their content overflows, by default. `ScrollBarVisibility::default()`
+  and the global `current_scroll_visibility()` are now `AlwaysVisible` (was `VisibleWhenNeeded`),
+  so the default floating bar is painted at its thin width without hovering (and grows on hover as
+  before) in every widget that follows the global policy: `ScrollView` and the views built on it,
+  `TextArea`, `RichTextEdit`, the Markdown editor and the combo-box popup. A bar is still hidden
+  when its content fits. A bar that does not auto-hide is at full opacity from its first frame
+  instead of fading in. Auto-hide (a floating bar out of sight until hovered, dragged or
+  touch-panned) is opt-in: `set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for the
+  whole app, or `ScrollView::with_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for one
+  view, with the default `Floating` style. Apps that relied on the old default get it back that way.
 
 - A `TextArea` edit made through a bound `TextEditState` by someone else (another view writing
   back, a find-and-replace, a reload the app does not clear) is now an undo step of its own,

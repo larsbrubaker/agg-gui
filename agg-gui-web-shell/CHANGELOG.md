@@ -14,6 +14,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   chords of named keys from the browser at start (`agg_gui::claim_web_key_chord`), such as
   `Key::PageDown` / `Key::PageUp` for an app that switches its own tabs with them. A config built
   with a struct literal needs the new field (`claimed_key_chords: Vec::new()`).
+- `WebShellConfig::with_claimed_key(key)` and the `claimed_keys` field claim keys pressed without
+  Ctrl/Cmd from the browser at start (`agg_gui::claim_web_key`), such as `Key::F(3)` for an app's
+  own find next / previous (Shift+F3 included). A config built with a struct literal needs the new
+  field (`claimed_keys: Vec::new()`).
 
 ## [0.9.0]
 

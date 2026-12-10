@@ -218,6 +218,12 @@ pub struct WebShellConfig {
     /// Applied at start through [`agg_gui::claim_web_key_chord`]; a browser
     /// that reserves a chord still acts on it. Empty by default.
     pub claimed_key_chords: Vec<agg_gui::Key>,
+    /// Keys pressed without Ctrl/Cmd (with or without Shift) the app takes
+    /// from the browser, such as [`agg_gui::Key::F`]`(3)` for the app's own
+    /// find next / previous (the browser would otherwise open its page
+    /// search). Applied at start through [`agg_gui::claim_web_key`]. Empty by
+    /// default.
+    pub claimed_keys: Vec<agg_gui::Key>,
 }
 
 impl WebShellConfig {
@@ -243,6 +249,7 @@ impl WebShellConfig {
             keyboard_needs_focus: false,
             claimed_shortcuts: Vec::new(),
             claimed_key_chords: Vec::new(),
+            claimed_keys: Vec::new(),
         }
     }
 
@@ -354,8 +361,17 @@ impl WebShellConfig {
         self
     }
 
-    /// Hand [`Self::claimed_shortcuts`] and [`Self::claimed_key_chords`] to
-    /// the keyboard bridge's policy.
+    /// Claim `key` pressed without Ctrl/Cmd for the app (see
+    /// [`Self::claimed_keys`]).
+    pub fn with_claimed_key(mut self, key: agg_gui::Key) -> Self {
+        if !self.claimed_keys.contains(&key) {
+            self.claimed_keys.push(key);
+        }
+        self
+    }
+
+    /// Hand [`Self::claimed_shortcuts`], [`Self::claimed_key_chords`] and
+    /// [`Self::claimed_keys`] to the keyboard bridge's policy.
     /// Start-up calls it before the keyboard listeners go in.
     // Only the wasm runtime calls this outside the tests.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -365,6 +381,9 @@ impl WebShellConfig {
         }
         for key in &self.claimed_key_chords {
             agg_gui::claim_web_key_chord(key.clone());
+        }
+        for key in &self.claimed_keys {
+            agg_gui::claim_web_key(key.clone());
         }
     }
 }
@@ -434,6 +453,7 @@ mod tests {
         assert!(!cfg.keyboard_needs_focus);
         assert!(cfg.claimed_shortcuts.is_empty());
         assert!(cfg.claimed_key_chords.is_empty());
+        assert!(cfg.claimed_keys.is_empty());
     }
 
     #[test]
@@ -471,5 +491,19 @@ mod tests {
         assert!(!agg_gui::is_web_key_chord_claimed(&Key::Home));
         agg_gui::release_web_key_chord(&Key::PageDown);
         agg_gui::release_web_key_chord(&Key::PageUp);
+    }
+
+    #[test]
+    fn a_claimed_bare_key_reaches_the_key_policy() {
+        use agg_gui::Key;
+        assert!(!agg_gui::is_web_key_claimed(&Key::F(3)));
+        let cfg = WebShellConfig::new("c")
+            .with_claimed_key(Key::F(3))
+            .with_claimed_key(Key::F(3));
+        assert_eq!(cfg.claimed_keys, vec![Key::F(3)]);
+        cfg.apply_shortcut_claims();
+        assert!(agg_gui::is_web_key_claimed(&Key::F(3)));
+        assert!(!agg_gui::is_web_key_claimed(&Key::F(5)));
+        agg_gui::release_web_key(&Key::F(3));
     }
 }
