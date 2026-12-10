@@ -553,10 +553,11 @@ fn test_scroll_view_reports_overlay_animation_draw_need() {
 
     let mut scroll = ScrollView::new(Box::new(SizedBox::fixed(50.0, 300.0)))
         .with_style(ScrollBarStyle::thin())
-        .with_bar_visibility(crate::ScrollBarVisibility::AlwaysVisible);
+        .with_bar_visibility(crate::ScrollBarVisibility::VisibleWhenNeeded);
     scroll.layout(Size::new(100.0, 100.0));
-    // An always-visible bar is at full opacity from its first frame, so the
-    // tween here is the thin bar growing under the hovering cursor.
+    // An always-visible bar is at full opacity and full width from its first
+    // frame, so the tweens here are an auto-hiding bar fading in and growing
+    // under the hovering cursor.
     let strip = scroll.scroll_bar_properties().vertical.strip;
     scroll.on_event(&crate::Event::MouseMove {
         pos: crate::Point::new(strip.x + strip.width * 0.5, 50.0),

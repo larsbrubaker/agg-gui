@@ -123,14 +123,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - Scroll bars show whenever their content overflows, by default. `ScrollBarVisibility::default()`
   and the global `current_scroll_visibility()` are now `AlwaysVisible` (was `VisibleWhenNeeded`),
-  so the default floating bar is painted at its thin width without hovering (and grows on hover as
-  before) in every widget that follows the global policy: `ScrollView` and the views built on it,
-  `TextArea`, `RichTextEdit`, the Markdown editor and the combo-box popup. A bar is still hidden
-  when its content fits. A bar that does not auto-hide is at full opacity from its first frame
-  instead of fading in. Auto-hide (a floating bar out of sight until hovered, dragged or
-  touch-panned) is opt-in: `set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for the
-  whole app, or `ScrollView::with_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for one
-  view, with the default `Floating` style. Apps that relied on the old default get it back that way.
+  so the default floating bar is painted without hovering in every widget that follows the global
+  policy: `ScrollView` and the views built on it, `TextArea`, `RichTextEdit`, the Markdown editor
+  and the combo-box popup. A bar is still hidden when its content fits. A bar that does not
+  auto-hide is at full opacity from its first frame instead of fading in, and a floating one rests
+  at its full `bar_width` (10 px by default) instead of the 2 px `floating_width`, so it can be
+  seen and grabbed without hovering; hover still highlights the thumb. The theme's resting
+  `scroll_thumb` is darker to match, about 3.5:1 against the track or better in both themes
+  (dark: white at 0.40 alpha, was 0.18; light: black at 0.50, was 0.18), with
+  `scroll_thumb_hovered` / `scroll_thumb_dragging` raised to 0.55 / 0.70 (dark) and 0.62 / 0.75
+  (light). Auto-hide (a floating bar out of sight until hovered, dragged or touch-panned, thin at
+  `floating_width` and growing on hover) is opt-in:
+  `set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for the whole app, or
+  `ScrollView::with_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)` for one view, with the
+  default `Floating` style. Apps that relied on the old default get it back that way. The `thin()`
+  preset's 2 px rest now shows only under auto-hide.
 
 - A `TextArea` edit made through a bound `TextEditState` by someone else (another view writing
   back, a find-and-replace, a reload the app does not clear) is now an undo step of its own,

@@ -364,10 +364,13 @@ impl Visuals {
             // Track
             track_bg: Color::rgb(0.25, 0.25, 0.28),
             // Scrollbar
+            // The resting thumb is about 3.5:1 against its track on the
+            // dark fills (WCAG's 3:1 for a control), so a bar that shows
+            // without hover can be seen.
             scroll_track: Color::rgba(1.0, 1.0, 1.0, 0.04),
-            scroll_thumb: Color::rgba(1.0, 1.0, 1.0, 0.18),
-            scroll_thumb_hovered: Color::rgba(1.0, 1.0, 1.0, 0.32),
-            scroll_thumb_dragging: Color::rgba(1.0, 1.0, 1.0, 0.45),
+            scroll_thumb: Color::rgba(1.0, 1.0, 1.0, 0.40),
+            scroll_thumb_hovered: Color::rgba(1.0, 1.0, 1.0, 0.55),
+            scroll_thumb_dragging: Color::rgba(1.0, 1.0, 1.0, 0.70),
             // Separator
             separator: Color::rgba(1.0, 1.0, 1.0, 0.10),
             // Selection
@@ -416,10 +419,12 @@ impl Visuals {
             // Track
             track_bg: Color::rgb(0.85, 0.86, 0.88),
             // Scrollbar
+            // The resting thumb is about 3.8:1 against its track on the
+            // light fills (WCAG's 3:1 for a control).
             scroll_track: Color::rgba(0.0, 0.0, 0.0, 0.04),
-            scroll_thumb: Color::rgba(0.0, 0.0, 0.0, 0.18),
-            scroll_thumb_hovered: Color::rgba(0.0, 0.0, 0.0, 0.32),
-            scroll_thumb_dragging: Color::rgba(0.0, 0.0, 0.0, 0.45),
+            scroll_thumb: Color::rgba(0.0, 0.0, 0.0, 0.50),
+            scroll_thumb_hovered: Color::rgba(0.0, 0.0, 0.0, 0.62),
+            scroll_thumb_dragging: Color::rgba(0.0, 0.0, 0.0, 0.75),
             // Separator
             separator: Color::rgba(0.0, 0.0, 0.0, 0.12),
             // Selection

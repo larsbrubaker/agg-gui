@@ -28,8 +28,8 @@ use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
 use crate::widget::Widget;
 
 use super::scrollbar::{
-    overflows, paint_prepared_scrollbar, ScrollbarAxis, ScrollbarGeometry, ScrollbarOrientation,
-    DEFAULT_GRAB_MARGIN,
+    overflows, paint_prepared_scrollbar, rests_at_full_width, ScrollbarAxis, ScrollbarGeometry,
+    ScrollbarOrientation, DEFAULT_GRAB_MARGIN,
 };
 
 /// How the scrollbar is shown.  The names follow egui's `ScrollBarVisibility`.
@@ -96,9 +96,11 @@ pub struct ScrollBarStyle {
     /// Width of the full-size bar in pixels.  This is the bar width when the
     /// user is hovering or interacting with it.
     pub bar_width: f64,
-    /// Thin width shown when the bar is dormant (not hovered, not dragging).
-    /// Matches egui's `floating_width`.  On hover the bar grows from this to
-    /// [`Self::bar_width`].  Set equal to `bar_width` to disable the expand
+    /// Thin width of an auto-hiding bar while it is dormant (not hovered,
+    /// not dragging). Matches egui's `floating_width`.  On hover the bar
+    /// grows from this to [`Self::bar_width`]. A floating bar that does not
+    /// auto-hide (the default [`ScrollBarVisibility::AlwaysVisible`]) rests
+    /// at `bar_width` instead, so it can be seen and grabbed without hover.  Set equal to `bar_width` to disable the expand
     /// effect.  Only takes effect when smaller than `bar_width`.
     pub floating_width: f64,
     /// Minimum length of the draggable thumb.
@@ -254,12 +256,11 @@ impl ScrollBarStyle {
             snap_on_hover: false,
         }
     }
-    /// Preset matching egui's `ScrollStyle::thin` — a narrow floating bar
-    /// that's always visible at its thin width and expands to full width when
-    /// hovered.  Callers should pair this with
-    /// [`ScrollBarVisibility::AlwaysVisible`] so the dormant thin bar is
-    /// rendered even when the cursor isn't over it (the appearance panel's
-    /// preset button does this).
+    /// Preset matching egui's `ScrollStyle::thin` — a floating bar with a
+    /// 2 px dormant width that expands to full width when hovered. The thin
+    /// width only shows on an auto-hiding bar
+    /// ([`ScrollBarVisibility::VisibleWhenNeeded`]); with
+    /// [`ScrollBarVisibility::AlwaysVisible`] the bar rests at full width.
     pub fn thin() -> Self {
         Self {
             bar_width: 10.0,

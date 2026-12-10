@@ -176,3 +176,103 @@ fn a_default_text_area_shows_its_bar_on_overflow_and_auto_hide_is_opt_in() {
         "text that fits paints no bar under either policy"
     );
 }
+
+/// Restores the thread's visuals when a test that switches theme ends.
+struct VisualsGuard(crate::Visuals);
+
+impl Drop for VisualsGuard {
+    fn drop(&mut self) {
+        crate::set_visuals(self.0.clone());
+    }
+}
+
+/// WCAG relative luminance of an 8-bit sRGB pixel.
+fn luminance(px: [u8; 3]) -> f64 {
+    let lin = |c: u8| {
+        let c = c as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(px[0]) + 0.7152 * lin(px[1]) + 0.0722 * lin(px[2])
+}
+
+/// WCAG contrast ratio between two pixels.
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn pixel_at(fb: &Framebuffer, x: f64, y: f64) -> [u8; 3] {
+    let i = (y as usize * fb.width() as usize + x as usize) * 4;
+    let px = fb.pixels();
+    [px[i], px[i + 1], px[i + 2]]
+}
+
+#[test]
+fn a_default_bar_rests_at_full_width_with_a_contrasting_thumb_in_both_themes() {
+    let _clock = clock::scoped_virtual(None);
+    let _visuals = VisualsGuard(crate::current_visuals());
+    for (name, visuals) in [
+        ("light", crate::Visuals::light()),
+        ("dark", crate::Visuals::dark()),
+    ] {
+        crate::set_visuals(visuals.clone());
+        let mut scroll = default_view(100.0, 500.0);
+        let mut fb = Framebuffer::new(200, 100);
+        {
+            let mut ctx = GfxCtx::new(&mut fb);
+            ctx.clear(visuals.window_fill);
+            scroll.paint_overlay(&mut ctx);
+        }
+        let style = current_scroll_style();
+        let bar = scroll.scroll_bar_properties().vertical;
+        // Not hovered, yet the bar is at its full (hover) width, not the
+        // thin floating width.
+        assert_eq!(bar.track.width, style.bar_width, "{name} track");
+        assert_eq!(bar.thumb.width, style.bar_width, "{name} thumb");
+
+        // The thumb (at the top, offset 0) stands out from the track below it.
+        let cx = bar.thumb.x + bar.thumb.width * 0.5;
+        let thumb_px = pixel_at(&fb, cx, bar.thumb.y + bar.thumb.height * 0.5);
+        let track_px = pixel_at(&fb, cx, bar.track.y + 5.0);
+        assert!(
+            bar.track.y + 5.0 < bar.thumb.y,
+            "{name}: the sampled track point lies below the thumb"
+        );
+        let ratio = contrast(thumb_px, track_px);
+        assert!(
+            ratio >= 3.0,
+            "{name}: thumb {thumb_px:?} on track {track_px:?} is {ratio:.2}:1, want >= 3:1"
+        );
+    }
+}
+
+#[test]
+fn an_auto_hiding_bar_still_rests_thin_and_grows_on_hover() {
+    let _clock = clock::scoped_virtual(None);
+    let content = SizedBox::new().with_width(100.0).with_height(500.0);
+    let mut scroll = ScrollView::new(Box::new(content))
+        .with_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded);
+    scroll.layout(Size::new(200.0, 100.0));
+    scroll.set_bounds(Rect::new(0.0, 0.0, 200.0, 100.0));
+    let style = current_scroll_style();
+    paint_bars(&mut scroll);
+    let bar = scroll.scroll_bar_properties().vertical;
+    assert_eq!(bar.track.width, style.floating_width);
+    assert_eq!(bar.thumb.width, style.floating_width);
+
+    // Hovering it grows it to full width over the grow tween.
+    scroll.on_event(&Event::MouseMove {
+        pos: Point::new(bar.strip.x + bar.strip.width * 0.5, 50.0),
+    });
+    paint_bars(&mut scroll);
+    clock::advance(std::time::Duration::from_secs(1));
+    paint_bars(&mut scroll);
+    assert_eq!(
+        scroll.scroll_bar_properties().vertical.thumb.width,
+        style.bar_width
+    );
+}

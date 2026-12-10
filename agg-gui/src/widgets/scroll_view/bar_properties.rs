@@ -124,8 +124,15 @@ impl ScrollView {
         strip: Rect,
         reserved: f64,
     ) -> ScrollBarAxisProperties {
+        // A bar that rests at full width is full width before its first
+        // paint has moved the hover tween there.
+        let t = if rests_at_full_width(self.style, self.bar_visibility) {
+            1.0
+        } else {
+            axis.hover_anim.value()
+        };
         let (track, thumb) = axis
-            .bar_rects(viewport, self.style, geom, axis.hover_anim.value())
+            .bar_rects(viewport, self.style, geom, t)
             .unwrap_or_default();
         ScrollBarAxisProperties {
             showing: axis.can_scroll(viewport)

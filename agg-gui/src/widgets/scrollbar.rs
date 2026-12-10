@@ -104,6 +104,18 @@ pub fn auto_hides(style: ScrollBarStyle, visibility: ScrollBarVisibility) -> boo
     style.kind == ScrollBarKind::Floating && visibility == ScrollBarVisibility::VisibleWhenNeeded
 }
 
+/// Whether a bar rests at its full, hovered width: a
+/// [`ScrollBarKind::Floating`] bar that does not auto-hide ([`auto_hides`]),
+/// which is the default. It is on screen whenever its content overflows, so
+/// it is drawn wide enough to see and grab without hovering; hover still
+/// highlights its thumb. An auto-hiding bar rests at its thin
+/// `floating_width` and grows on hover. A [`ScrollBarKind::Solid`] bar's
+/// track is always full width and its thumb follows
+/// [`ScrollThumbRest`](super::scroll_view::ScrollThumbRest).
+pub fn rests_at_full_width(style: ScrollBarStyle, visibility: ScrollBarVisibility) -> bool {
+    style.kind == ScrollBarKind::Floating && !auto_hides(style, visibility)
+}
+
 impl ScrollbarAxis {
     /// The content overflows `viewport` ([`overflows`]), whether or not the
     /// axis scrolls.
@@ -407,9 +419,11 @@ impl ScrollbarAxis {
         // The width eases on even while the bar is hidden, so a bar that
         // faded out mid-shrink is back at its dormant width when it next
         // shows rather than resuming a stale width.
-        let hover_target = if self.interact() { 1.0 } else { 0.0 };
-        if style.snap_on_hover {
-            // agg-sharp's classic bar: the growth jumps, no ease.
+        let full = rests_at_full_width(style, visibility);
+        let hover_target = if full || self.interact() { 1.0 } else { 0.0 };
+        if style.snap_on_hover || full {
+            // agg-sharp's classic bar: the growth jumps, no ease. A bar that
+            // rests at full width is there from its first frame.
             self.hover_anim = crate::animation::Tween::new(hover_target, SCROLL_BAR_GROW_SECS);
         } else {
             self.hover_anim.set_target(hover_target);
