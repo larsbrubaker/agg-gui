@@ -30,6 +30,7 @@ pub mod color_wheel_picker;
 pub mod combo_box;
 pub mod conditional;
 pub mod container;
+pub mod document_tabs;
 pub mod drag_value;
 pub mod flex;
 pub mod flex_row;
@@ -114,6 +115,7 @@ pub use combo_box::{
 };
 pub use conditional::Conditional;
 pub use container::Container;
+pub use document_tabs::{DocumentTab, DocumentTabs, DocumentTabsEvent};
 pub use drag_value::DragValue;
 pub use flex::{FlexColumn, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP};
 pub use flex_row::FlexRow;

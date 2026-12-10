@@ -18,6 +18,18 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `focus::request_focus_traversal(forward)` moves keyboard focus to the next or previous focusable
   widget, as Tab / Shift+Tab do, at the next layout: for an app key that cycles focus between
   areas (F6) from a key handler, which cannot reach the `App`.
+- `DocumentTabs`, a stock strip of closable, drag-reorderable document tabs for editors (one tab
+  per open file). It is model-agnostic: the app passes a closure returning its tabs
+  (`DocumentTab`: a stable id, title, tooltip and the flags active, dirty, preview and missing),
+  read every layout and paint, and a handler that receives `DocumentTabsEvent`s (`Activate`,
+  `Close`, `Pin` on a double click, `Reorder { from, to }`, `New` from the + button, and
+  `MenuAction` from the context menu whose entries the app supplies through
+  `with_context_menu`). Titles elide to fit 90–240 px tabs; unsaved tabs show a dot that turns
+  into × on hover; preview tabs are faux italic, missing files struck through. A tab dragged
+  past the threshold slides its neighbours aside, scrolls the strip at its edges, and Escape
+  cancels; Ctrl+Shift+PageUp / PageDown (Cmd on macOS) moves the active tab when the focused
+  widget leaves those keys alone. `document_surface(&Visuals)` is the colour the active tab
+  shares with the document below it. Shown in the demo's Misc Demos window.
 - `decode_image_bytes(bytes)` decodes a picture file (PNG, JPEG, GIF, WebP, BMP, ICO, SVG) the
   way a remote image loader's bytes are decoded, into a `DecodedImage` (RGBA8 pixels, size and
   the pixel density the file declares). A host that keeps decoded pictures itself serves them
