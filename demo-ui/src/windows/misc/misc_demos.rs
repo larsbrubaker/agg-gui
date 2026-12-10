@@ -8,6 +8,7 @@ use agg_gui::{
     Rebuilder, Rect, Resize, ScrollView, Size, SizedBox, Slider, Widget,
 };
 
+use super::document_tabs_section::document_tabs_section;
 use super::misc_sections::{
     checkboxes_section, colors_section, custom_collapsing_section, misc_widgets_section,
     paint_icon_section,
@@ -450,6 +451,17 @@ pub fn misc_demos(font: Arc<Font>) -> Box<dyn Widget> {
             CollapsingHeader::new("Tree", Arc::clone(&font))
                 .default_open(false)
                 .with_content(tree_section(&font)),
+        ),
+        0.0,
+    );
+
+    // ── Document tabs (default closed) ──────────────────────────────────────
+    // Not in egui: agg-gui's stock `DocumentTabs` strip (an original demo).
+    col.push(
+        Box::new(
+            CollapsingHeader::new("Document tabs", Arc::clone(&font))
+                .default_open(false)
+                .with_content(document_tabs_section(&font)),
         ),
         0.0,
     );

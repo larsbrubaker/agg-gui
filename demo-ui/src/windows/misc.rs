@@ -15,6 +15,7 @@ use agg_gui::{
     Slider, Widget,
 };
 
+mod document_tabs_section;
 mod interactive_container;
 mod misc_demos;
 mod misc_sections;
