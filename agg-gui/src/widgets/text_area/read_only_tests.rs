@@ -220,7 +220,14 @@ fn an_input_method_neither_commits_nor_composes() {
 /// appends a second line on `q` (telling the state, or not, as `notes`) and
 /// consumes it; returns the area and the intercept's call count.
 fn area_with_editing_intercept(notes: bool) -> (TextArea, Rc<Cell<u32>>) {
+    // The state holds "abc" when the area binds it, so "abc" is where undo
+    // stops (a write after binding would be an undo step of its own).
     let state = Rc::new(RefCell::new(TextEditState::default()));
+    {
+        let mut st = state.borrow_mut();
+        st.text = "abc".into();
+        st.note_text_change();
+    }
     let calls = Rc::new(Cell::new(0));
     let (s, c) = (Rc::clone(&state), Rc::clone(&calls));
     let mut ta = TextArea::new(font())
@@ -238,11 +245,6 @@ fn area_with_editing_intercept(notes: bool) -> (TextArea, Rc<Cell<u32>>) {
             }
             false
         });
-    {
-        let mut st = state.borrow_mut();
-        st.text = "abc".into();
-        st.note_text_change();
-    }
     ta.layout(Size::new(200.0, 100.0));
     ta.on_event(&Event::FocusGained);
     (ta, calls)

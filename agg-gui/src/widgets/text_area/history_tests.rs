@@ -1,8 +1,11 @@
-//! Tests for the shared [`TextAreaHistory`] handle (`history.rs`): a
-//! [`TextArea`] rebuilt with the same handle continues its undo stack and
-//! comes back at the same scroll position, two handles never share a step,
-//! a read-only area built on a handle still refuses edits, and an area built
-//! without a handle keeps its own history as before.
+//! Tests for the undo half of the shared [`TextAreaHistory`] handle
+//! (`history.rs`, `undo_stack.rs`): a [`TextArea`] rebuilt with the same
+//! handle continues its undo stack, an edit made outside the area is a step
+//! of its own, two handles never share a step, a read-only area built on a
+//! handle still refuses edits, the builder order does not matter, the steps
+//! share their text snapshots and stay within the byte budget, and an area
+//! built without a handle keeps its own history as before. The scroll half
+//! is tested in `history_scroll_tests.rs`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,10 +51,6 @@ fn ctrl_z(ta: &mut TextArea) {
             ..Modifiers::default()
         },
     });
-}
-
-fn long_text() -> String {
-    (0..200).map(|i| format!("line {i}\n")).collect()
 }
 
 #[test]
@@ -123,48 +122,6 @@ fn the_handle_order_against_with_edit_state_does_not_matter() {
         .with_edit_state(state("z"));
     assert!(!other.can_undo());
     assert!(history.can_undo());
-}
-
-#[test]
-fn scroll_is_restored_after_the_first_layout() {
-    let history = TextAreaHistory::new(state(&long_text()));
-    let mut first = area_on(&history);
-    first.set_scroll_offset(300.0);
-    assert_eq!(first.scroll_offset(), 300.0);
-    assert_eq!(history.scroll_offset(), 300.0);
-    drop(first);
-
-    let mut second = TextArea::new(font()).with_history(history.clone());
-    assert_eq!(
-        second.scroll_offset(),
-        0.0,
-        "nothing to clamp against before layout"
-    );
-    second.layout(Size::new(400.0, 200.0));
-    assert_eq!(second.scroll_offset(), 300.0);
-    // The restore happens once: scrolling afterwards is the user's.
-    second.set_scroll_offset(10.0);
-    second.layout(Size::new(400.0, 200.0));
-    assert_eq!(second.scroll_offset(), 10.0);
-    assert_eq!(history.scroll_offset(), 10.0);
-}
-
-#[test]
-fn a_restored_scroll_is_clamped_to_the_text_now_there() {
-    let edit = state(&long_text());
-    let history = TextAreaHistory::new(Rc::clone(&edit));
-    let mut first = area_on(&history);
-    first.set_scroll_offset(1.0e9);
-    drop(first);
-    {
-        let mut st = edit.borrow_mut();
-        st.text = "short".to_string();
-        st.cursor = 0;
-        st.anchor = 0;
-        st.note_text_change();
-    }
-    let second = area_on(&history);
-    assert_eq!(second.scroll_offset(), 0.0);
 }
 
 #[test]
@@ -260,4 +217,133 @@ fn areas_without_a_handle_keep_their_own_history() {
         !b.can_undo(),
         "with_edit_state alone starts a fresh history, as before"
     );
+}
+
+/// Replace the whole buffer from outside the area, as an app's other view or
+/// a replace command does.
+fn write_outside(edit: &Rc<RefCell<TextEditState>>, text: &str) {
+    let mut st = edit.borrow_mut();
+    st.text = text.to_string();
+    st.cursor = 0;
+    st.anchor = 0;
+    st.note_text_change();
+}
+
+#[test]
+fn an_outside_change_while_no_area_is_shown_is_one_undo_step() {
+    let edit = state("");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut first = area_on(&history);
+    type_char(&mut first, 'a');
+    drop(first);
+    write_outside(&edit, "a and a paragraph");
+
+    let mut second = area_on(&history);
+    assert!(second.can_undo());
+    second.undo();
+    assert_eq!(
+        second.text(),
+        "a",
+        "undo takes back the outside change alone"
+    );
+    second.undo();
+    assert_eq!(second.text(), "");
+    second.redo();
+    second.redo();
+    assert_eq!(
+        second.text(),
+        "a and a paragraph",
+        "redo reaches the outside change"
+    );
+}
+
+#[test]
+fn an_outside_change_while_the_area_is_live_is_one_undo_step() {
+    let edit = state("x");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut ta = area_on(&history);
+    type_char(&mut ta, 'y');
+    write_outside(&edit, "replaced");
+    ctrl_z(&mut ta);
+    assert_eq!(ta.text(), "xy");
+    ctrl_z(&mut ta);
+    assert_eq!(ta.text(), "x");
+}
+
+#[test]
+fn redo_after_an_outside_change_does_not_overwrite_it() {
+    let edit = state("");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut ta = area_on(&history);
+    type_char(&mut ta, 'a');
+    ta.undo();
+    write_outside(&edit, "outside");
+    assert!(!ta.can_redo());
+    ta.redo();
+    assert_eq!(ta.text(), "outside");
+    ta.undo();
+    assert_eq!(ta.text(), "");
+}
+
+#[test]
+fn text_set_before_the_handle_goes_into_the_handles_buffer() {
+    let edit = state("old");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let ta = TextArea::new(font())
+        .with_text("x")
+        .with_history(history.clone());
+    assert_eq!(ta.text(), "x");
+    assert_eq!(edit.borrow().text, "x");
+    assert!(
+        !ta.can_undo(),
+        "built text is where undo stops, in either order"
+    );
+}
+
+/// A text of `len` bytes with `steps` characters typed at its end.
+fn typed_steps(history: &TextAreaHistory, steps: usize) -> TextArea {
+    let mut ta = area_on(history);
+    ta.set_cursor_to_end();
+    for _ in 0..steps {
+        type_char(&mut ta, 'k');
+    }
+    ta
+}
+
+#[test]
+fn neighbouring_steps_share_one_text_snapshot() {
+    let text = "z".repeat(1000);
+    let history = TextAreaHistory::new(state(&text));
+    let _ta = typed_steps(&history, 10);
+    assert_eq!(history.step_count(), 10);
+    // One snapshot per step plus the starting text, each about 1000 bytes;
+    // two copies per step would be about 20 000.
+    let bytes = history.memory_bytes();
+    assert!(bytes <= 11 * 1010, "{bytes} bytes for 10 steps of 1000");
+    assert!(bytes >= 11 * 1000);
+}
+
+#[test]
+fn the_byte_budget_drops_the_oldest_steps() {
+    let text = "z".repeat(300);
+    let history = TextAreaHistory::new(state(&text)).with_byte_budget(1000);
+    let mut ta = typed_steps(&history, 10);
+    // Three snapshots of ~300 bytes fit: two steps.
+    assert_eq!(history.step_count(), 2);
+    assert!(history.memory_bytes() <= 1000);
+    ta.undo();
+    ta.undo();
+    assert_eq!(ta.text().len(), 308, "the two newest steps undo");
+    assert!(!ta.can_undo(), "the older ones were dropped");
+}
+
+#[test]
+fn the_newest_step_is_kept_even_past_the_budget() {
+    let text = "z".repeat(5000);
+    let history = TextAreaHistory::new(state(&text));
+    history.set_byte_budget(100);
+    let mut ta = typed_steps(&history, 3);
+    assert_eq!(history.step_count(), 1);
+    ta.undo();
+    assert_eq!(ta.text().len(), 5002);
 }

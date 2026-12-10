@@ -4,53 +4,100 @@
 //! gets both back when it builds a new area on the same handle.
 //!
 //! The handle owns the [`TextEditState`] its steps restore into: an undo step
-//! (`undo.rs`) holds whole-text snapshots of one buffer, so a history only
+//! (`undo_stack.rs`) holds text snapshots of one buffer, so a history only
 //! makes sense with the buffer it was recorded on. [`TextArea::with_history`]
 //! therefore binds the area to the handle's state, and
 //! [`TextArea::with_edit_state`] keeps the handle only while it is given that
 //! same state, in either builder order; any other state gets a fresh history
-//! of the area's own, as every area without a handle has.
+//! of the area's own, as every area without a handle has. Text given with
+//! [`TextArea::with_text`] goes into the handle's buffer, before or after.
 //!
 //! The history lives beside the edit state rather than inside it because
 //! `TextEditState` is `Clone`, and cloning it must stay cheap (the snapshots
 //! would be copied with it).
 //!
-//! Scrolling: the area writes its vertical and sideways offsets into the
-//! handle whenever they move, and an area built with a handle puts them back
-//! at its first layout with a real size, since `set_scroll_offset` clamps to
-//! the wrapped text, which exists only after layout.
+//! Scrolling: the area records where it is scrolled to as a place in the
+//! text, not in pixels: the source byte where its first visible row starts,
+//! the fraction of that row scrolled past, and the sideways offset of
+//! unwrapped text. A rebuilt area at another font size or width therefore
+//! shows the same text on top. It writes that whenever its offset moves, and
+//! an area built with a handle puts it back once, at its first layout given a
+//! non-empty size (the wrapped rows it needs exist only after layout),
+//! clamped to the text then: vertically to the last row, sideways to the
+//! widest line.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
-use super::undo::TextAreaUndoHistory;
+use super::undo_stack::TextAreaUndoHistory;
 use super::TextArea;
+use crate::geometry::Size;
+use crate::text::measure_advance;
 use crate::widgets::text_field_core::TextEditState;
+
+/// Where an area on the handle was scrolled to (see the module header).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ScrollPlace {
+    /// Source byte where the first visible row starts.
+    top_byte: usize,
+    /// How much of that row is scrolled past, `0.0..1.0`.
+    row_fraction: f64,
+    /// Sideways offset of unwrapped text, in pixels.
+    h_offset: f64,
+}
 
 /// What a [`TextAreaHistory`] handle shares.
 pub(super) struct HistoryInner {
     /// The buffer every step restores into.
     pub(super) edit: Rc<RefCell<TextEditState>>,
     pub(super) undo: TextAreaUndoHistory,
-    /// Vertical offset from the top, and sideways offset of unwrapped text.
-    scroll: (f64, f64),
+    scroll: ScrollPlace,
 }
 
 /// A shared handle on one buffer's undo / redo history and scroll position
 /// (see the module header). Clones share the same history.
+///
+/// Build one area at a time on a handle. Two areas shown at once on the same
+/// handle share the undo steps correctly, but each writes its own scroll
+/// position into the handle as it moves, so the next rebuild returns to
+/// whichever moved last.
 #[derive(Clone)]
 pub struct TextAreaHistory(Rc<RefCell<HistoryInner>>);
 
 impl TextAreaHistory {
     /// A history for `edit`, starting at its current text (where undo stops)
-    /// and scrolled to the top.
+    /// and scrolled to the top, with the default byte budget
+    /// ([`DEFAULT_UNDO_BYTE_BUDGET`](super::DEFAULT_UNDO_BYTE_BUDGET)).
     pub fn new(edit: Rc<RefCell<TextEditState>>) -> Self {
         let undo = TextAreaUndoHistory::new(&edit.borrow());
         Self(Rc::new(RefCell::new(HistoryInner {
             edit,
             undo,
-            scroll: (0.0, 0.0),
+            scroll: ScrollPlace::default(),
         })))
+    }
+
+    /// [`set_byte_budget`](Self::set_byte_budget) as a builder.
+    pub fn with_byte_budget(self, bytes: usize) -> Self {
+        self.set_byte_budget(bytes);
+        self
+    }
+
+    /// Keep at most `bytes` of text snapshots, dropping the oldest steps past
+    /// it (the newest step is always kept).
+    pub fn set_byte_budget(&self, bytes: usize) {
+        self.0.borrow_mut().undo.set_byte_budget(bytes);
+    }
+
+    /// Bytes of text the steps hold now, each shared snapshot counted once.
+    pub fn memory_bytes(&self) -> usize {
+        self.0.borrow().undo.memory_bytes()
+    }
+
+    /// How many steps undo can take back (not counting an outside change
+    /// that becomes one at the next undo).
+    pub fn step_count(&self) -> usize {
+        self.0.borrow().undo.step_count()
     }
 
     /// The buffer this history belongs to.
@@ -68,20 +115,19 @@ impl TextAreaHistory {
         inner.undo.clear(&st);
     }
 
-    /// Whether there is a step to undo (ignores read-only; see
-    /// [`TextArea::can_undo`]).
+    /// Whether there is a step to undo, an outside change included (ignores
+    /// read-only; see [`TextArea::can_undo`]).
     pub fn can_undo(&self) -> bool {
-        self.0.borrow().undo.can_undo()
+        let inner = self.0.borrow();
+        let st = inner.edit.borrow();
+        inner.undo.can_undo(&st)
     }
 
     /// Whether there is an undone step to redo.
     pub fn can_redo(&self) -> bool {
-        self.0.borrow().undo.can_redo()
-    }
-
-    /// The vertical scroll offset last written by an area on this handle.
-    pub fn scroll_offset(&self) -> f64 {
-        self.0.borrow().scroll.0
+        let inner = self.0.borrow();
+        let st = inner.edit.borrow();
+        inner.undo.can_redo(&st)
     }
 
     /// Whether this history belongs to `edit`.
@@ -89,12 +135,12 @@ impl TextAreaHistory {
         Rc::ptr_eq(&self.0.borrow().edit, edit)
     }
 
-    pub(super) fn inner(&self) -> Ref<'_, HistoryInner> {
-        self.0.borrow()
-    }
-
     pub(super) fn inner_mut(&self) -> RefMut<'_, HistoryInner> {
         self.0.borrow_mut()
+    }
+
+    fn inner(&self) -> Ref<'_, HistoryInner> {
+        self.0.borrow()
     }
 }
 
@@ -103,11 +149,19 @@ impl TextArea {
     /// `history.rs`): the area edits `history`'s buffer, continues its undo
     /// stack, and returns to its scroll position at the first layout. Build
     /// each new area for the same buffer with a clone of the same handle.
+    /// Text given with [`with_text`](Self::with_text) before this goes into
+    /// that buffer as where undo stops.
     pub fn with_history(mut self, history: TextAreaHistory) -> Self {
+        let built_text = self
+            .text_from_builder
+            .then(|| self.edit.borrow().text.clone());
         self.edit = history.edit_state();
         self.history = history;
         self.restore_scroll = true;
         self.cached_wrap_width = -1.0;
+        if let Some(text) = built_text {
+            self = self.with_text(text);
+        }
         self
     }
 
@@ -117,27 +171,50 @@ impl TextArea {
         self.history.clone()
     }
 
-    /// Record the current offsets in the history handle, unless a restore is
-    /// still waiting for the first layout (whose clamp would otherwise
-    /// overwrite the saved position with the top).
+    /// Record where the area is scrolled to in the history handle, unless a
+    /// restore is still waiting for the first layout (whose clamp would
+    /// otherwise overwrite the saved place with the top), or there are no
+    /// wrapped rows to name a place by.
     pub(super) fn save_scroll(&self) {
-        if !self.restore_scroll {
-            self.history.inner_mut().scroll = (self.vbar.offset, self.h_offset);
+        if self.restore_scroll || self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+            return;
         }
+        let rows = (self.vbar.offset / self.cached_line_h).max(0.0);
+        let row = (rows.floor() as usize).min(self.cached_lines.len() - 1);
+        self.history.inner_mut().scroll = ScrollPlace {
+            top_byte: self.cached_lines[row].start,
+            row_fraction: (rows - row as f64).clamp(0.0, 1.0),
+            h_offset: self.h_offset,
+        };
     }
 
-    /// At the first layout with a real size, scroll back to where the
-    /// handle's last area was, clamped to the text now wrapped.
-    pub(super) fn restore_scroll_if_pending(&mut self) {
-        if !self.restore_scroll || self.inner_height() <= 0.0 {
+    /// At the first layout given a non-empty `available` size, scroll back to
+    /// the place the handle's last area recorded, clamped to the text now
+    /// wrapped (see the module header).
+    pub(super) fn restore_scroll_if_pending(&mut self, available: Size) {
+        if !self.restore_scroll || available.width <= 0.0 || available.height <= 0.0 {
             return;
         }
         self.restore_scroll = false;
-        let (v, h) = self.history.inner().scroll;
-        if !self.word_wrap {
-            self.h_offset = h.max(0.0);
+        if self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+            return;
         }
-        self.vbar.offset = v.clamp(0.0, self.max_scroll_y());
+        let place = self.history.inner().scroll;
+        let row = self
+            .cached_lines
+            .partition_point(|line| line.start <= place.top_byte)
+            .saturating_sub(1);
+        let offset = (row as f64 + place.row_fraction) * self.cached_line_h;
+        self.vbar.offset = offset.clamp(0.0, self.max_scroll_y());
+        if !self.word_wrap {
+            let widest = self
+                .cached_lines
+                .iter()
+                .map(|line| measure_advance(&self.font, &line.text, self.font_size))
+                .fold(0.0, f64::max);
+            let most = (widest - self.inner_width()).max(0.0);
+            self.h_offset = place.h_offset.clamp(0.0, most);
+        }
         self.publish_scroll_offset();
     }
 }

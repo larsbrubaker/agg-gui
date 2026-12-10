@@ -21,6 +21,7 @@ impl TextArea {
             epoch,
         };
         self.clear_undo_history();
+        self.text_from_builder = true;
         self
     }
 

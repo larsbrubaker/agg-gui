@@ -13,13 +13,19 @@
 //!
 //! The edit funnels in `edit_ops.rs` call [`TextArea::begin_undoable_edit`]
 //! before and [`TextArea::record_edit`] after they change the text. A change
-//! made through the shared [`TextEditState`] handle by someone else is taken
-//! as the start of the next step (C#'s `AcceptUnrecordedChange` for the
-//! `Text` setter), detected by its content epoch.
+//! made through the shared [`TextEditState`] handle by someone else (another
+//! view writing back, a replace, a reload the app does not clear), detected by
+//! its content epoch, becomes a step of its own when the area next edits,
+//! undoes or redoes: undo takes it back as one, and a redo can no longer
+//! overwrite it. Text the program sets as a baseline (`set_text`,
+//! `set_text_as_undo_baseline`, `with_text`, `clear_undo_history` and
+//! `TextAreaHistory::clear`) is not a step: it is where the next one starts.
+//! An input-method composition shown in the buffer (`ime.rs`) is neither.
 //!
-//! The history itself lives in a [`TextAreaHistory`](super::TextAreaHistory)
-//! handle (`history.rs`): each area owns one unless it is built on a shared
-//! one, which keeps the steps when the app rebuilds the area.
+//! The steps live in a [`TextAreaHistory`](super::TextAreaHistory) handle
+//! (`history.rs`, the stacks in `undo_stack.rs`): each area owns one unless
+//! it is built on a shared one, which keeps the steps when the app rebuilds
+//! the area.
 //!
 //! A text area holds only `'\n'` line ends: loading, setting and pasting text
 //! turn `"\r\n"` and a lone `'\r'` into `'\n'`, so a click at a visual
@@ -27,99 +33,6 @@
 
 use super::caret_api::byte_of_char;
 use super::*;
-use crate::undo::{UndoBuffer, UndoRedoCommand};
-
-/// The text, caret and selection one undo step restores.
-#[derive(Clone, PartialEq)]
-pub(super) struct TextAreaUndoState {
-    text: String,
-    cursor: usize,
-    anchor: usize,
-}
-
-impl TextAreaUndoState {
-    fn capture(st: &TextEditState) -> Self {
-        Self {
-            text: st.text.clone(),
-            cursor: st.cursor,
-            anchor: st.anchor,
-        }
-    }
-}
-
-/// One undo step: restores `before` / `after` into the shared state and
-/// advances its content epoch (never rewinds it, so the wrap cache can't
-/// mistake an older text for the cached one).
-struct TextAreaUndoCommand {
-    target: Rc<RefCell<TextEditState>>,
-    before: TextAreaUndoState,
-    after: TextAreaUndoState,
-}
-
-impl TextAreaUndoCommand {
-    fn apply(&self, state: &TextAreaUndoState) {
-        let mut st = self.target.borrow_mut();
-        st.text = state.text.clone();
-        st.cursor = state.cursor.min(st.text.len());
-        st.anchor = state.anchor.min(st.text.len());
-        st.note_text_change();
-    }
-}
-
-impl UndoRedoCommand for TextAreaUndoCommand {
-    fn name(&self) -> &str {
-        "edit text"
-    }
-    fn do_it(&mut self) {
-        self.apply(&self.after);
-    }
-    fn undo_it(&mut self) {
-        self.apply(&self.before);
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-/// The undo history of one buffer (C#'s `TextEditUndoHistory`), held by a
-/// [`TextAreaHistory`](super::TextAreaHistory) handle.
-pub(super) struct TextAreaUndoHistory {
-    buffer: UndoBuffer,
-    /// The state the last step (or undo, redo, reset) left.
-    last_recorded: TextAreaUndoState,
-    /// The content epoch at `last_recorded`; a different live epoch means
-    /// someone changed the text through the shared handle since.
-    last_epoch: u64,
-}
-
-impl TextAreaUndoHistory {
-    pub(super) fn new(st: &TextEditState) -> Self {
-        Self {
-            buffer: UndoBuffer::new(),
-            last_recorded: TextAreaUndoState::capture(st),
-            last_epoch: st.epoch,
-        }
-    }
-
-    fn accept(&mut self, st: &TextEditState) {
-        self.last_recorded = TextAreaUndoState::capture(st);
-        self.last_epoch = st.epoch;
-    }
-
-    /// Forget every step; `st` becomes where undo stops.
-    pub(super) fn clear(&mut self, st: &TextEditState) {
-        self.buffer.clear_history();
-        self.accept(st);
-    }
-
-    pub(super) fn can_undo(&self) -> bool {
-        self.buffer.can_undo()
-    }
-
-    pub(super) fn can_redo(&self) -> bool {
-        self.buffer.can_redo()
-    }
-}
 
 /// C#'s `TextLineEndings.Normalize(text, charIndex, out normalizedCharIndex)`:
 /// `"\r\n"` and a lone `'\r'` become `'\n'`, and `char_index` (a character
@@ -145,36 +58,23 @@ pub fn normalize_line_endings(text: &str, char_index: usize) -> (String, usize) 
 }
 
 impl TextArea {
-    /// Take an edit made through the shared state by someone else as where
-    /// the next undo step starts. Called by every edit funnel before it
-    /// changes the text.
+    /// Bring the history up to the buffer before an edit: a change made
+    /// through the shared state by someone else becomes a step of its own.
+    /// Called by every edit funnel before it changes the text. Skipped while
+    /// a composition is shown in the buffer, which is no one's edit.
     pub(super) fn begin_undoable_edit(&mut self) {
-        let st = self.edit.borrow();
-        let mut history = self.history.inner_mut();
-        if st.epoch != history.undo.last_epoch {
-            history.undo.accept(&st);
+        if self.composition.is_some() {
+            return;
         }
+        let st = self.edit.borrow();
+        self.history.inner_mut().undo.catch_up(&st);
     }
 
     /// Make the edit just applied one undo step (C#'s `RecordEdit`). An edit
     /// that left the text as it was (a backspace at the start) adds no step.
     pub(super) fn record_edit(&mut self) {
         let st = self.edit.borrow();
-        let now = TextAreaUndoState::capture(&st);
-        let epoch = st.epoch;
-        drop(st);
-        let mut history = self.history.inner_mut();
-        let undo = &mut history.undo;
-        if now.text != undo.last_recorded.text {
-            let before = undo.last_recorded.clone();
-            undo.buffer.add(Box::new(TextAreaUndoCommand {
-                target: Rc::clone(&self.edit),
-                before,
-                after: now.clone(),
-            }));
-        }
-        undo.last_recorded = now;
-        undo.last_epoch = epoch;
+        self.history.inner_mut().undo.record(&st);
     }
 
     /// Undo the last edit (Cmd/Ctrl+Z). Nothing happens when there is none,
@@ -184,32 +84,30 @@ impl TextArea {
             return;
         }
         self.begin_undoable_edit();
-        {
-            let mut history = self.history.inner_mut();
-            if !history.undo.buffer.can_undo() {
-                return;
-            }
-            history.undo.buffer.undo();
+        let moved = {
+            let mut st = self.edit.borrow_mut();
+            self.history.inner_mut().undo.undo(&mut st)
+        };
+        if moved {
+            self.after_history_move();
         }
-        self.after_history_move();
     }
 
     /// Redo the last undone edit (Cmd/Ctrl+Shift+Z, Ctrl+Y). Nothing happens
-    /// when there is none, or while the area is read-only; a new edit after
-    /// an undo forgets what was undone.
+    /// when there is none, or while the area is read-only; a new edit (or an
+    /// outside change) after an undo forgets what was undone.
     pub fn redo(&mut self) {
         if self.read_only {
             return;
         }
         self.begin_undoable_edit();
-        {
-            let mut history = self.history.inner_mut();
-            if !history.undo.buffer.can_redo() {
-                return;
-            }
-            history.undo.buffer.redo();
+        let moved = {
+            let mut st = self.edit.borrow_mut();
+            self.history.inner_mut().undo.redo(&mut st)
+        };
+        if moved {
+            self.after_history_move();
         }
-        self.after_history_move();
     }
 
     /// Whether [`undo`](Self::undo) has a step to take back (never while
@@ -282,9 +180,8 @@ impl TextArea {
     }
 
     /// Re-wrap, notify and re-show the caret after an undo or redo moved the
-    /// text, and start the next step from the restored state.
+    /// text (the history already starts the next step there).
     fn after_history_move(&mut self) {
-        self.accept_current_text();
         self.mark_dirty();
         self.notify_change();
         self.ensure_cursor_visible();

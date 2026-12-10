@@ -186,7 +186,10 @@ pub use table::{
     clip_text_to_width as table_clip_text_to_width, CellInfo, CellPainter, ColumnSize, HeaderClick,
     HeaderInfo, HeaderPainter, RowPredicate, Table, TableBuilder, TableColumn, TableRows,
 };
-pub use text_area::{TextArea, TextAreaHistory, TextAreaScrollInfo, TextHAlign, TextVAlign};
+pub use text_area::{
+    TextArea, TextAreaHistory, TextAreaScrollInfo, TextHAlign, TextVAlign,
+    DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS,
+};
 pub use text_context_menu::{TextContextMenu, TextMenuAction};
 pub use text_field::{TextField, TextFieldTheme};
 pub use text_field_core::TextEditState;
