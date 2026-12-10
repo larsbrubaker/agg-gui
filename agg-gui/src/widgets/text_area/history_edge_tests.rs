@@ -284,3 +284,63 @@ fn undo_and_redo_add_no_memory() {
     ta.redo();
     assert_eq!(history.memory_bytes(), bytes);
 }
+
+// ── A dictation resumed in a rebuilt area ────────────────────────────────
+//
+// `resume_text_input(caret, tail, true)` adopts a dictation's shown tail that
+// the replaced area left in the shared buffer. The tail is uncommitted: the
+// area's committed text (`text_input_value`) leaves it out, as the replaced
+// area's did. The App commits it before a typed key reaches the area
+// (`voice_session::end_keeping_tail`), and a cancelled dictation discards it
+// (`voice_session::cancel`), as in an area that was never rebuilt.
+
+/// An area on a buffer holding "say " plus the replaced area's dictation
+/// tail "hello", resumed over it.
+fn resumed_dictation() -> (TextArea, TextAreaHistory) {
+    let edit = state("say ");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    write_outside(&edit, "say hello");
+    let mut ta = area_on(&history);
+    assert!(ta.resume_text_input(4, "hello", true));
+    assert_eq!(
+        ta.text_input_value().as_deref(),
+        Some("say "),
+        "the tail is not committed"
+    );
+    (ta, history)
+}
+
+#[test]
+fn cancelling_a_resumed_dictation_keeps_every_committed_character() {
+    let (mut ta, _history) = resumed_dictation();
+    preedit(&mut ta, "");
+    assert!(ta.preedit().is_none());
+    assert_eq!(ta.text(), "say ", "only the uncommitted tail goes");
+    assert_eq!(ta.text_input_value().as_deref(), Some("say "));
+}
+
+#[test]
+fn a_key_after_a_resumed_dictation_commits_the_tail_first() {
+    let (mut ta, _history) = resumed_dictation();
+    // What the App delivers before the key: the tail, committed.
+    commit(&mut ta, "hello");
+    key(&mut ta, Key::Backspace);
+    assert_eq!(ta.text(), "say hell", "the word minus one character");
+    ta.undo();
+    assert_eq!(ta.text(), "say hello");
+    ta.undo();
+    assert_eq!(ta.text(), "say ", "committing the tail was one step");
+    assert!(!ta.can_undo());
+}
+
+#[test]
+fn committing_a_replacement_over_a_resumed_dictation_is_one_step() {
+    let (mut ta, _history) = resumed_dictation();
+    commit(&mut ta, "world");
+    assert_eq!(ta.text(), "say world");
+    ta.undo();
+    assert_eq!(ta.text(), "say ", "undo returns to the committed text");
+    assert!(!ta.can_undo());
+    ta.redo();
+    assert_eq!(ta.text(), "say world");
+}

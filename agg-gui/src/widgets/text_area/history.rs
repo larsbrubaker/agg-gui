@@ -148,6 +148,13 @@ impl TextAreaHistory {
     /// last step an undo step now, rather than at the area's next edit, undo
     /// or redo; nothing happens when there is none. For an app command that
     /// writes the buffer (a Replace), so each run is undone on its own.
+    ///
+    /// The handle cannot see an input-method composition: an area shows one
+    /// in the buffer itself, so a call while an area on this handle is
+    /// composing records the preedit text as part of the step. Call it from
+    /// app commands that run while the keyboard is outside the editor (a find
+    /// bar's Replace), or after the composition has ended; an area's own
+    /// edits, undo and redo cancel a composition before they record.
     pub fn record_outside_change(&self) {
         let mut inner = self.0.borrow_mut();
         let edit = Rc::clone(&inner.edit);
