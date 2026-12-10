@@ -203,7 +203,15 @@ impl TextArea {
         if !self.band.active {
             return;
         }
-        let Some((first, last, count_changed)) = self.wrap_change else {
+        // The rows whose text re-wrapped, widened by the rows the stateful
+        // highlighter recoloured (an opened `/*` recolours lines below the
+        // edited one without changing their text).
+        let recoloured = self.highlight_change.map(|(a, b)| (a, b, false));
+        let change = match (self.wrap_change, recoloured) {
+            (Some((a0, a1, ac)), Some((b0, b1, _))) => Some((a0.min(b0), a1.max(b1), ac)),
+            (x, None) | (None, x) => x,
+        };
+        let Some((first, last, count_changed)) = change else {
             return;
         };
         let Some(prev) = self.last_sig.as_ref() else {

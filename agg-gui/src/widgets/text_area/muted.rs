@@ -37,7 +37,8 @@ impl TextArea {
     }
 
     /// The coloured runs for one wrapped line, relative to its text: the
-    /// highlighter's (if any) with the muted part of the line, if any, in
+    /// highlighter's (if any: the closure's, or the stateful highlighter's
+    /// cached spans cut to the row, `stateful_highlight.rs`) with the muted part of the line, if any, in
     /// `muted_color` over them. `None` when the line is plain.
     pub(super) fn line_spans(
         &self,
@@ -52,8 +53,12 @@ impl TextArea {
                 .min(line.text.len());
             (a < b).then_some((a, b))
         });
-        let mut spans = match &self.highlighter {
-            Some(highlighter) => highlighter(&line.text),
+        let highlighted = match &self.highlighter {
+            Some(highlighter) => Some(highlighter(&line.text)),
+            None => self.row_spans(line),
+        };
+        let mut spans = match highlighted {
+            Some(spans) => spans,
             None if muted.is_none() => return None,
             None => Vec::new(),
         };

@@ -59,6 +59,9 @@ pub(super) struct TextAreaSig {
     /// The muted byte range (`muted.rs`): text that turns final keeps its
     /// bytes, so only the range says the colour changed.
     pub(super) muted: Option<(usize, usize)>,
+    /// The stateful highlighter's revision (`stateful_highlight.rs`): a
+    /// change recolours every line without changing the text.
+    pub(super) highlight_revision: u64,
 }
 
 impl TextArea {
@@ -90,6 +93,7 @@ impl TextArea {
             word_wrap: self.word_wrap,
             enabled: self.enabled_now(),
             muted: self.muted_range(),
+            highlight_revision: self.highlight_revision(),
         }
     }
 }

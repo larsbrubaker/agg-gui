@@ -125,7 +125,8 @@ impl Widget for TextArea {
         self.backbuffer_band_impl()
     }
 
-    /// A highlighter closure may read state outside the area, and a child
+    /// A highlighter may read state outside the area (a closure anything, a
+    /// stateful one its `revision`), and a child
     /// pushed into it would paint into its cache, so with either the area
     /// follows async-state changes. Otherwise `false` while the cache
     /// signature is current: everything the cached bitmap shows is in it
@@ -134,6 +135,7 @@ impl Widget for TextArea {
     /// epochs.
     fn depends_on_async_state(&self) -> bool {
         self.highlighter.is_some()
+            || self.has_stateful_highlighter()
             || !self.children.is_empty()
             || self.last_sig.as_ref() != Some(&self.cache_sig())
     }
@@ -221,6 +223,10 @@ impl Widget for TextArea {
         // only re-anchors (and thus changes the sig → re-raster) when the offset
         // has left the band; ordinary in-band scrolling is a no-op here.
         self.recompute_band();
+
+        // Highlight (stateful highlighter only) through the last row the band
+        // paints, and note the rows it recoloured for the strip plan below.
+        self.refresh_highlight();
 
         // Decide whether the next re-raster can be confined to the edited line
         // strip. Must run before `last_sig` is overwritten below (it diffs the

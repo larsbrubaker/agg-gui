@@ -7,12 +7,16 @@
 //! no syntect) and a line-number gutter (our addition, kept from the original
 //! read-only view).
 //!
-//! Editability + highlighting come from [`agg_gui::TextArea`]'s new
-//! `with_highlighter` hook, which paints each wrapped line as coloured runs.
+//! Editability + highlighting come from [`agg_gui::TextArea`]: the
+//! highlighter is a [`agg_gui::StatefulHighlighter`] (`block_comments.rs`)
+//! that wraps the line tokenizer below and carries `/* … */` block comments
+//! (nested, as in Rust) from one line to the next.
 //! The gutter is a small sibling widget ([`LineGutter`]) that mirrors the
 //! editor's line metrics.
 //!
 //! Deviations / notes:
+//!   * egui's fallback highlighter has no block comments; ours colours them
+//!     across lines, and the sample opens with one to show it.
 //!   * egui offers a `Language` field and a `Theme` selector (both behind the
 //!     `syntect` feature). We skip both — the highlighter here is intentionally
 //!     Rust-only and the plumbing for a theme picker would dwarf the demo. The
@@ -43,6 +47,8 @@ const SOURCE_URL: &str =
 /// Starting buffer — exercises every token class the highlighter knows.
 const SAMPLE: &str = "\
 // A tiny agg-gui example
+/* Block comments carry
+   across lines. */
 fn main() {
     let greeting = \"Hello, agg-gui!\";
     println!(\"{}\", greeting);
@@ -159,7 +165,7 @@ pub fn code_editor(font: Arc<Font>) -> Box<dyn Widget> {
         .with_padding(EDITOR_PADDING)
         .with_edit_state(Rc::clone(&state))
         .with_scroll_watch(Rc::clone(&scroll_watch))
-        .with_highlighter(rust_highlighter);
+        .with_stateful_highlighter(block_comments::RustHighlighter);
 
     let gutter = LineGutter::new(
         Rc::clone(&state),
@@ -422,6 +428,8 @@ impl Widget for LineGutter {
         EventResult::Ignored
     }
 }
+
+mod block_comments;
 
 #[cfg(test)]
 mod scroll_bench;

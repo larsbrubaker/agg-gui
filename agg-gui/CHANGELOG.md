@@ -16,6 +16,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   F3 / Shift+F3 for its own find next / previous, which the browser otherwise takes to open or
   step its page search. F1 stays claimed for every app.
 
+- `StatefulHighlighter` and `TextArea::with_stateful_highlighter(h)`: a syntax highlighter that
+  carries state from one source line to the next, so block comments, raw and triple-quoted strings
+  and fenced code colour every line they cover. `highlight_line(line, &state_in)` returns the
+  line's `HighlightSpan`s (`(start, end, color)`, relative to the line) and the state the next line
+  starts in; `State` is `Clone + PartialEq + Default`. It is called once per source line (text
+  between `'\n'`s, not per wrapped row), and the area caches each line's spans and entry and exit
+  state: an edit re-highlights from its first changed line and stops as soon as a line is entered
+  with the state it was cached with, and lines are highlighted only down to the last painted row
+  (plus a few), so opening a large file highlights what is shown and a keystroke that changes no
+  state highlights one line. Rows recoloured below an edit (typing `/*`) repaint in the same frame.
+  The highlighter must be a pure function of the line and the state: the cache is dropped when the
+  visuals change (spans carry resolved colours) and when its `revision()` changes, so bump that for
+  any other outside input. `with_highlighter` closures are unchanged (called per wrapped row at
+  paint, uncached, so they may still read outside state); installing either kind replaces the
+  other. The demo's Code Editor colours nested `/* … */` comments across lines with it.
+
 - `TextAreaHistory` and `TextArea::with_history(handle)`: a shared, cloneable handle that keeps a
   `TextArea`'s undo / redo history and scroll position outside the widget, so an app that rebuilds
   its editor (switching tabs) continues the same undo stack and returns to the same place in the

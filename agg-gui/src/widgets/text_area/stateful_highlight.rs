@@ -1,0 +1,165 @@
+//! A syntax highlighter for [`TextArea`] that carries state from one source
+//! line to the next, so constructs that span lines (block comments, raw and
+//! triple-quoted strings, fenced code) colour every line they cover.
+//!
+//! [`StatefulHighlighter`] is the public trait; [`TextArea::with_stateful_highlighter`]
+//! installs one. The widget keeps each source line's spans and entry/exit
+//! state in a cache (`highlight_cache.rs`) and, at each `layout`, brings it up
+//! to the text through the last row the band paints
+//! ([`TextArea::refresh_highlight`]). The source lines it re-highlighted become
+//! a visual-row range (`highlight_change`) that `plan_dirty_strip` (`band.rs`)
+//! folds into the strip it repaints, so a `/*` typed above recolours the rows
+//! below it in the same frame. Painting reads the cached spans and cuts them to
+//! each wrapped row ([`TextArea::row_spans`], called from `muted.rs`).
+//!
+//! The per-row closure of [`TextArea::with_highlighter`] is unchanged and
+//! uncached: it may read state outside the area (the colour it returns can
+//! change without the text changing), which a cache would hide.
+
+use super::highlight_cache::StateCache;
+use super::*;
+use crate::color::Color;
+
+/// One coloured run `(start_byte, end_byte, color)`, relative to its line.
+pub type HighlightSpan = (usize, usize, Color);
+
+/// A line highlighter that carries state between source lines.
+///
+/// The widget calls [`highlight_line`](Self::highlight_line) once per source
+/// line (text between `'\n'`s, never a wrapped row), in order from the top,
+/// handing each line the state the line above it left. It must be a pure
+/// function of the line and the state: the result is cached and reused until
+/// the line's text or its entry state changes. Colours that follow the theme
+/// are fine (the cache is dropped when the visuals change); for any other
+/// outside input, bump [`revision`](Self::revision).
+pub trait StatefulHighlighter: 'static {
+    /// What a line hands the next one, such as "inside a block comment,
+    /// nested twice". `Default` is the state the first line starts in. Keep it
+    /// small: the cache compares it to decide where an edit's effect stops.
+    type State: Clone + PartialEq + Default + 'static;
+
+    /// The coloured runs of `line` (byte ranges relative to it; bytes not
+    /// covered paint in the ambient text colour) and the state it leaves for
+    /// the next line.
+    fn highlight_line(
+        &self,
+        line: &str,
+        state_in: &Self::State,
+    ) -> (Vec<HighlightSpan>, Self::State);
+
+    /// A number that changes whenever something outside the text changes the
+    /// highlighting (a setting, a language switch); a change re-highlights
+    /// every line. The default never changes.
+    fn revision(&self) -> u64 {
+        0
+    }
+}
+
+/// Source lines past the last painted row to highlight too, so a row that
+/// scrolls in with the next wheel notch is ready.
+const LOOKAHEAD_LINES: usize = 8;
+
+impl TextArea {
+    /// Install a highlighter that carries state between lines (see
+    /// [`StatefulHighlighter`]). Replaces any [`with_highlighter`](Self::with_highlighter)
+    /// closure.
+    pub fn with_stateful_highlighter(mut self, highlighter: impl StatefulHighlighter) -> Self {
+        self.highlighter = None;
+        self.stateful = Some(Box::new(StateCache::new(highlighter)));
+        self
+    }
+
+    /// Install a per-visual-line closure highlighter (see [`LineHighlighter`]).
+    /// Replaces any [`with_stateful_highlighter`](Self::with_stateful_highlighter).
+    pub fn with_highlighter(
+        mut self,
+        cb: impl Fn(&str) -> Vec<(usize, usize, crate::color::Color)> + 'static,
+    ) -> Self {
+        self.stateful = None;
+        self.highlighter = Some(Rc::new(cb));
+        self
+    }
+
+    /// Index of the last wrapped row the next raster paints: the bottom of the
+    /// band (or of the inner rect without one), clamped to the text.
+    fn last_painted_row(&self) -> usize {
+        let n = self.cached_lines.len();
+        if n == 0 || self.cached_line_h <= 0.0 {
+            return 0;
+        }
+        let (clip_lo, _) = self.band_clip_y();
+        let offset = if self.band.active {
+            self.band.anchor
+        } else {
+            self.vbar.offset
+        };
+        let top = self.bounds.height - self.padding - self.v_align_shift() + offset;
+        let rows = ((top - clip_lo) / self.cached_line_h).ceil().max(0.0) as usize;
+        rows.min(n - 1)
+    }
+
+    /// Bring the stateful highlighter's cache up to the text through the last
+    /// painted row, and record the rows it recoloured in `highlight_change`.
+    /// Called from `layout` once the wrap, scroll and band are settled.
+    pub(super) fn refresh_highlight(&mut self) {
+        self.highlight_change = None;
+        let last_row = self.last_painted_row();
+        let Some(engine) = self.stateful.as_mut() else {
+            return;
+        };
+        let st = self.edit.borrow();
+        engine.sync(&st.text, (Rc::as_ptr(&self.edit) as usize, st.epoch));
+        drop(st);
+        let row_start = self.cached_lines.get(last_row).map_or(0, |r| r.start);
+        let upto = engine.index().line_of(row_start) + LOOKAHEAD_LINES;
+        let changed = engine.highlight_through(upto);
+        self.highlight_change = changed.map(|(a, b)| self.rows_of_source_lines(a, b));
+    }
+
+    /// The inclusive wrapped-row range showing source lines `first..=last`.
+    fn rows_of_source_lines(&self, first: usize, last: usize) -> (usize, usize) {
+        let Some(engine) = self.stateful.as_ref() else {
+            return (0, 0);
+        };
+        let starts = engine.index().starts();
+        let lo = starts.get(first).copied().unwrap_or(usize::MAX);
+        let hi = starts.get(last + 1).copied().unwrap_or(usize::MAX);
+        let rows = &self.cached_lines;
+        let a = rows.partition_point(|r| r.start < lo);
+        let b = rows.partition_point(|r| r.start < hi).saturating_sub(1);
+        let n = rows.len().saturating_sub(1);
+        (a.min(n), b.max(a).min(n))
+    }
+
+    /// The stateful highlighter's spans for one wrapped row, relative to the
+    /// row's text; `None` without a stateful highlighter or before its line is
+    /// highlighted.
+    pub(super) fn row_spans(&self, row: &WrappedLine) -> Option<Vec<HighlightSpan>> {
+        let engine = self.stateful.as_ref()?;
+        let index = engine.index();
+        let line = index.line_of(row.start);
+        let spans = engine.spans(line)?;
+        let off = row.start - index.starts()[line];
+        let end = off + row.text.len();
+        Some(
+            spans
+                .iter()
+                .filter_map(|&(s, e, color)| {
+                    let (s, e) = (s.max(off), e.min(end));
+                    (s < e).then(|| (s - off, e - off, color))
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether a stateful highlighter is installed.
+    pub(super) fn has_stateful_highlighter(&self) -> bool {
+        self.stateful.is_some()
+    }
+
+    /// The stateful highlighter's revision, for the cache signature (`0`
+    /// without one).
+    pub(super) fn highlight_revision(&self) -> u64 {
+        self.stateful.as_ref().map_or(0, |e| e.revision())
+    }
+}

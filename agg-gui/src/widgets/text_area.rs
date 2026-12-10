@@ -48,6 +48,11 @@
 //!     `read_only.rs`): focus, caret, selection, copy and scrolling without
 //!     edits, unlike a disabled area (`enabled.rs`), which takes no input.
 //!
+//!   * a highlighter that carries state between source lines
+//!     ([`with_stateful_highlighter`](TextArea::with_stateful_highlighter),
+//!     `stateful_highlight.rs`), cached per line so an edit re-highlights only
+//!     the lines whose state it changed, and only down to the last painted row.
+//!
 //!   * undo / redo (`undo.rs`, agg-sharp's `TextEditUndoHistory`): every
 //!     edit one step, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and Ctrl+Y, and
 //!     [`set_text_as_undo_baseline`](TextArea::set_text_as_undo_baseline) so
@@ -175,6 +180,13 @@ pub struct TextArea {
     /// present, each wrapped line is painted as coloured runs instead of a
     /// single ambient-colour string.
     highlighter: Option<Rc<LineHighlighter>>,
+    /// Optional highlighter carrying state between source lines, with its
+    /// per-line cache (`stateful_highlight.rs`, `highlight_cache.rs`).
+    /// Exclusive with `highlighter`.
+    stateful: Option<Box<dyn highlight_cache::HighlightEngine>>,
+    /// Inclusive wrapped-row range the stateful highlighter recoloured in this
+    /// `layout`, folded into the dirty strip by `plan_dirty_strip`. Transient.
+    highlight_change: Option<(usize, usize)>,
     /// Bytes of the buffer painted in the muted (hint) colour (`muted.rs`).
     muted: Option<muted::MutedRange>,
 
@@ -347,6 +359,8 @@ impl TextArea {
             on_key_chord: None,
             text_filter: None,
             highlighter: None,
+            stateful: None,
+            highlight_change: None,
             muted: None,
             on_change: None,
             on_edit_complete: None,
@@ -521,6 +535,7 @@ impl TextArea {
 
 pub use history::TextAreaHistory;
 pub use scroll::TextAreaScrollInfo;
+pub use stateful_highlight::{HighlightSpan, StatefulHighlighter};
 pub use undo::normalize_line_endings;
 pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS};
 
@@ -535,6 +550,7 @@ mod event_impl;
 mod frame;
 mod geometry;
 mod highlight;
+mod highlight_cache;
 mod history;
 mod ime;
 mod keyboard_hints;
@@ -543,6 +559,7 @@ mod no_wrap;
 mod read_only;
 mod scroll;
 mod sig;
+mod stateful_highlight;
 mod text_filter;
 mod touch_select;
 mod undo;
@@ -566,6 +583,8 @@ mod edit_complete_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod highlight_cache_tests;
+#[cfg(test)]
 mod history_edge_tests;
 #[cfg(test)]
 mod history_scroll_tests;
@@ -587,6 +606,8 @@ mod scroll_watch_tests;
 mod segment_highlight_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod stateful_highlight_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -35,7 +35,7 @@ use super::{code_font, rust_highlighter, EDITOR_FONT_SIZE, EDITOR_PADDING, SAMPL
 
 /// Repeat the demo's `SAMPLE` until the document is `copies` paragraphs long,
 /// producing a buffer far taller than the viewport so wheel scrolling actually
-/// moves (the 14-line `SAMPLE` alone fits a tall window and never scrolls).
+/// moves (the 16-line `SAMPLE` alone fits a tall window and never scrolls).
 fn big_document(copies: usize) -> String {
     let mut s = String::new();
     for i in 0..copies {
@@ -411,7 +411,7 @@ fn code_editor_scroll_probe() {
         })
     };
 
-    // ── Reference: the REAL demo content (14-line SAMPLE) ─────────────────────
+    // ── Reference: the REAL demo content (16-line SAMPLE) ─────────────────────
     let reraster_sample_large_ms = {
         let mut app = editor_app(SAMPLE);
         let mut i = 0usize;

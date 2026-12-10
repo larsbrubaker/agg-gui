@@ -60,7 +60,7 @@ fn layout_and_paint(ta: &mut TextArea, fb: &mut Framebuffer, w: f64, h: f64) {
 /// so a parallel palette-flipping test can't be mis-attributed as a scroll- or
 /// edit-driven re-raster. `attempt` must rebuild any widget it measures from
 /// scratch so each retry is independent. Returns the first churn-free result.
-fn stable_window<T>(mut attempt: impl FnMut() -> T) -> T {
+pub(super) fn stable_window<T>(mut attempt: impl FnMut() -> T) -> T {
     for _ in 0..32 {
         let before = (current_visuals_epoch(), current_typography_epoch());
         let out = attempt();

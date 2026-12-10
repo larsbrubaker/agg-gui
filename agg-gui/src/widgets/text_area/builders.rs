@@ -1,8 +1,9 @@
 //! [`TextArea`]'s general builders and plain accessors: the initial text,
 //! hint, content alignment, the shared edit state, focus id, key intercept,
-//! line highlighter, font size, padding and layout properties, plus the text,
+//! font size, padding and layout properties, plus the text,
 //! caret and visual-line-count readbacks. Builders for one feature live beside
-//! that feature (`enabled.rs`, `frame.rs`, `no_wrap.rs`, ...). Split out of
+//! that feature (`enabled.rs`, `frame.rs`, `no_wrap.rs`, the highlighters in
+//! `stateful_highlight.rs`, ...). Split out of
 //! `text_area.rs` (800-line cap).
 
 use super::*;
@@ -87,15 +88,6 @@ impl TextArea {
         cb: impl FnMut(&Key, &Modifiers) -> bool + 'static,
     ) -> Self {
         self.on_key_chord = Some(Rc::new(RefCell::new(cb)));
-        self
-    }
-
-    /// Install a per-visual-line syntax highlighter (see [`LineHighlighter`]).
-    pub fn with_highlighter(
-        mut self,
-        cb: impl Fn(&str) -> Vec<(usize, usize, crate::color::Color)> + 'static,
-    ) -> Self {
-        self.highlighter = Some(Rc::new(cb));
         self
     }
 
