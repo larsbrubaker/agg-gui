@@ -52,6 +52,9 @@
 //!     edit one step, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and Ctrl+Y, and
 //!     [`set_text_as_undo_baseline`](TextArea::set_text_as_undo_baseline) so
 //!     loading a document is not a step; text holds only `'\n'` line ends.
+//!     The history and scroll position can live in a shared
+//!     [`TextAreaHistory`] handle ([`with_history`](TextArea::with_history),
+//!     `history.rs`), so an area rebuilt on it continues both.
 //!
 //! Deferred (known gaps, filed for later polish):
 //!   * input-method composition;
@@ -191,8 +194,13 @@ pub struct TextArea {
     /// Live edit state.  Shared with future undo / clipboard wiring, and with
     /// external callers via [`with_edit_state`](Self::with_edit_state).
     edit: Rc<RefCell<TextEditState>>,
-    /// Undo / redo history (`undo.rs`).
-    undo: undo::TextAreaUndoHistory,
+    /// Undo / redo history and saved scroll position, shared with other areas
+    /// on the same buffer through [`with_history`](Self::with_history)
+    /// (`history.rs`, `undo.rs`).
+    history: TextAreaHistory,
+    /// Scroll back to the history's saved position at the next layout with a
+    /// real size; set by [`with_history`](Self::with_history).
+    restore_scroll: bool,
 
     /// Cached layout — invalidated when text / font / width changes.
     cached_wrap_width: f64,
@@ -317,6 +325,7 @@ pub struct TextArea {
 
 impl TextArea {
     pub fn new(font: Arc<Font>) -> Self {
+        let edit = Rc::new(RefCell::new(TextEditState::default()));
         Self {
             bounds: Rect::default(),
             children: Vec::new(),
@@ -338,8 +347,9 @@ impl TextArea {
             on_change: None,
             on_edit_complete: None,
             text_on_focus: String::new(),
-            edit: Rc::new(RefCell::new(TextEditState::default())),
-            undo: undo::TextAreaUndoHistory::new(&TextEditState::default()),
+            history: TextAreaHistory::new(Rc::clone(&edit)),
+            restore_scroll: false,
+            edit,
             cached_wrap_width: -1.0,
             cached_lines: Vec::new(),
             cached_line_h: 0.0,
@@ -504,6 +514,7 @@ impl TextArea {
     }
 }
 
+pub use history::TextAreaHistory;
 pub use scroll::TextAreaScrollInfo;
 pub use undo::normalize_line_endings;
 
@@ -518,6 +529,7 @@ mod event_impl;
 mod frame;
 mod geometry;
 mod highlight;
+mod history;
 mod ime;
 mod keyboard_hints;
 mod muted;
@@ -546,6 +558,8 @@ mod disabled_tests;
 mod edit_complete_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod muted_tests;
 #[cfg(test)]

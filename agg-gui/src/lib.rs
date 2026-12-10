@@ -318,10 +318,10 @@ pub use widgets::{
     SharedFrameHistory, SharedResolver, ShortcutKey, SizedBox, SkipIfFirstSpace, Slider,
     SliderClamping, SliderOrientation, SliderStyle, Spacer, Spinner, SpinnerSize, Splitter,
     SplitterCollapsed, SplitterRatio, Stack, TabView, Table, TableBuilder, TableColumn, TableRows,
-    TextArea, TextAreaScrollInfo, TextEditState, TextField, TextHAlign, TextVAlign, Toast,
-    ToastHost, ToastId, ToastKind, Toasts, ToggleSwitch, ToggleSwitchStyle, Tooltip,
-    TooltipTimings, TopMenu, TreeView, TreeViewEvent, TumbleCube, TumbleCubeCamera, Window,
-    WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
+    TextArea, TextAreaHistory, TextAreaScrollInfo, TextEditState, TextField, TextHAlign,
+    TextVAlign, Toast, ToastHost, ToastId, ToastKind, Toasts, ToggleSwitch, ToggleSwitchStyle,
+    Tooltip, TooltipTimings, TopMenu, TreeView, TreeViewEvent, TumbleCube, TumbleCubeCamera,
+    Window, WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
 };
 
 // The read-only scroll bar query (`ScrollView::scroll_bar_properties`) and

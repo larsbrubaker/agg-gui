@@ -131,11 +131,13 @@ impl TextArea {
     /// Mirror the current `vbar.offset` into the scroll-watch binding. Called
     /// from every site that moves the offset so a sibling widget (the
     /// line-number gutter) never paints a frame behind the text. See
-    /// [`TextArea::with_scroll_watch`].
-    fn publish_scroll_offset(&self) {
+    /// [`TextArea::with_scroll_watch`]. Also records the offset in the
+    /// history handle (`history.rs`), so a rebuilt area can return to it.
+    pub(super) fn publish_scroll_offset(&self) {
         if let Some(watch) = &self.scroll_watch {
             watch.borrow_mut().offset_px = self.vbar.offset;
         }
+        self.save_scroll();
     }
 
     /// Recompute the source-line-to-visual-row map from the wrap cache and

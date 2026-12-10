@@ -1,0 +1,263 @@
+//! Tests for the shared [`TextAreaHistory`] handle (`history.rs`): a
+//! [`TextArea`] rebuilt with the same handle continues its undo stack and
+//! comes back at the same scroll position, two handles never share a step,
+//! a read-only area built on a handle still refuses edits, and an area built
+//! without a handle keeps its own history as before.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use super::*;
+use crate::widget::Widget;
+
+const FONT_BYTES: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");
+
+fn font() -> Arc<Font> {
+    Arc::new(Font::from_slice(FONT_BYTES).expect("font"))
+}
+
+fn state(text: &str) -> Rc<RefCell<TextEditState>> {
+    Rc::new(RefCell::new(TextEditState {
+        text: text.to_string(),
+        cursor: text.len(),
+        anchor: text.len(),
+        epoch: 0,
+    }))
+}
+
+/// A laid-out area on `history`, as an app's rebuild makes one.
+fn area_on(history: &TextAreaHistory) -> TextArea {
+    let mut ta = TextArea::new(font()).with_history(history.clone());
+    ta.layout(Size::new(400.0, 200.0));
+    ta
+}
+
+fn type_char(ta: &mut TextArea, c: char) {
+    ta.on_event(&Event::KeyDown {
+        key: Key::Char(c),
+        modifiers: Modifiers::default(),
+    });
+}
+
+fn ctrl_z(ta: &mut TextArea) {
+    ta.on_event(&Event::KeyDown {
+        key: Key::Char('z'),
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        },
+    });
+}
+
+fn long_text() -> String {
+    (0..200).map(|i| format!("line {i}\n")).collect()
+}
+
+#[test]
+fn undo_and_redo_survive_a_rebuild_with_the_same_handle() {
+    let history = TextAreaHistory::new(state("ab"));
+    let mut first = area_on(&history);
+    type_char(&mut first, 'c');
+    type_char(&mut first, 'd');
+    drop(first);
+
+    let mut second = area_on(&history);
+    assert_eq!(second.text(), "abcd");
+    assert!(second.can_undo());
+    ctrl_z(&mut second);
+    assert_eq!(second.text(), "abc");
+    ctrl_z(&mut second);
+    assert_eq!(second.text(), "ab");
+    assert!(
+        !second.can_undo(),
+        "the text the handle started with is where undo stops"
+    );
+    drop(second);
+
+    let mut third = area_on(&history);
+    assert!(third.can_redo());
+    third.redo();
+    assert_eq!(third.text(), "abc");
+    third.redo();
+    assert_eq!(third.text(), "abcd");
+}
+
+#[test]
+fn each_typed_character_stays_one_step_across_a_rebuild() {
+    let history = TextAreaHistory::new(state(""));
+    let mut first = area_on(&history);
+    type_char(&mut first, 'a');
+    drop(first);
+    let mut second = area_on(&history);
+    type_char(&mut second, 'b');
+    second.undo();
+    assert_eq!(second.text(), "a");
+    second.undo();
+    assert_eq!(second.text(), "");
+}
+
+#[test]
+fn the_handle_order_against_with_edit_state_does_not_matter() {
+    let edit = state("x");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut first = area_on(&history);
+    type_char(&mut first, 'y');
+    drop(first);
+
+    let after = TextArea::new(font())
+        .with_edit_state(Rc::clone(&edit))
+        .with_history(history.clone());
+    assert!(after.can_undo());
+    let before = TextArea::new(font())
+        .with_history(history.clone())
+        .with_edit_state(Rc::clone(&edit));
+    assert!(
+        before.can_undo(),
+        "re-binding the handle's own state keeps its steps"
+    );
+
+    // A different state leaves the handle alone and gets a history of its own.
+    let other = TextArea::new(font())
+        .with_history(history.clone())
+        .with_edit_state(state("z"));
+    assert!(!other.can_undo());
+    assert!(history.can_undo());
+}
+
+#[test]
+fn scroll_is_restored_after_the_first_layout() {
+    let history = TextAreaHistory::new(state(&long_text()));
+    let mut first = area_on(&history);
+    first.set_scroll_offset(300.0);
+    assert_eq!(first.scroll_offset(), 300.0);
+    assert_eq!(history.scroll_offset(), 300.0);
+    drop(first);
+
+    let mut second = TextArea::new(font()).with_history(history.clone());
+    assert_eq!(
+        second.scroll_offset(),
+        0.0,
+        "nothing to clamp against before layout"
+    );
+    second.layout(Size::new(400.0, 200.0));
+    assert_eq!(second.scroll_offset(), 300.0);
+    // The restore happens once: scrolling afterwards is the user's.
+    second.set_scroll_offset(10.0);
+    second.layout(Size::new(400.0, 200.0));
+    assert_eq!(second.scroll_offset(), 10.0);
+    assert_eq!(history.scroll_offset(), 10.0);
+}
+
+#[test]
+fn a_restored_scroll_is_clamped_to_the_text_now_there() {
+    let edit = state(&long_text());
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut first = area_on(&history);
+    first.set_scroll_offset(1.0e9);
+    drop(first);
+    {
+        let mut st = edit.borrow_mut();
+        st.text = "short".to_string();
+        st.cursor = 0;
+        st.anchor = 0;
+        st.note_text_change();
+    }
+    let second = area_on(&history);
+    assert_eq!(second.scroll_offset(), 0.0);
+}
+
+#[test]
+fn two_handles_are_independent() {
+    let one = TextAreaHistory::new(state(""));
+    let two = TextAreaHistory::new(state(""));
+    let mut a = area_on(&one);
+    type_char(&mut a, '1');
+    a.set_scroll_offset(0.0);
+    let mut b = area_on(&two);
+    type_char(&mut b, '2');
+    type_char(&mut b, '2');
+    drop((a, b));
+
+    let mut a = area_on(&one);
+    a.undo();
+    assert_eq!(a.text(), "");
+    assert!(!a.can_undo());
+    let b = area_on(&two);
+    assert_eq!(b.text(), "22");
+    assert!(two.can_undo());
+}
+
+#[test]
+fn a_read_only_area_on_a_handle_still_refuses_edits_and_undo() {
+    let history = TextAreaHistory::new(state("ab"));
+    let mut editable = area_on(&history);
+    type_char(&mut editable, 'c');
+    drop(editable);
+
+    let mut ta = TextArea::new(font())
+        .with_history(history.clone())
+        .with_read_only(true);
+    ta.layout(Size::new(400.0, 200.0));
+    ta.on_event(&Event::FocusGained);
+    type_char(&mut ta, 'x');
+    ctrl_z(&mut ta);
+    ta.undo();
+    assert_eq!(ta.text(), "abc");
+    assert!(!ta.can_undo());
+    assert!(history.can_undo(), "the steps wait for an editable area");
+}
+
+#[test]
+fn clearing_the_handle_makes_the_current_text_where_undo_stops() {
+    let edit = state("");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut ta = area_on(&history);
+    type_char(&mut ta, 'a');
+    // A reload from disk: the text is replaced from outside and the history
+    // that led to the old text is forgotten.
+    {
+        let mut st = edit.borrow_mut();
+        st.text = "reloaded".to_string();
+        st.cursor = 0;
+        st.anchor = 0;
+        st.note_text_change();
+    }
+    history.clear();
+    assert!(!ta.can_undo());
+    ctrl_z(&mut ta);
+    assert_eq!(ta.text(), "reloaded");
+    ta.set_cursor_to_end();
+    type_char(&mut ta, '!');
+    ta.undo();
+    assert_eq!(ta.text(), "reloaded");
+    assert!(!ta.can_undo());
+}
+
+#[test]
+fn with_text_on_a_handle_is_a_new_baseline() {
+    let history = TextAreaHistory::new(state(""));
+    let mut first = area_on(&history);
+    type_char(&mut first, 'a');
+    drop(first);
+    let ta = TextArea::new(font())
+        .with_history(history.clone())
+        .with_text("fresh");
+    assert!(!ta.can_undo());
+    assert_eq!(history.edit_state().borrow().text, "fresh");
+}
+
+#[test]
+fn areas_without_a_handle_keep_their_own_history() {
+    let edit = state("");
+    let mut a = TextArea::new(font()).with_edit_state(Rc::clone(&edit));
+    a.layout(Size::new(400.0, 200.0));
+    type_char(&mut a, 'a');
+    drop(a);
+    let b = TextArea::new(font()).with_edit_state(Rc::clone(&edit));
+    assert_eq!(b.text(), "a");
+    assert!(
+        !b.can_undo(),
+        "with_edit_state alone starts a fresh history, as before"
+    );
+}

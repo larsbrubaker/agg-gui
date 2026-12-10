@@ -201,6 +201,7 @@ impl Widget for TextArea {
         self.wrap_change = None;
         self.refresh_wrap(inner_w);
         self.sync_scroll();
+        self.restore_scroll_if_pending();
         // Catch cursor moves made straight through the shared TextEditState
         // (e.g. the demo's "start"/"end" buttons) that bypass the edit funnel
         // and thus never ran ensure_cursor_visible. The first layout only

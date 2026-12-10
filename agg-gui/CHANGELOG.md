@@ -10,6 +10,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `TextAreaHistory` and `TextArea::with_history(handle)`: a shared, cloneable handle that keeps a
+  `TextArea`'s undo / redo history and scroll position outside the widget, so an app that rebuilds
+  its editor (switching tabs) continues the same undo stack and returns to the same scroll
+  position. `TextAreaHistory::new(edit_state)` binds the handle to one `TextEditState`, and
+  `with_history` makes the area edit that state; build every area for the buffer with a clone of
+  the same handle. The scroll position is restored at the first layout with a real size, clamped
+  to the text then. `clear()` forgets the steps for text replaced from outside (a reload from
+  disk); `can_undo`, `can_redo`, `scroll_offset` and `edit_state` read it back, and
+  `TextArea::history()` returns an area's handle. Without a handle an area behaves as before:
+  `with_edit_state` still starts a fresh history, except on a handle for that same state, whose
+  steps it keeps whichever builder comes first.
 - `TextArea::with_read_only(bool)`, `set_read_only` and `is_read_only`: a read-only area shows
   text the user can select, copy and scroll but not change. Unlike `with_enabled(false)` it takes
   focus and keeps its caret; caret navigation, Select All, Copy, the wheel and the scroll bar work.

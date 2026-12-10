@@ -55,10 +55,17 @@ impl TextArea {
     /// selection and mutate it (clear, replace, move cursor) from outside the
     /// widget tree. External text mutations must call
     /// [`TextEditState::note_text_change`] so the wrap cache invalidates.
+    ///
+    /// The area starts a fresh undo history whose first step undoes to the
+    /// text now in `state`, unless it was built [`with_history`](Self::with_history)
+    /// on a handle for this same `state`, whose steps it keeps.
     pub fn with_edit_state(mut self, state: Rc<RefCell<TextEditState>>) -> Self {
+        if !self.history.is_for(&state) {
+            self.history = TextAreaHistory::new(Rc::clone(&state));
+            self.restore_scroll = false;
+        }
         self.edit = state;
         self.cached_wrap_width = -1.0;
-        self.clear_undo_history();
         self
     }
 

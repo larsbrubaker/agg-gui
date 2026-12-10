@@ -17,6 +17,10 @@
 //! as the start of the next step (C#'s `AcceptUnrecordedChange` for the
 //! `Text` setter), detected by its content epoch.
 //!
+//! The history itself lives in a [`TextAreaHistory`](super::TextAreaHistory)
+//! handle (`history.rs`): each area owns one unless it is built on a shared
+//! one, which keeps the steps when the app rebuilds the area.
+//!
 //! A text area holds only `'\n'` line ends: loading, setting and pasting text
 //! turn `"\r\n"` and a lone `'\r'` into `'\n'`, so a click at a visual
 //! position maps to the same index the user sees.
@@ -77,7 +81,8 @@ impl UndoRedoCommand for TextAreaUndoCommand {
     }
 }
 
-/// The undo history of one [`TextArea`] (C#'s `TextEditUndoHistory`).
+/// The undo history of one buffer (C#'s `TextEditUndoHistory`), held by a
+/// [`TextAreaHistory`](super::TextAreaHistory) handle.
 pub(super) struct TextAreaUndoHistory {
     buffer: UndoBuffer,
     /// The state the last step (or undo, redo, reset) left.
@@ -99,6 +104,20 @@ impl TextAreaUndoHistory {
     fn accept(&mut self, st: &TextEditState) {
         self.last_recorded = TextAreaUndoState::capture(st);
         self.last_epoch = st.epoch;
+    }
+
+    /// Forget every step; `st` becomes where undo stops.
+    pub(super) fn clear(&mut self, st: &TextEditState) {
+        self.buffer.clear_history();
+        self.accept(st);
+    }
+
+    pub(super) fn can_undo(&self) -> bool {
+        self.buffer.can_undo()
+    }
+
+    pub(super) fn can_redo(&self) -> bool {
+        self.buffer.can_redo()
     }
 }
 
@@ -131,8 +150,9 @@ impl TextArea {
     /// changes the text.
     pub(super) fn begin_undoable_edit(&mut self) {
         let st = self.edit.borrow();
-        if st.epoch != self.undo.last_epoch {
-            self.undo.accept(&st);
+        let mut history = self.history.inner_mut();
+        if st.epoch != history.undo.last_epoch {
+            history.undo.accept(&st);
         }
     }
 
@@ -143,15 +163,18 @@ impl TextArea {
         let now = TextAreaUndoState::capture(&st);
         let epoch = st.epoch;
         drop(st);
-        if now.text != self.undo.last_recorded.text {
-            self.undo.buffer.add(Box::new(TextAreaUndoCommand {
+        let mut history = self.history.inner_mut();
+        let undo = &mut history.undo;
+        if now.text != undo.last_recorded.text {
+            let before = undo.last_recorded.clone();
+            undo.buffer.add(Box::new(TextAreaUndoCommand {
                 target: Rc::clone(&self.edit),
-                before: self.undo.last_recorded.clone(),
+                before,
                 after: now.clone(),
             }));
         }
-        self.undo.last_recorded = now;
-        self.undo.last_epoch = epoch;
+        undo.last_recorded = now;
+        undo.last_epoch = epoch;
     }
 
     /// Undo the last edit (Cmd/Ctrl+Z). Nothing happens when there is none,
@@ -161,10 +184,13 @@ impl TextArea {
             return;
         }
         self.begin_undoable_edit();
-        if !self.undo.buffer.can_undo() {
-            return;
+        {
+            let mut history = self.history.inner_mut();
+            if !history.undo.buffer.can_undo() {
+                return;
+            }
+            history.undo.buffer.undo();
         }
-        self.undo.buffer.undo();
         self.after_history_move();
     }
 
@@ -176,31 +202,33 @@ impl TextArea {
             return;
         }
         self.begin_undoable_edit();
-        if !self.undo.buffer.can_redo() {
-            return;
+        {
+            let mut history = self.history.inner_mut();
+            if !history.undo.buffer.can_redo() {
+                return;
+            }
+            history.undo.buffer.redo();
         }
-        self.undo.buffer.redo();
         self.after_history_move();
     }
 
     /// Whether [`undo`](Self::undo) has a step to take back (never while
     /// read-only).
     pub fn can_undo(&self) -> bool {
-        !self.read_only && self.undo.buffer.can_undo()
+        !self.read_only && self.history.can_undo()
     }
 
     /// Whether [`redo`](Self::redo) has a step to reapply (never while
     /// read-only).
     pub fn can_redo(&self) -> bool {
-        !self.read_only && self.undo.buffer.can_redo()
+        !self.read_only && self.history.can_redo()
     }
 
     /// Forget every step; the current text becomes where undo stops (C#'s
-    /// `ClearUndoHistory`).
+    /// `ClearUndoHistory`). Clears a shared [`TextAreaHistory`](super::TextAreaHistory)
+    /// for every area on it.
     pub fn clear_undo_history(&mut self) {
-        self.undo.buffer.clear_history();
-        let st = self.edit.borrow();
-        self.undo.accept(&st);
+        self.history.clear();
     }
 
     /// Load `text` as the start of the undo history, with the caret (and an
@@ -241,18 +269,22 @@ impl TextArea {
             st.anchor = 0;
             st.note_text_change();
         }
-        let st = self.edit.borrow().clone();
-        self.undo.accept(&st);
+        self.accept_current_text();
         self.mark_dirty();
         self.notify_change();
         crate::animation::request_draw();
     }
 
+    /// Make the buffer as it is now where the next step starts.
+    fn accept_current_text(&mut self) {
+        let st = self.edit.borrow();
+        self.history.inner_mut().undo.accept(&st);
+    }
+
     /// Re-wrap, notify and re-show the caret after an undo or redo moved the
     /// text, and start the next step from the restored state.
     fn after_history_move(&mut self) {
-        let st = self.edit.borrow().clone();
-        self.undo.accept(&st);
+        self.accept_current_text();
         self.mark_dirty();
         self.notify_change();
         self.ensure_cursor_visible();
