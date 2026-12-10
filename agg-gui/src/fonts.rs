@@ -83,6 +83,8 @@ mod tests {
             assert!(font.has_glyph(ch), "{ch} via the symbol subset");
         }
         assert!(NOTO_SANS_LICENSE.contains("Open Font License"));
+        // The OFL goes with the font's copyright notice: its name table's, verbatim.
+        assert!(NOTO_SANS_LICENSE.contains("Copyright 2015 Google Inc. All Rights Reserved."));
         assert!(FONT_AWESOME_LICENSE.contains("Open Font License"));
         assert!(SHORTCUT_SYMBOLS_LICENSE.contains("Open Font License"));
     }
