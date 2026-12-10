@@ -121,6 +121,27 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- `TextArea` stays fast on large files. A keystroke re-wraps only the source lines it touched
+  (the area keeps a line index of the text and splices the new rows in), where it re-wrapped the
+  whole text; and wrapping measures each line from one shaping of it, where it shaped every growing
+  prefix (seconds per frame at 1k lines, minutes at 100k). Lines that cannot reach the wrap width
+  are not shaped at all when the font only positions marks (a monospaced code font such as
+  Cascadia Code); fonts that kern are shaped. In a release build at 800 × 600, a 100k-line file
+  opens to its first frame in about 0.25 s with word wrap on and 0.07 s with it off, and a
+  keystroke and the frame after it take about 15–20 ms. The stateful highlighter reads its lines
+  from the same index, so the area keeps one copy of the text rather than two. Wrapping keeps the
+  long lines of a file out of the shared shape cache.
+- A `TextArea` rebuilt on the same `TextAreaHistory` (an app that rebuilds its editor on a zoom
+  step, wrap toggle or theme change) takes over the wrap and the stateful highlighting of the area
+  dropped before it, so a rebuild scrolled to the end of a long file does not wrap and highlight it
+  again from the top. The highlighting is kept only for a highlighter of the same type at the same
+  `revision()`: a type whose instances highlight differently (one per language) must report a
+  different `revision()` for each, or the new area shows the old colours. A theme change still
+  re-highlights through the visuals epoch. The wrap is kept only for the same font, size, width
+  and typography settings.
+- A `TextArea` with a stateful highlighter no longer re-rasters on every async-state signal: its
+  `revision()` is in the cache signature, so only a revision bump (or an edit) repaints it.
+
 - Scroll bars show whenever their content overflows, by default. `ScrollBarVisibility::default()`
   and the global `current_scroll_visibility()` are now `AlwaysVisible` (was `VisibleWhenNeeded`),
   so the default floating bar is painted without hovering in every widget that follows the global
@@ -171,6 +192,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   still move the caret or scroll.
 
 ### Fixed
+
+- A typed character in a framed `TextArea` repaints only its line strip, as an edit through the
+  shared state already did: the edit's re-wrap now survives until the strip is planned.
+- A `TextArea` strip repaint matches a full raster at its edges. The rows copied into the cached
+  planes are placed at the band's anchor, not the live scroll offset, so an edit that also
+  scrolls the caret into view (typing on the bottom visible line) is not cut off; and the strip
+  repaints whole device rows after clearing them, so anti-aliased and LCD-filtered edge pixels (the
+  frame's corners) no longer build up over the last raster. A full repaint into the retained band
+  buffer clears it first for the same reason.
+- `TextArea` painting no longer copies the whole text every raster and every caret blink.
+- An unwrapped `TextArea` bound to a `TextAreaHistory` no longer measures every line of its text
+  when it is built (6.4 s for a 100k-line file): the restored sideways scroll is clamped by
+  measuring lines only until one is wide enough, and not at all when there is none to restore.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only

@@ -67,18 +67,47 @@ fn merge_adjacent(spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
     out
 }
 
-fn cache(calls: &Rc<Cell<u64>>) -> StateCache<BlockComments> {
-    StateCache::new(BlockComments(Rc::clone(calls)))
+/// A cache with the line index it follows, as the widget pairs them (the
+/// index being the word wrap's there, `wrap_cache.rs`).
+struct Indexed {
+    index: LineIndex,
+    cache: StateCache<BlockComments>,
 }
 
-/// Sync `cache` to `text` (as edit number `epoch`) and highlight every line.
-fn sync_all(cache: &mut StateCache<BlockComments>, text: &str, epoch: u64) {
-    cache.sync(text, (1, epoch));
+impl Indexed {
+    /// Move the index to `text` and hand the cache the edit.
+    fn sync(&mut self, text: &str) {
+        self.cache.check_made_under();
+        if let Some(splice) = self.index.apply(text) {
+            self.cache.follow(splice);
+        }
+    }
+    fn highlight_through(&mut self, upto: usize) -> Option<(usize, usize)> {
+        self.cache.highlight_through(&self.index, upto)
+    }
+    fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
+        self.cache.spans(i)
+    }
+    fn index(&self) -> &LineIndex {
+        &self.index
+    }
+}
+
+fn cache(calls: &Rc<Cell<u64>>) -> Indexed {
+    Indexed {
+        index: LineIndex::default(),
+        cache: StateCache::new(BlockComments(Rc::clone(calls))),
+    }
+}
+
+/// Sync `cache` to `text` and highlight every line.
+fn sync_all(cache: &mut Indexed, text: &str, _epoch: u64) {
+    cache.sync(text);
     cache.highlight_through(usize::MAX);
 }
 
 /// Every line's spans, as the cache has them.
-fn cached_spans(cache: &StateCache<BlockComments>) -> Vec<Vec<HighlightSpan>> {
+fn cached_spans(cache: &Indexed) -> Vec<Vec<HighlightSpan>> {
     (0..cache.index().starts().len())
         .map(|i| cache.spans(i).expect("highlighted").to_vec())
         .collect()
@@ -96,7 +125,7 @@ fn reference_spans(text: &str) -> Vec<Vec<HighlightSpan>> {
         .collect()
 }
 
-fn is_comment(cache: &StateCache<BlockComments>, line: usize) -> bool {
+fn is_comment(cache: &Indexed, line: usize) -> bool {
     let len = cache.index().line(line).len();
     cache.spans(line) == Some(&[(0, len, COMMENT)][..])
 }
@@ -224,7 +253,7 @@ fn highlighting_stops_at_the_requested_line() {
     let calls = Rc::new(Cell::new(0));
     let mut c = cache(&calls);
     let text: String = (0..1_000).map(|i| format!("{i}\n")).collect();
-    c.sync(&text, (1, 1));
+    c.sync(&text);
     assert_eq!(c.highlight_through(9), Some((0, 9)));
     assert_eq!(calls.get(), 10);
     assert!(c.spans(10).is_none(), "line 10 is not highlighted yet");
@@ -242,10 +271,10 @@ fn a_state_change_below_the_highlighted_lines_is_caught_when_they_are_reached() 
     // Open a comment on line 0, highlight only the top 10 lines, then open
     // another edit above: the lines past 10 still hold the old chain.
     text.insert_str(0, "/*");
-    c.sync(&text, (1, 2));
+    c.sync(&text);
     c.highlight_through(10);
     text.insert(30, 'q');
-    c.sync(&text, (1, 3));
+    c.sync(&text);
     c.highlight_through(usize::MAX);
     assert_eq!(cached_spans(&c), reference_spans(&text));
 }
@@ -277,7 +306,7 @@ fn the_cache_always_matches_highlighting_from_scratch() {
         } else {
             text.insert_str(at, pieces[next(pieces.len())]);
         }
-        c.sync(&text, (1, epoch));
+        c.sync(&text);
         c.highlight_through(next(8));
         if epoch % 3 == 0 {
             c.highlight_through(usize::MAX);

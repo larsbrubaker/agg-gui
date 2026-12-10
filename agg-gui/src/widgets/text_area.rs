@@ -78,7 +78,7 @@ use crate::event::{Event, EventResult, Key, Modifiers, MouseButton};
 use crate::focus::FocusId;
 use crate::geometry::{Point, Rect, Size};
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
-use crate::text::{measure_advance, measure_text_metrics, Font};
+use crate::text::{measure_advance, Font};
 use crate::widget::{BackbufferCache, BackbufferMode, Widget};
 use crate::widgets::multi_click::{MultiClickTracker, SelectGranularity};
 use crate::widgets::scrollbar::ScrollbarAxis;
@@ -226,6 +226,11 @@ pub struct TextArea {
     /// mismatch means the text was mutated through the shared handle by an
     /// external owner, so the wrap cache is stale even at the same width.
     cached_epoch: u64,
+    /// The source-line index the rows were wrapped from, so an edit re-wraps
+    /// only the lines it touched (`wrap_cache.rs`).
+    wrap_cache: wrap_cache::WrapCache,
+    /// The history's parked layout was looked for (`layout_park.rs`).
+    parked_checked: bool,
 
     /// Internal vertical scroll state. Reuses `ScrollView`'s [`ScrollbarAxis`]
     /// so overflow math, thumb geometry, drag/hover and painting stay
@@ -298,8 +303,11 @@ pub struct TextArea {
     /// Visual-line index range `(first, last)` that changed in the last
     /// `refresh_wrap` re-wrap, plus whether the total line count changed.
     /// `None` when nothing re-wrapped or the width changed (full re-flow).
-    /// Feeds [`Self::plan_dirty_strip`]. Transient (recomputed each layout).
+    /// Feeds [`Self::plan_dirty_strip`], which clears it each layout.
     wrap_change: Option<(usize, usize, bool)>,
+    /// Every row was wrapped afresh since the last strip plan (a new width,
+    /// font or wrap mode), so the next raster repaints the whole band.
+    wrap_rebuilt: bool,
     /// Inclusive visual-line range to repaint into the retained band buffer for
     /// a strip-only edit; `None` means repaint the whole band. Set in `layout`
     /// (see [`Self::plan_dirty_strip`]), consumed + cleared in `paint`.
@@ -373,6 +381,8 @@ impl TextArea {
             cached_lines: Vec::new(),
             cached_line_h: 0.0,
             cached_epoch: 0,
+            wrap_cache: wrap_cache::WrapCache::default(),
+            parked_checked: false,
             vbar: ScrollbarAxis {
                 enabled: true,
                 ..ScrollbarAxis::default()
@@ -395,6 +405,7 @@ impl TextArea {
             raster_count: Cell::new(0),
             strip_raster_count: Cell::new(0),
             wrap_change: None,
+            wrap_rebuilt: false,
             render_dirty_lines: Cell::new(None),
             context_menu: crate::widgets::text_context_menu::TextContextMenu::new(),
             context_menu_enabled: true,
@@ -411,7 +422,8 @@ impl TextArea {
         }
     }
 
-    /// Ensure the wrap cache matches the current text + width.
+    /// Ensure the wrap cache matches the current text + width. An edit
+    /// re-wraps only the source lines it touched (`wrap_cache.rs`).
     fn refresh_wrap(&mut self, inner_w: f64) {
         let st = self.edit.borrow();
         let same_width = (self.cached_wrap_width - inner_w).abs() < 0.5;
@@ -420,42 +432,71 @@ impl TextArea {
         // catches that case so the cache never blits stale wrapping.
         let same_epoch = self.cached_epoch == st.epoch;
         if same_width && same_epoch && !self.cached_lines.is_empty() {
-            // No re-wrap: leave `wrap_change` as `layout` reset it, so a second
-            // `refresh_wrap` in the same pass (via `sync_scroll`) can't clobber
-            // the change range the first, re-wrapping call recorded.
+            // No re-wrap: leave `wrap_change` as it is, so a later
+            // `refresh_wrap` before the strip plan can't clobber the change
+            // range an earlier, re-wrapping call recorded.
             return;
         }
-        let lines = wrap_text_indexed(
+        drop(st);
+        // An area rebuilt on the same history takes over the wrap and
+        // highlighting of the one before it (`layout_park.rs`).
+        self.adopt_parked_layout();
+        let st = self.edit.borrow();
+        let (update, splice) = self.wrap_cache.update(
             &self.font,
             &st.text,
             self.font_size,
             self.wrap_width(inner_w),
+            &mut self.cached_lines,
         );
-        // Diff old vs new visual lines to find the changed range, so an in-place
-        // edit can re-raster just that strip. Runs whenever we re-wrap over an
-        // existing wrap (a fresh build has nothing to diff). The re-wrap flag
-        // `mark_dirty` sets clears `cached_wrap_width`, so we can't tell an edit
-        // from a genuine width change here — but `plan_dirty_strip` rejects the
-        // strip when the width actually changed (its `w_bits` guard), so a
-        // width re-flow safely falls back to a full band repaint.
-        self.wrap_change = if self.cached_lines.is_empty() {
-            None
-        } else {
-            band::diff_line_range(&self.cached_lines, &lines)
+        if let (Some(engine), Some(splice)) = (self.stateful.as_mut(), splice) {
+            engine.follow(splice);
+        }
+        // The changed row range lets an in-place edit re-raster just that
+        // strip. A from-scratch wrap (first build, or a new width or font)
+        // records none, so the next raster repaints the whole band; a width
+        // re-flow would be rejected by `plan_dirty_strip`'s `w_bits` guard
+        // anyway.
+        //
+        // The range waits for the next `layout`'s strip plan, which clears it:
+        // an edit re-wraps here from its own funnel (`ensure_cursor_visible`)
+        // before that layout runs, and several edits between two layouts
+        // widen one range (a row-count change in any of them repaints to the
+        // bottom, so their differing row coordinates stay covered).
+        let rows_moved = match update {
+            wrap_cache::WrapUpdate::Unchanged => false,
+            wrap_cache::WrapUpdate::Rebuilt => {
+                self.wrap_change = None;
+                self.wrap_rebuilt = true;
+                true
+            }
+            wrap_cache::WrapUpdate::Spliced(change) => {
+                self.wrap_change = match (self.wrap_change, change) {
+                    (Some((a0, a1, ac)), Some((b0, b1, bc))) => {
+                        Some((a0.min(b0), a1.max(b1), ac || bc))
+                    }
+                    (x, None) | (None, x) => x,
+                };
+                true
+            }
         };
-        self.cached_lines = lines;
         self.cached_wrap_width = inner_w;
         self.cached_epoch = st.epoch;
+        drop(st);
         // Line height — a little slacker than tight metrics so
         // descenders from line N don't kiss ascenders from N+1.
         self.cached_line_h = self.line_advance();
         // The wrap just changed, so the source-line-to-row map a sibling gutter
         // relies on is stale — republish it here (the sole re-wrap choke point,
         // reached only past the early return above, so scroll-only frames skip it).
-        self.publish_scroll_rows();
+        if rows_moved {
+            self.publish_scroll_rows();
+        }
     }
 
-    /// Force a re-wrap on the next layout.
+    /// Make the next layout bring the wrap up to the text, even at the same
+    /// width and epoch. An edit re-wraps only the source lines it changed
+    /// (`wrap_cache.rs`); a new width or font wraps everything.
     fn mark_dirty(&mut self) {
         self.cached_wrap_width = -1.0;
     }
@@ -554,6 +595,7 @@ mod highlight_cache;
 mod history;
 mod ime;
 mod keyboard_hints;
+mod layout_park;
 mod muted;
 mod no_wrap;
 mod read_only;
@@ -566,6 +608,7 @@ mod undo;
 mod undo_stack;
 mod widget_impl;
 mod wrap;
+mod wrap_cache;
 
 use sig::TextAreaSig;
 use wrap::{wrap_text_indexed, WrappedLine};
@@ -585,11 +628,15 @@ mod frame_tests;
 #[cfg(test)]
 mod highlight_cache_tests;
 #[cfg(test)]
+mod highlight_rebuild_tests;
+#[cfg(test)]
 mod history_edge_tests;
 #[cfg(test)]
 mod history_scroll_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod incremental_wrap_tests;
 #[cfg(test)]
 mod muted_tests;
 #[cfg(test)]
@@ -608,6 +655,8 @@ mod segment_highlight_tests;
 mod selection_tests;
 #[cfg(test)]
 mod stateful_highlight_tests;
+#[cfg(test)]
+mod strip_edge_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

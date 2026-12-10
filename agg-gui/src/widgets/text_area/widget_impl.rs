@@ -125,17 +125,15 @@ impl Widget for TextArea {
         self.backbuffer_band_impl()
     }
 
-    /// A highlighter may read state outside the area (a closure anything, a
-    /// stateful one its `revision`), and a child
+    /// A closure highlighter may read anything outside the area, and a child
     /// pushed into it would paint into its cache, so with either the area
     /// follows async-state changes. Otherwise `false` while the cache
     /// signature is current: everything the cached bitmap shows is in it
     /// (`layout` compares it: text, caret, selection, wrapping, scroll,
-    /// alignment, focus, hover, size) or follows the theme and typography
-    /// epochs.
+    /// alignment, focus, hover, size, and a stateful highlighter's
+    /// `revision`) or follows the theme and typography epochs.
     fn depends_on_async_state(&self) -> bool {
         self.highlighter.is_some()
-            || self.has_stateful_highlighter()
             || !self.children.is_empty()
             || self.last_sig.as_ref() != Some(&self.cache_sig())
     }
@@ -196,11 +194,10 @@ impl Widget for TextArea {
             .max(self.padding * 2.0 + self.min_text_height());
         self.bounds = Rect::new(0.0, 0.0, w, h);
         let inner_w = (w - self.padding * 2.0).max(1.0);
-        // Reset the wrap-change range for this pass; `refresh_wrap` records the
-        // edited line range only when it actually re-wraps. (`sync_scroll` calls
-        // `refresh_wrap` a second time below; a scroll-only frame must leave the
-        // range cleared so no stale strip is planned.)
-        self.wrap_change = None;
+        // `refresh_wrap` adds the edited row range to `wrap_change` when it
+        // re-wraps (an edit's own funnel may have done so already, before this
+        // layout); `plan_dirty_strip` below consumes and clears it, so a
+        // scroll-only frame plans no stale strip.
         self.refresh_wrap(inner_w);
         self.sync_scroll();
         self.restore_scroll_if_pending(available);
@@ -232,6 +229,8 @@ impl Widget for TextArea {
         // strip. Must run before `last_sig` is overwritten below (it diffs the
         // pending state against the previous signature).
         self.plan_dirty_strip();
+        self.wrap_change = None;
+        self.wrap_rebuilt = false;
 
         // The signature is the single source of truth for whether the cached
         // bitmap must re-raster: it captures every paint-affecting input (text,
@@ -303,7 +302,9 @@ impl Widget for TextArea {
         // expanded by the over-scan margins in band mode, then narrowed to the
         // edited line strip when doing a partial re-raster.
         let (clip_lo, clip_hi) = match strip {
-            Some((first, last)) => self.dirty_strip_y(first, last),
+            Some((first, last)) => {
+                snap_to_device_rows(ctx.transform(), self.dirty_strip_y(first, last))
+            }
             None => self.band_clip_y(),
         };
 
@@ -332,12 +333,17 @@ impl Widget for TextArea {
 
         // ── Selection highlight ───────────────────────────────────
         t = pt::start();
-        let st = self.edit.borrow().clone();
+        // Only the caret, the anchor and whether the text is empty are read
+        // here: copying the state would copy the whole text every raster.
+        let (cursor, anchor, text_empty) = {
+            let st = self.edit.borrow();
+            (st.cursor, st.anchor, st.text.is_empty())
+        };
         tt.state_clone_ms = pt::ms(&t);
         t = pt::start(); // sel_loop
-        if st.cursor != st.anchor {
-            let lo = st.cursor.min(st.anchor);
-            let hi = st.cursor.max(st.anchor);
+        if cursor != anchor {
+            let lo = cursor.min(anchor);
+            let hi = cursor.max(anchor);
             let hl_color = if self.focused {
                 self.theme.selection_bg.unwrap_or(v.selection_bg)
             } else {
@@ -417,7 +423,7 @@ impl Widget for TextArea {
         // first character is typed, regardless of focus), and honours the
         // same content alignment as real text.
         t = pt::start();
-        if st.text.is_empty() && !self.hint.is_empty() {
+        if text_empty && !self.hint.is_empty() {
             let hint = self.theme.placeholder_color_for(self.focused, v.text_dim);
             ctx.set_fill_color(if self.enabled_now() {
                 hint
@@ -488,8 +494,8 @@ impl Widget for TextArea {
                 return;
             }
         }
-        let st = self.edit.borrow().clone();
-        let p = self.pos_for_cursor(st.cursor);
+        let cursor = self.edit.borrow().cursor;
+        let p = self.pos_for_cursor(cursor);
         // `paint_overlay` is drawn AFTER the cached content blit and is NOT
         // clipped by the framework, so a caret whose line has been scrolled
         // (wheel/drag) outside the padded inner rect would otherwise streak
@@ -595,4 +601,25 @@ impl Widget for TextArea {
     fn hit_test_global_overlay(&self, local_pos: Point) -> bool {
         crate::widgets::touch_selection::hit_test(self, local_pos)
     }
+}
+
+/// Widen the Y-up extent `(lo, hi)` to whole device pixel rows under
+/// `transform` (the buffer's scale and bottom margin). A strip repaint fills
+/// and clips to whole rows, the rows the framework clears and copies for it
+/// (`widget/paint/offscreen.rs`), so no row is left partly painted over the
+/// cleared buffer.
+fn snap_to_device_rows(
+    transform: agg_rust::trans_affine::TransAffine,
+    (lo, hi): (f64, f64),
+) -> (f64, f64) {
+    let (mut x, mut y_lo, mut y_hi) = (0.0, lo, hi);
+    transform.transform(&mut x, &mut y_lo);
+    x = 0.0;
+    transform.transform(&mut x, &mut y_hi);
+    let (mut y_lo, mut y_hi) = (y_lo.min(y_hi).floor(), y_lo.max(y_hi).ceil());
+    x = 0.0;
+    transform.inverse_transform(&mut x, &mut y_lo);
+    x = 0.0;
+    transform.inverse_transform(&mut x, &mut y_hi);
+    (y_lo.min(y_hi), y_lo.max(y_hi))
 }

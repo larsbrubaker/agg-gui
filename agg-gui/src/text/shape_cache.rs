@@ -192,24 +192,75 @@ pub(super) const TEST_KEEP: usize = KEEP;
 /// Shape `text` with rustybuzz, resolving missing glyphs through the font's
 /// fallback chain. The uncached half of [`with_shaped_glyphs`].
 pub(super) fn shape_uncached(font: &Font, text: &str, size: f64) -> Vec<ShapedGlyph> {
-    let tabular = font.tabular_digits;
+    shape_clustered(font, text, size)
+        .into_iter()
+        .map(|(_, glyph)| glyph)
+        .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Shapings run on this thread (test introspection: the text-area wrap
+    /// tests count them per keystroke).
+    static SHAPINGS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Number of rustybuzz shapings this thread has run (tests only).
+#[cfg(test)]
+pub(crate) fn shaping_count() -> u64 {
+    SHAPINGS.with(Cell::get)
+}
+
+/// [`shape_uncached`] with each glyph's cluster (its first source byte).
+fn shape_clustered(font: &Font, text: &str, size: f64) -> Vec<(usize, ShapedGlyph)> {
+    font.with_rb_face(|face| shape_clustered_on(font, face, text, size))
+}
+
+/// [`shape_clustered`] on a face the caller already parsed.
+fn shape_clustered_on(
+    font: &Font,
+    face: &rustybuzz::Face<'_>,
+    text: &str,
+    size: f64,
+) -> Vec<(usize, ShapedGlyph)> {
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(text);
+    let output = rustybuzz::shape(face, shaping_features(font), buffer);
+    clustered_glyphs(font, text, size, &output)
+}
+
+/// The OpenType features every shaping of `font` turns on.
+pub(super) fn shaping_features(font: &Font) -> &'static [rustybuzz::Feature] {
+    // Tabular figures are a real GSUB substitution (Inter and the
+    // other UI faces swap in `.tnum` digit glyphs), so the feature
+    // has to reach the shaper — it cannot be faked with advances.
+    const TNUM: [rustybuzz::Feature; 1] = [rustybuzz::Feature {
+        tag: ttf_parser::Tag::from_bytes(b"tnum"),
+        value: 1,
+        start: 0,
+        end: u32::MAX,
+    }];
+    if font.tabular_digits {
+        &TNUM
+    } else {
+        &[]
+    }
+}
+
+/// The glyphs of a shaping `output` of `text`, each with its cluster (its
+/// first source byte), scaled to `size` px, with glyphs the font lacks
+/// resolved through its fallback chain. Shared by [`shape_clustered`] and
+/// the wrap's planned shaping (`pen_shaper.rs`).
+pub(super) fn clustered_glyphs(
+    font: &Font,
+    text: &str,
+    size: f64,
+    output: &rustybuzz::GlyphBuffer,
+) -> Vec<(usize, ShapedGlyph)> {
+    #[cfg(test)]
+    SHAPINGS.with(|c| c.set(c.get() + 1));
     let scale = size / font.units_per_em() as f64;
-    font.with_rb_face(|face| {
-        let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
-        // Tabular figures are a real GSUB substitution (Inter and the
-        // other UI faces swap in `.tnum` digit glyphs), so the feature
-        // has to reach the shaper — it cannot be faked with advances.
-        let features: &[rustybuzz::Feature] = if tabular {
-            &[rustybuzz::Feature::new(
-                ttf_parser::Tag::from_bytes(b"tnum"),
-                1,
-                ..,
-            )]
-        } else {
-            &[]
-        };
-        let output = rustybuzz::shape(face, features, buffer);
+    {
         output
             .glyph_infos()
             .iter()
@@ -237,27 +288,33 @@ pub(super) fn shape_uncached(font: &Font, text: &str, size: f64) -> Vec<ShapedGl
                                         .map(|a| a as f64 * fb_scale)
                                         .unwrap_or(0.0)
                                 });
-                                return ShapedGlyph {
-                                    glyph_id: fb_id,
-                                    x_advance: fb_adv,
-                                    x_offset,
-                                    y_offset,
-                                    fallback_font: Some(Arc::clone(fb)),
-                                };
+                                return (
+                                    info.cluster as usize,
+                                    ShapedGlyph {
+                                        glyph_id: fb_id,
+                                        x_advance: fb_adv,
+                                        x_offset,
+                                        y_offset,
+                                        fallback_font: Some(Arc::clone(fb)),
+                                    },
+                                );
                             }
                             cur_fb = fb.fallback.as_ref();
                         }
                     }
                 }
 
-                ShapedGlyph {
-                    glyph_id,
-                    x_advance,
-                    x_offset,
-                    y_offset,
-                    fallback_font: None,
-                }
+                (
+                    info.cluster as usize,
+                    ShapedGlyph {
+                        glyph_id,
+                        x_advance,
+                        x_offset,
+                        y_offset,
+                        fallback_font: None,
+                    },
+                )
             })
             .collect::<Vec<_>>()
-    })
+    }
 }

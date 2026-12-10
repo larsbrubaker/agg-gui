@@ -52,6 +52,9 @@ pub(super) struct HistoryInner {
     pub(super) edit: Rc<RefCell<TextEditState>>,
     pub(super) undo: TextAreaUndoHistory,
     scroll: ScrollPlace,
+    /// The wrap and highlighting of the last area dropped on this handle,
+    /// for the next one built on it (`layout_park.rs`).
+    pub(super) parked: Option<super::layout_park::ParkedLayout>,
 }
 
 /// A shared handle on one buffer's undo / redo history and scroll position
@@ -82,6 +85,7 @@ impl TextAreaHistory {
             edit,
             undo,
             scroll: ScrollPlace::default(),
+            parked: None,
         })))
     }
 
@@ -167,6 +171,19 @@ impl TextAreaHistory {
         Rc::ptr_eq(&self.0.borrow().edit, edit)
     }
 
+    /// Leave a dropped area's layout for the next area (`layout_park.rs`).
+    /// Skipped when the handle is borrowed (an area dropped mid-update).
+    pub(super) fn park(&self, layout: super::layout_park::ParkedLayout) {
+        if let Ok(mut inner) = self.0.try_borrow_mut() {
+            inner.parked = Some(layout);
+        }
+    }
+
+    /// Take the parked layout, if any.
+    pub(super) fn take_parked(&self) -> Option<super::layout_park::ParkedLayout> {
+        self.0.try_borrow_mut().ok()?.parked.take()
+    }
+
     pub(super) fn inner_mut(&self) -> RefMut<'_, HistoryInner> {
         self.0.borrow_mut()
     }
@@ -239,14 +256,29 @@ impl TextArea {
         let offset = (row as f64 + place.row_fraction) * self.cached_line_h;
         self.vbar.offset = offset.clamp(0.0, self.max_scroll_y());
         if !self.word_wrap {
-            let widest = self
-                .cached_lines
-                .iter()
-                .map(|line| measure_advance(&self.font, &line.text, self.font_size))
-                .fold(0.0, f64::max);
-            let most = (widest - self.inner_width()).max(0.0);
-            self.h_offset = place.h_offset.clamp(0.0, most);
+            self.h_offset = self.clamp_restored_h_offset(place.h_offset);
         }
         self.publish_scroll_offset();
+    }
+}
+
+impl TextArea {
+    /// `h_offset` clamped to the most the widest row allows. Rows are
+    /// measured only until one is wide enough to show the offset whole, and
+    /// not at all for no offset: measuring every row of a large file shapes
+    /// all of it.
+    fn clamp_restored_h_offset(&self, h_offset: f64) -> f64 {
+        if h_offset <= 0.0 {
+            return 0.0;
+        }
+        let needed = h_offset + self.inner_width();
+        let mut widest: f64 = 0.0;
+        for line in &self.cached_lines {
+            widest = widest.max(measure_advance(&self.font, &line.text, self.font_size));
+            if widest >= needed {
+                return h_offset;
+            }
+        }
+        h_offset.clamp(0.0, (widest - self.inner_width()).max(0.0))
     }
 }

@@ -50,6 +50,12 @@ pub trait StatefulHighlighter: 'static {
     /// A number that changes whenever something outside the text changes the
     /// highlighting (a setting, a language switch); a change re-highlights
     /// every line. The default never changes.
+    ///
+    /// An area rebuilt on the same `TextAreaHistory` takes over the cached
+    /// highlighting of the area before it when its highlighter is of the same
+    /// type with the same revision (`layout_park.rs`). So instances of one
+    /// type that highlight differently, such as one per language, must each
+    /// report a different revision.
     fn revision(&self) -> u64 {
         0
     }
@@ -107,21 +113,26 @@ impl TextArea {
         let Some(engine) = self.stateful.as_mut() else {
             return;
         };
-        let st = self.edit.borrow();
-        engine.sync(&st.text, (Rc::as_ptr(&self.edit) as usize, st.epoch));
-        drop(st);
+        // The engine follows the wrap's line index edit by edit
+        // (`refresh_wrap`); one installed after the index was built starts
+        // from scratch at its size.
+        let index = self.wrap_cache.index();
+        if engine.line_count() != index.starts().len() {
+            engine.reset(index.starts().len());
+        }
+        engine.check_made_under();
         let row_start = self.cached_lines.get(last_row).map_or(0, |r| r.start);
-        let upto = engine.index().line_of(row_start) + LOOKAHEAD_LINES;
-        let changed = engine.highlight_through(upto);
+        let upto = index.line_of(row_start) + LOOKAHEAD_LINES;
+        let changed = engine.highlight_through(index, upto);
         self.highlight_change = changed.map(|(a, b)| self.rows_of_source_lines(a, b));
     }
 
     /// The inclusive wrapped-row range showing source lines `first..=last`.
     fn rows_of_source_lines(&self, first: usize, last: usize) -> (usize, usize) {
-        let Some(engine) = self.stateful.as_ref() else {
+        if self.stateful.is_none() {
             return (0, 0);
-        };
-        let starts = engine.index().starts();
+        }
+        let starts = self.wrap_cache.index().starts();
         let lo = starts.get(first).copied().unwrap_or(usize::MAX);
         let hi = starts.get(last + 1).copied().unwrap_or(usize::MAX);
         let rows = &self.cached_lines;
@@ -136,7 +147,7 @@ impl TextArea {
     /// highlighted.
     pub(super) fn row_spans(&self, row: &WrappedLine) -> Option<Vec<HighlightSpan>> {
         let engine = self.stateful.as_ref()?;
-        let index = engine.index();
+        let index = self.wrap_cache.index();
         let line = index.line_of(row.start);
         let spans = engine.spans(line)?;
         let off = row.start - index.starts()[line];
@@ -150,11 +161,6 @@ impl TextArea {
                 })
                 .collect(),
         )
-    }
-
-    /// Whether a stateful highlighter is installed.
-    pub(super) fn has_stateful_highlighter(&self) -> bool {
-        self.stateful.is_some()
     }
 
     /// The stateful highlighter's revision, for the cache signature (`0`

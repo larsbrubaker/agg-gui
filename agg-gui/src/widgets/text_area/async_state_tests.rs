@@ -176,3 +176,63 @@ fn a_band_strip_update_on_a_frame_the_epoch_moved_matches_a_full_raster() {
          raster, but {differing} pixels differ"
     );
 }
+
+/// A stateful highlighter colouring every line in a colour set from outside,
+/// bumping its revision when the colour changes.
+struct Tinted(std::rc::Rc<std::cell::Cell<(u64, crate::color::Color)>>);
+
+impl StatefulHighlighter for Tinted {
+    type State = ();
+    fn highlight_line(&self, line: &str, _: &()) -> (Vec<HighlightSpan>, ()) {
+        (vec![(0, line.len(), self.0.get().1)], ())
+    }
+    fn revision(&self) -> u64 {
+        self.0.get().0
+    }
+}
+
+/// A stateful highlighter's revision is in the cache signature, so a wake
+/// with nothing changed paints from the cache, and a revision bump repaints
+/// in the new colours.
+#[test]
+fn a_stateful_highlighter_repaints_on_a_revision_bump_not_on_every_wake() {
+    use crate::color::Color;
+    const RED: Color = Color::rgb(0.9, 0.1, 0.1);
+    const BLUE: Color = Color::rgb(0.1, 0.1, 0.9);
+    let _ui = OwnUiThread::new();
+    let (w, h) = (240.0, 160.0);
+    let tinted = |tint: Color| {
+        let cell = std::rc::Rc::new(std::cell::Cell::new((0, tint)));
+        let app = App::new(Box::new(
+            TextArea::new(font())
+                .with_text(WRAPPING)
+                .with_stateful_highlighter(Tinted(std::rc::Rc::clone(&cell))),
+        ));
+        (app, cell)
+    };
+    let (reference, _) = frame(&mut tinted(BLUE).0, w, h);
+
+    let (mut app, tint) = tinted(RED);
+    frame(&mut app, w, h);
+    signal_from_worker();
+    let (red, rasters) = frame(&mut app, w, h);
+    assert_eq!(
+        rasters, 0,
+        "a wake with nothing changed paints from the cache"
+    );
+    assert_ne!(
+        differing_pixels(&red, &reference),
+        0,
+        "setup: red is not blue"
+    );
+
+    tint.set((1, BLUE));
+    signal_from_worker();
+    let (blue, rasters) = frame(&mut app, w, h);
+    assert!(rasters > 0, "a revision bump re-rasters");
+    assert_eq!(
+        differing_pixels(&blue, &reference),
+        0,
+        "the repaint shows the new colours"
+    );
+}

@@ -363,6 +363,15 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
         } else {
             None
         };
+        // With no strip planned the widget repaints its whole band, into the
+        // retained buffer when one was reused: clear it first, so partly
+        // covered edge pixels composite as onto a fresh buffer instead of
+        // building up over the last raster's.
+        if band.is_some_and(|b| b.dirty_strip_y.is_none()) {
+            if let Some(buf) = reused_buf.as_mut() {
+                buf.clear(crate::color::Color::rgba(0.0, 0.0, 0.0, 0.0));
+            }
+        }
 
         // Is this a *granted, confined* strip update of the retained top-down
         // planes rather than a full rebuild? Three things must line up:
@@ -402,6 +411,22 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
             let mut buf = reused_buf
                 .take()
                 .expect("strip path requires the retained band buffer");
+            // Map the widget-local Y-up logical strip (lo, hi) to top-down
+            // physical rows. The sub ctx maps logical y → Y-up physical
+            // `y * dps_y + over_bottom_phys`; the top-down row of a Y-up
+            // physical row `y_phys` is `h_phys - y_phys` from the top edge.
+            // The widget paints whole physical rows (it snaps its strip the
+            // same way, `TextArea::paint`), so exactly those rows are cleared
+            // to transparent first, repainted as a fresh raster paints them,
+            // and copied: nothing builds up over the last raster at the
+            // strip's anti-aliased or LCD-filtered edges.
+            let y_lo_phys = lo * dps_y + over_bottom_phys as f64;
+            let y_hi_phys = hi * dps_y + over_bottom_phys as f64;
+            let row_start = (h_phys as f64 - y_hi_phys)
+                .floor()
+                .clamp(0.0, h_phys as f64) as u32;
+            let row_end = (h_phys as f64 - y_lo_phys).ceil().clamp(0.0, h_phys as f64) as u32;
+            buf.clear_rows_top_down(row_start, row_end);
             {
                 let t_setup = pt::start();
                 let mut sub = crate::lcd_gfx_ctx::LcdGfxCtx::new(&mut buf);
@@ -416,17 +441,6 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
                 paint_into_sub_ctx(widget, &mut sub);
                 tm.widget_paint_ms += pt::ms(&t_paint);
             }
-            // Map the widget-local Y-up logical strip (lo, hi) to top-down
-            // physical rows. The sub ctx maps logical y → Y-up physical
-            // `y * dps_y + over_bottom_phys`; the top-down row of a Y-up
-            // physical row `y_phys` is `h_phys - 1 - y_phys`. ±2 rows of slack
-            // absorb AA bleed at the strip rect's top/bottom edges.
-            let y_lo_phys = lo * dps_y + over_bottom_phys as f64;
-            let y_hi_phys = hi * dps_y + over_bottom_phys as f64;
-            let row_start =
-                ((h_phys as f64 - y_hi_phys).floor() as i64 - 2).clamp(0, h_phys as i64) as u32;
-            let row_end =
-                ((h_phys as f64 - y_lo_phys).ceil() as i64 + 2).clamp(0, h_phys as i64) as u32;
             let cache = widget.backbuffer_cache_mut().unwrap();
             {
                 // Disjoint field borrows: `pixels` and `lcd_alpha` are distinct

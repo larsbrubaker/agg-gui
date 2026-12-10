@@ -221,6 +221,28 @@ impl LcdBuffer {
         }
     }
 
+    /// Make the top-down rows `row_start..row_end` (the rows
+    /// [`copy_rows_flipped_into`](Self::copy_rows_flipped_into) names)
+    /// transparent again, as a fresh buffer starts. A repaint of those rows
+    /// into a retained buffer then composites exactly as a fresh raster does:
+    /// partly covered pixels (an anti-aliased or LCD-filtered edge) would
+    /// otherwise build up over what the last raster left there.
+    pub fn clear_rows_top_down(&mut self, row_start: u32, row_end: u32) {
+        let row_bytes = self.width as usize * 3;
+        let h = self.height as usize;
+        let (start, end) = (
+            row_start.min(self.height) as usize,
+            row_end.min(self.height) as usize,
+        );
+        if start >= end {
+            return;
+        }
+        // Top-down rows `start..end` are the Y-up rows `h - end..h - start`.
+        let range = (h - end) * row_bytes..(h - start) * row_bytes;
+        self.color[range.clone()].fill(0);
+        self.alpha[range].fill(0);
+    }
+
     /// Collapse both planes into a single top-row-first straight-alpha
     /// RGBA8 image suitable for the existing blit pipeline (one texture,
     /// standard `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` blend).

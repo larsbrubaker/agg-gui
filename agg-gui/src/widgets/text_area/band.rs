@@ -153,8 +153,21 @@ impl TextArea {
             dirty_strip_y: self
                 .render_dirty_lines
                 .get()
-                .map(|(first, last)| self.dirty_strip_y(first, last)),
+                .map(|(first, last)| self.dirty_strip_y_in_band(first, last)),
         })
+    }
+
+    /// [`dirty_strip_y`](Self::dirty_strip_y) placed as `paint` places it:
+    /// at the band's anchor, not the live offset. The framework asks before
+    /// `paint` runs, when the rows still sit at the live offset; after an
+    /// in-band scroll in the same frame as the edit (the caret scrolled into
+    /// view) the two differ by the blit offset, and the rows copied into the
+    /// cached planes would miss the strip.
+    fn dirty_strip_y_in_band(&self, first: usize, last: usize) -> (f64, f64) {
+        let outside = self.render_band_offset.replace(Some(self.band.anchor));
+        let extent = self.dirty_strip_y(first, last);
+        self.render_band_offset.set(outside);
+        extent
     }
 
     /// Vertical extent (local Y-up) of the band being painted into the buffer:
@@ -200,7 +213,7 @@ impl TextArea {
     /// `partial_allowed`) whenever it could not reuse the retained buffer.
     pub(crate) fn plan_dirty_strip(&mut self) {
         self.render_dirty_lines.set(None);
-        if !self.band.active {
+        if !self.band.active || self.wrap_rebuilt {
             return;
         }
         // The rows whose text re-wrapped, widened by the rows the stateful

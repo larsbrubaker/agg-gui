@@ -164,18 +164,13 @@ fn a_strip_repaint_after_an_opener_equals_a_full_raster() {
         }
         let mut fb_b = Framebuffer::new(w, h);
         layout_and_paint(&mut b, &mut fb_b);
-        // Compare the padded inner rect, where the text and its colours are.
-        // The frame's bottom corners and padding differ between a strip that
-        // reaches the band bottom and a full raster even without a highlighter
-        // (the strip path's own edge handling, outside what this test pins).
-        let pad = a.padding as usize;
-        let row = w as usize * 4;
-        let inner = |fb: &Framebuffer| -> Vec<u8> {
-            fb.pixels()[pad * row..(h as usize - pad) * row].to_vec()
-        };
-        let differing = inner(&fb_a)
+        // The whole frame, padding and corners included: a strip that
+        // reaches the band bottom repaints whole rows over cleared ones
+        // (`strip_edge_tests.rs`).
+        let differing = fb_a
+            .pixels()
             .chunks(4)
-            .zip(inner(&fb_b).chunks(4))
+            .zip(fb_b.pixels().chunks(4))
             .filter(|(x, y)| x != y)
             .count();
         (a.debug_strip_raster_count(), differing)

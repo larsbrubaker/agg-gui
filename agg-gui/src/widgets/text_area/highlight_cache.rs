@@ -3,7 +3,9 @@
 //!
 //! The text is split at `'\n'` into source lines; each line keeps the state it
 //! was entered with, its spans and the state it leaves. An edit is located by
-//! comparing the new text against a copy of the old one ([`LineIndex`]): the
+//! comparing the new text against a copy of the old one ([`LineIndex`], the
+//! one the word wrap keeps in `wrap_cache.rs`, which hands each edit's
+//! [`LineSplice`] here): the
 //! lines before the first changed byte keep their entries as they are, the
 //! lines wholly inside the unchanged tail keep theirs too but only
 //! *tentatively* (their text is the same, so their spans are right exactly
@@ -21,7 +23,13 @@
 //! may have changed (`band.rs`, `plan_dirty_strip`).
 //!
 //! The trait is generic over its state; [`HighlightEngine`] erases that so the
-//! widget holds a `Box<dyn HighlightEngine>`.
+//! widget holds a `Box<dyn HighlightEngine>`. When an area is rebuilt on the
+//! same [`TextAreaHistory`](super::TextAreaHistory) the cache moves to the new
+//! area with the line index ([`HighlightEngine::adopt`], `layout_park.rs`), so a
+//! rebuild scrolled to the end of a long file does not highlight it again from
+//! the top.
+
+use std::any::Any;
 
 use super::stateful_highlight::{HighlightSpan, StatefulHighlighter};
 
@@ -185,36 +193,46 @@ struct Entry<S> {
     state_out: S,
 }
 
-/// The type-erased face of a [`StateCache`] the widget keeps.
+/// The type-erased face of a [`StateCache`] the widget keeps. The source
+/// lines it highlights are those of a [`LineIndex`] kept by the caller (the
+/// word wrap's), told of every edit through [`follow`](Self::follow).
 pub(crate) trait HighlightEngine {
-    /// Follow the text to `text`; `source` identifies the edit state and
-    /// `epoch` its content epoch, so an unchanged text is not compared.
-    fn sync(&mut self, text: &str, source: (usize, u64));
-    /// Highlight forward through source line `upto`. Returns the inclusive
-    /// range of source lines highlighted afresh, whose colours may differ
-    /// from what was last painted.
-    fn highlight_through(&mut self, upto: usize) -> Option<(usize, usize)>;
-    /// The source-line index of the text last given to `sync`.
-    fn index(&self) -> &LineIndex;
+    /// Drop every entry when the visuals or the highlighter's revision
+    /// changed since they were made (spans carry resolved colours).
+    fn check_made_under(&mut self);
+    /// Re-slot the entries for an edit of the index's text.
+    fn follow(&mut self, splice: LineSplice);
+    /// How many source lines the entries cover; the caller re-sizes a cache
+    /// that has not followed its index with [`reset`](Self::reset).
+    fn line_count(&self) -> usize;
+    /// Forget every entry and cover `lines` source lines.
+    fn reset(&mut self, lines: usize);
+    /// Highlight forward through source line `upto` of `index`. Returns the
+    /// inclusive range of source lines highlighted afresh, whose colours may
+    /// differ from what was last painted.
+    fn highlight_through(&mut self, index: &LineIndex, upto: usize) -> Option<(usize, usize)>;
     /// Spans of source line `i`, relative to its start, when it is
     /// highlighted for the current text; `None` past the highlighted lines.
     fn spans(&self, i: usize) -> Option<&[HighlightSpan]>;
     /// The highlighter's [`StatefulHighlighter::revision`].
     fn revision(&self) -> u64;
+    /// Take over the entries of `parked`, the cache of an area rebuilt on the
+    /// same history, when it highlights the same way: a highlighter of the
+    /// same type at the same revision. Returns whether it did.
+    fn adopt(&mut self, parked: Box<dyn HighlightEngine>) -> bool;
+    /// `self` as `Any`, for [`adopt`](Self::adopt).
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
 }
 
 /// The cache for one [`StatefulHighlighter`]; see the module docs.
 pub(crate) struct StateCache<H: StatefulHighlighter> {
     highlighter: H,
-    index: LineIndex,
     /// One slot per source line: `None` for a line never highlighted (or
     /// changed by an edit), `Some` for a highlighted one.
     entries: Vec<Option<Entry<H::State>>>,
     /// Lines `0..valid` are highlighted for the current text; `Some` entries
     /// past it are tentative (see the module docs).
     valid: usize,
-    /// `(edit state, content epoch)` the cache last synced to.
-    synced: Option<(usize, u64)>,
     /// Visuals epoch and highlighter revision the spans were made under; a
     /// change drops every entry, since spans carry resolved colours.
     made_under: (u64, u64),
@@ -224,10 +242,8 @@ impl<H: StatefulHighlighter> StateCache<H> {
     pub(crate) fn new(highlighter: H) -> Self {
         Self {
             highlighter,
-            index: LineIndex::default(),
             entries: Vec::new(),
             valid: 0,
-            synced: None,
             made_under: (0, 0),
         }
     }
@@ -237,23 +253,10 @@ impl<H: StatefulHighlighter> StateCache<H> {
         self.entries.iter_mut().for_each(|e| *e = None);
         self.valid = 0;
     }
-
-    /// Re-index to `text` and re-slot the entries of the lines it changed.
-    fn follow(&mut self, text: &str) {
-        let Some(splice) = self.index.apply(text) else {
-            return;
-        };
-        let fresh = splice.new_end - splice.first;
-        self.entries.splice(
-            splice.first..splice.old_end,
-            std::iter::repeat_with(|| None).take(fresh),
-        );
-        self.valid = self.valid.min(splice.first);
-    }
 }
 
 impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
-    fn sync(&mut self, text: &str, source: (usize, u64)) {
+    fn check_made_under(&mut self) {
         let under = (
             crate::theme::current_thread_visuals_epoch(),
             self.highlighter.revision(),
@@ -262,13 +265,28 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
             self.made_under = under;
             self.forget_all();
         }
-        if self.synced != Some(source) {
-            self.synced = Some(source);
-            self.follow(text);
-        }
     }
 
-    fn highlight_through(&mut self, upto: usize) -> Option<(usize, usize)> {
+    fn follow(&mut self, splice: LineSplice) {
+        let fresh = splice.new_end - splice.first;
+        let old_end = splice.old_end.min(self.entries.len());
+        let first = splice.first.min(old_end);
+        self.entries
+            .splice(first..old_end, std::iter::repeat_with(|| None).take(fresh));
+        self.valid = self.valid.min(first);
+    }
+
+    fn line_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn reset(&mut self, lines: usize) {
+        self.entries.clear();
+        self.entries.resize_with(lines, || None);
+        self.valid = 0;
+    }
+
+    fn highlight_through(&mut self, index: &LineIndex, upto: usize) -> Option<(usize, usize)> {
         let n = self.entries.len();
         let upto = upto.min(n.saturating_sub(1));
         let mut changed: Option<(usize, usize)> = None;
@@ -286,9 +304,7 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
                     Some(prev) => prev.state_out.clone(),
                     None => H::State::default(),
                 };
-                let (spans, state_out) = self
-                    .highlighter
-                    .highlight_line(self.index.line(i), &state_in);
+                let (spans, state_out) = self.highlighter.highlight_line(index.line(i), &state_in);
                 self.entries[i] = Some(Entry {
                     state_in,
                     spans,
@@ -302,10 +318,6 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
         changed
     }
 
-    fn index(&self) -> &LineIndex {
-        &self.index
-    }
-
     fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
         if i >= self.valid {
             return None;
@@ -315,5 +327,23 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
 
     fn revision(&self) -> u64 {
         self.highlighter.revision()
+    }
+
+    fn adopt(&mut self, parked: Box<dyn HighlightEngine>) -> bool {
+        if parked.revision() != self.highlighter.revision() {
+            return false;
+        }
+        let Ok(parked) = parked.into_any().downcast::<Self>() else {
+            return false;
+        };
+        let parked = *parked;
+        self.entries = parked.entries;
+        self.valid = parked.valid;
+        self.made_under = parked.made_under;
+        true
+    }
+
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
     }
 }
