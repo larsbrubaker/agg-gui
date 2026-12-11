@@ -25,10 +25,16 @@
 //! non-empty size (the wrapped rows it needs exist only after layout),
 //! clamped to the text then: vertically to the last row, sideways to the
 //! widest line.
+//!
+//! The handle also answers how many lines the buffer has and where the caret
+//! is in line and column, from the line index of the area on it
+//! (`line_query.rs`).
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
+use super::highlight_cache::LineIndex;
+use super::line_query::LineQueries;
 use super::undo_stack::TextAreaUndoHistory;
 use super::TextArea;
 use crate::geometry::Size;
@@ -52,6 +58,8 @@ pub(super) struct HistoryInner {
     pub(super) edit: Rc<RefCell<TextEditState>>,
     pub(super) undo: TextAreaUndoHistory,
     scroll: ScrollPlace,
+    /// The line and caret queries (`line_query.rs`).
+    pub(super) lines: LineQueries,
 }
 
 impl Drop for HistoryInner {
@@ -89,6 +97,7 @@ impl TextAreaHistory {
             edit,
             undo,
             scroll: ScrollPlace::default(),
+            lines: LineQueries::default(),
         })))
     }
 
@@ -167,6 +176,23 @@ impl TextAreaHistory {
         let edit = Rc::clone(&inner.edit);
         let st = edit.borrow();
         inner.undo.catch_up(&st);
+    }
+
+    /// Answer the line queries from `index`, the line index of an area
+    /// editing `edit` (`line_query.rs`), when `edit` is this history's
+    /// buffer. Skipped while the handle is borrowed elsewhere: the queries
+    /// then count newlines until the next re-wrap, which is slower but as
+    /// right.
+    pub(super) fn follow_line_index(
+        &self,
+        edit: &Rc<RefCell<TextEditState>>,
+        index: Weak<RefCell<LineIndex>>,
+    ) {
+        if let Ok(inner) = self.0.try_borrow() {
+            if Rc::ptr_eq(&inner.edit, edit) {
+                inner.lines.follow(index);
+            }
+        }
     }
 
     /// Whether this history belongs to `edit`.

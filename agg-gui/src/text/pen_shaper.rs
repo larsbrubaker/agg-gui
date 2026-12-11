@@ -248,6 +248,25 @@ impl PenShaper<'_> {
                 .all(|b| bound.mapped.get(b as usize).copied().unwrap_or(false))
     }
 
+    /// The advance of `text`, the same number [`measure_advance`](super::measure_advance)
+    /// gives for it to the last bit (the same glyphs, each with the
+    /// letter-spacing interval, summed in the same order), without putting
+    /// `text` in the shape cache. For measuring many texts once each, such as
+    /// the colour runs of a long line scrolled out of view
+    /// (`TextArea::paint_highlighted_line`), which would evict the UI's labels.
+    pub(crate) fn advance(&mut self, text: &str) -> f64 {
+        if text.is_empty() {
+            return std::iter::empty::<f64>().sum();
+        }
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        let output = rustybuzz::shape(self.face, shaping_features(self.font), buffer);
+        clustered_glyphs(self.font, text, self.size, &output)
+            .iter()
+            .map(|(_, g)| g.x_advance + self.interval_px)
+            .sum()
+    }
+
     /// The pen position at every byte boundary of `text` from ONE shaping of
     /// the whole text, into `run`: `run.x[b]` is the summed advance (with the
     /// letter-spacing interval, as [`measure_advance`](super::measure_advance)

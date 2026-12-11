@@ -361,7 +361,11 @@ fn push_json_line(out: &mut String, i: usize, bytes: usize) {
 /// One line of a web server's log, about 100 bytes.
 fn push_log_line(out: &mut String, i: usize) {
     use std::fmt::Write;
-    let level = if i.is_multiple_of(50) { "ERROR" } else { "INFO " };
+    let level = if i.is_multiple_of(50) {
+        "ERROR"
+    } else {
+        "INFO "
+    };
     let (h, m, s, frac) = (i / 3_600_000 % 24, i / 60_000 % 60, i / 1000 % 60, i % 1000);
     let _ = writeln!(
         out,

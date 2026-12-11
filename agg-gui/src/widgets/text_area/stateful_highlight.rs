@@ -123,7 +123,7 @@ impl TextArea {
         engine.check_made_under();
         let row_start = self.cached_lines.get(last_row).map_or(0, |r| r.start);
         let upto = index.line_of(row_start) + LOOKAHEAD_LINES;
-        let changed = engine.highlight_through(index, upto);
+        let changed = engine.highlight_through(&index, upto);
         self.highlight_change = changed.map(|(a, b)| self.rows_of_source_lines(a, b));
     }
 
@@ -132,7 +132,8 @@ impl TextArea {
         if self.stateful.is_none() {
             return (0, 0);
         }
-        let starts = self.wrap_cache.index().starts();
+        let index = self.wrap_cache.index();
+        let starts = index.starts();
         let lo = starts.get(first).copied().unwrap_or(usize::MAX);
         let hi = starts.get(last + 1).copied().unwrap_or(usize::MAX);
         let rows = &self.cached_lines;

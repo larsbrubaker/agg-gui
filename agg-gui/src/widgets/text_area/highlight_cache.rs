@@ -49,6 +49,11 @@ pub(crate) struct LineSplice {
 pub(crate) struct LineIndex {
     text: String,
     starts: Vec<usize>,
+    /// The [`TextEditState::epoch`](crate::widgets::text_field_core::TextEditState::epoch)
+    /// of the text, when its keeper says so (`wrap_cache.rs`); `None` after
+    /// any change until it does. A reader that holds only the edit state (the
+    /// line queries of `line_query.rs`) trusts the index at that epoch alone.
+    epoch: Option<u64>,
 }
 
 /// Length of the common prefix of `a` and `b` in bytes, compared a block at a
@@ -119,8 +124,19 @@ impl LineIndex {
             .saturating_sub(1)
     }
 
+    /// The edit-state epoch of the indexed text, if known (see the field).
+    pub(crate) fn epoch(&self) -> Option<u64> {
+        self.epoch
+    }
+
+    /// Record that the indexed text is the edit state's text at `epoch`.
+    pub(crate) fn set_epoch(&mut self, epoch: u64) {
+        self.epoch = Some(epoch);
+    }
+
     /// Index `text` from scratch.
     pub(crate) fn reset(&mut self, text: &str) {
+        self.epoch = None;
         self.text.clear();
         self.text.push_str(text);
         self.starts.clear();
@@ -143,6 +159,7 @@ impl LineIndex {
         if old_b == new_b {
             return None;
         }
+        self.epoch = None;
         let (ol, nl) = (old_b.len(), new_b.len());
         // Both ends are pulled back to char boundaries (of the old text, and so
         // of the new: the bytes beside them are the same) for `replace_range`.

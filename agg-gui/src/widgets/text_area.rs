@@ -449,6 +449,11 @@ impl TextArea {
             self.wrap_width(inner_w),
             &mut self.cached_lines,
         );
+        // The index now holds the buffer at this epoch: the history handle's
+        // line queries read it from here on (`line_query.rs`).
+        self.wrap_cache.note_epoch(st.epoch);
+        self.history
+            .follow_line_index(&self.edit, self.wrap_cache.shared_index());
         if let (Some(engine), Some(splice)) = (self.stateful.as_mut(), splice) {
             engine.follow(splice);
         }
@@ -489,8 +494,15 @@ impl TextArea {
         // The wrap just changed, so the source-line-to-row map a sibling gutter
         // relies on is stale — republish it here (the sole re-wrap choke point,
         // reached only past the early return above, so scroll-only frames skip it).
+        // An edit's splice of the rows splices the map too; rows taken over
+        // from a parked layout or wrapped from scratch publish it whole.
         if rows_moved {
-            self.publish_scroll_rows();
+            match (splice, self.wrap_cache.row_splice()) {
+                (Some(lines), Some(rows)) if !adopted => {
+                    self.publish_scroll_rows_spliced(lines, rows)
+                }
+                _ => self.publish_scroll_rows(),
+            }
         }
     }
 
@@ -562,13 +574,18 @@ impl TextArea {
     }
 
     /// Horizontal start (x) of a line's rendered text, honouring [`TextHAlign`].
+    /// Only a centred or right-aligned line is measured: a left-aligned one
+    /// starts at the padding whatever its width, and an unwrapped line can be
+    /// megabytes long.
     fn line_x_start(&self, line: &WrappedLine) -> f64 {
-        let line_w = measure_advance(&self.font, &line.text, self.font_size);
-        let slack = (self.inner_width() - line_w).max(0.0);
+        let slack = || {
+            let line_w = measure_advance(&self.font, &line.text, self.font_size);
+            (self.inner_width() - line_w).max(0.0)
+        };
         let shift = match self.resolved_h_align() {
             TextHAlign::Left => 0.0,
-            TextHAlign::Center => slack * 0.5,
-            TextHAlign::Right => slack,
+            TextHAlign::Center => slack() * 0.5,
+            TextHAlign::Right => slack(),
         };
         self.padding + shift - self.h_offset
     }
@@ -596,6 +613,7 @@ mod history;
 mod ime;
 mod keyboard_hints;
 mod layout_park;
+mod line_query;
 mod muted;
 mod no_wrap;
 mod read_only;
@@ -629,6 +647,8 @@ mod frame_tests;
 #[cfg(test)]
 mod highlight_cache_tests;
 #[cfg(test)]
+mod highlight_paint_tests;
+#[cfg(test)]
 mod highlight_rebuild_tests;
 #[cfg(test)]
 mod history_edge_tests;
@@ -638,6 +658,8 @@ mod history_scroll_tests;
 mod history_tests;
 #[cfg(test)]
 mod incremental_wrap_tests;
+#[cfg(test)]
+mod line_query_tests;
 #[cfg(test)]
 mod muted_tests;
 #[cfg(test)]

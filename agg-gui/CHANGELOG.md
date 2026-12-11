@@ -119,6 +119,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `with_icon_painter(|ctx, size, color| paint_panel_left_icon(ctx, rect_in(size), color))`; the
   painter gets the button's text colour, so the icon follows the theme like a glyph label.
 
+- `TextAreaHistory::line_count()` and `TextAreaHistory::caret_line_col()`: how many source lines
+  the buffer has, and the caret's line and column (from 0; the column counts `char`s). They read
+  the line index the area on the handle already keeps for its word wrap, by binary search, and
+  keep each answer until the text or the caret moves, so a status bar or line-number gutter can
+  ask every frame of a 100 MB file. Without an area, or after a write from outside before the
+  area's next layout, they count newlines instead.
+
 ### Changed
 
 - `TextArea` stays fast on large files. A keystroke re-wraps only the source lines it touched
@@ -211,8 +218,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   while a text widget is focused, say to switch document tabs. Plain and Shift+PageUp / PageDown
   still move the caret or scroll.
 
+- A `TextArea` keystroke or frame no longer walks the whole file: the caret's row is found by
+  binary search, a raster visits only the rows near its clip, a left-aligned line is placed
+  without measuring it, and a scroll watch's `source_line_rows` is spliced after an edit (a
+  keystroke within a line rewrites none of it; one that adds or removes rows moves the entries
+  below) instead of being rebuilt from every row.
+
 ### Fixed
 
+- A highlighted `TextArea` line paints in time proportional to its length and draws only the
+  colour runs in view. Each run's position was measured from the start of the line, so a long
+  unwrapped line took seconds (2 KB) or never painted (minified JSON); the paint now walks the
+  line once, carrying kerning and ligatures across colour boundaries so every run lands where it
+  did, skips runs left of the view without filling the shape cache, and stops at the right edge.
 - A typed character in a framed `TextArea` repaints only its line strip, as an edit through the
   shared state already did: the edit's re-wrap now survives until the strip is planned.
 - A `TextArea` strip repaint matches a full raster at its edges. The rows copied into the cached

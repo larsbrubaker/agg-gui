@@ -18,6 +18,8 @@
 //! wrap/overflow feedback loop; the thin dormant bar rarely occludes glyphs and
 //! grows only while hovered/dragged.
 
+use super::highlight_cache::LineSplice;
+use super::wrap_cache::RowSplice;
 use super::*;
 use crate::geometry::Point;
 use crate::widgets::scroll_view::{
@@ -56,6 +58,25 @@ pub struct TextAreaScrollInfo {
     /// get no number. With no soft-wrapping this degenerates to `rows[i] == i`.
     /// Refreshed only when the wrap cache rebuilds (not per scroll).
     pub source_line_rows: Vec<usize>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Entries of scroll watches' row maps this thread wrote (tests: a
+    /// keystroke within a line must not rewrite the map).
+    static ROW_MAP_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Row map entries this thread wrote (tests only).
+#[cfg(test)]
+pub(super) fn row_map_writes() -> u64 {
+    ROW_MAP_WRITES.with(std::cell::Cell::get)
+}
+
+#[cfg_attr(not(test), allow(unused_variables))]
+fn note_row_map_writes(n: usize) {
+    #[cfg(test)]
+    ROW_MAP_WRITES.with(|c| c.set(c.get() + n as u64));
 }
 
 impl TextArea {
@@ -158,7 +179,61 @@ impl TextArea {
                 rows.push(idx + 1);
             }
         }
+        note_row_map_writes(rows.len());
         watch.borrow_mut().source_line_rows = rows;
+    }
+
+    /// [`publish_scroll_rows`](Self::publish_scroll_rows) after an edit the
+    /// wrap spliced (`wrap_cache.rs`): source lines `lines.first..old_end`
+    /// became `first..new_end`, on rows `rows.lo..old_hi` that became
+    /// `lo..new_hi`. The map keeps its entries through line `first` (whose
+    /// first row did not move), takes the new lines' first rows from the hard
+    /// breaks of the new rows, and moves the entries after them by the change
+    /// in rows. A keystroke within a line rewrites no entry; one that adds or
+    /// removes rows moves the entries below it, integers rather than a walk
+    /// over every row. A map that does not fit the splice (a watch shared
+    /// with another area) is rebuilt whole.
+    pub(super) fn publish_scroll_rows_spliced(&self, lines: LineSplice, rows: RowSplice) {
+        let Some(watch) = &self.scroll_watch else {
+            return;
+        };
+        let line_count = self.wrap_cache.index().starts().len();
+        let new_lines = lines.new_end - lines.first - 1;
+        let middle: Vec<usize> = self
+            .cached_lines
+            .get(rows.lo..rows.new_hi)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.hard_break)
+            .map(|(j, _)| rows.lo + j + 1)
+            .take(new_lines)
+            .collect();
+        let mut info = watch.borrow_mut();
+        let map = &mut info.source_line_rows;
+        let fits = (line_count + lines.old_end).checked_sub(lines.new_end) == Some(map.len())
+            && map.get(lines.first) == Some(&rows.lo)
+            && middle.len() == new_lines;
+        if !fits {
+            drop(info);
+            self.publish_scroll_rows();
+            return;
+        }
+        let row_delta = rows.new_hi as isize - rows.old_hi as isize;
+        let tail = lines.first + 1 + new_lines;
+        if lines.new_end == lines.old_end {
+            map[lines.first + 1..tail].copy_from_slice(&middle);
+        } else {
+            map.splice(lines.first + 1..lines.old_end, middle);
+        }
+        let mut written = new_lines;
+        if row_delta != 0 {
+            for row in &mut map[tail..] {
+                *row = (*row as isize + row_delta) as usize;
+            }
+            written += map.len() - tail;
+        }
+        note_row_map_writes(written);
     }
 
     /// Refresh the axis with the current content height and re-clamp the offset.

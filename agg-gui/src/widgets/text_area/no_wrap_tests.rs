@@ -73,3 +73,20 @@ fn rust_only_turning_wrap_back_on_shows_the_line_start() {
     assert_eq!(ta.top_left_offset_x(), 0.0);
     assert!(ta.visual_line_count() > 1);
 }
+
+#[test]
+fn a_left_aligned_line_starts_at_the_padding_without_measuring_it() {
+    // Where a left-aligned line starts does not depend on its width, so an
+    // unwrapped line of megabytes is not shaped whole to place it.
+    let ta = scrolled_to_end();
+    let line = WrappedLine {
+        start: 0,
+        end: 4000,
+        text: "never shaped before ".repeat(200),
+        hard_break: false,
+    };
+    let before = crate::text::shaping_count();
+    let x = ta.line_x_start(&line);
+    assert_eq!(crate::text::shaping_count(), before, "the line was shaped");
+    assert_eq!(x, -ta.h_offset);
+}

@@ -32,13 +32,40 @@ pub(crate) fn caret_visible_segment(
 impl TextArea {
     /// Locate the (line_index, byte_pos_in_text) that the given cursor
     /// byte offset lives on.  Returns `(0, 0)` on empty content.
+    ///
+    /// The first row with `start <= byte_pos <= end` (a position at a soft
+    /// wrap is the end of the row before it), else the last row. Rows are in
+    /// text order with starts and ends that never decrease, so that row is
+    /// the first whose end reaches `byte_pos`, found by binary search: the
+    /// caret's row is looked up on every key and paint of a file of millions.
     pub(super) fn line_for_cursor(&self, byte_pos: usize) -> usize {
-        for (i, l) in self.cached_lines.iter().enumerate() {
-            if byte_pos >= l.start && byte_pos <= l.end {
-                return i;
-            }
+        let i = self.cached_lines.partition_point(|l| l.end < byte_pos);
+        match self.cached_lines.get(i) {
+            Some(l) if l.start <= byte_pos => i,
+            _ => self.cached_lines.len().saturating_sub(1),
         }
-        self.cached_lines.len().saturating_sub(1)
+    }
+
+    /// The rows whose band `[top - line_h, top]` may meet the vertical clip
+    /// `[clip_lo, clip_hi]`: a range worked out from the uniform row height,
+    /// one row wider each side than the arithmetic says, so float rounding
+    /// never drops a row. Paint loops over it and still tests each row, so a
+    /// raster visits the rows on screen rather than every row of the file.
+    pub(super) fn rows_near_clip(&self, clip_lo: f64, clip_hi: f64) -> std::ops::Range<usize> {
+        let n = self.cached_lines.len();
+        let h = self.cached_line_h;
+        if n == 0 || h <= 0.0 || !h.is_finite() {
+            return 0..n;
+        }
+        let top = self.content_top_y();
+        // Row `i` is kept for `(top - clip_hi) / h - 1 <= i <= (top - clip_lo) / h`.
+        let lo = ((top - clip_hi) / h - 2.0).floor().max(0.0);
+        let hi = ((top - clip_lo) / h + 2.0).ceil();
+        if !(lo.is_finite() && hi.is_finite()) {
+            return 0..n;
+        }
+        let hi = (hi.max(0.0) as usize).min(n);
+        (lo as usize).min(hi)..hi
     }
 
     /// Hit-test a widget-local point to a text byte offset.  Clamps to

@@ -16,11 +16,15 @@
 //! A change of wrap width, font or font size wraps everything again from
 //! scratch. The index is the only copy of the text the area keeps besides
 //! the buffer: the stateful highlighter (`highlight_cache.rs`) reads its lines
-//! from it and is handed each edit's [`LineSplice`]. The result is always the
+//! from it and is handed each edit's [`LineSplice`], and the area's history
+//! handle answers line and caret queries from it (`line_query.rs`), which is
+//! why it is shared ([`WrapCache::shared_index`]). The result is always the
 //! rows [`wrap_text_indexed`] would make
 //! for the new text (`incremental_wrap_tests.rs` checks that after random
 //! edits).
 
+use std::cell::{Ref, RefCell};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use super::band::diff_line_range;
@@ -55,12 +59,24 @@ pub(super) enum WrapUpdate {
     Spliced(Option<(usize, usize, bool)>),
 }
 
+/// Which rows an edit replaced: old rows `lo..old_hi` became new rows
+/// `lo..new_hi`, and the rows after them are the old rows from `old_hi` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RowSplice {
+    pub(super) lo: usize,
+    pub(super) old_hi: usize,
+    pub(super) new_hi: usize,
+}
+
 /// The source-line index and wrap key the rows were made from; see the
 /// module header.
 #[derive(Default)]
 pub(super) struct WrapCache {
-    index: LineIndex,
+    index: Rc<RefCell<LineIndex>>,
     key: Option<WrapKey>,
+    /// The rows the last [`update`](WrapCache::update) re-wrapped, when it
+    /// spliced (for the scroll watch's row map, `scroll.rs`).
+    row_splice: Option<RowSplice>,
     /// Length of the text the index holds, for the byte delta of an edit.
     text_len: usize,
     /// Pen positions of the paragraph being wrapped, reused between lines.
@@ -74,8 +90,26 @@ pub(super) struct WrapCache {
 impl WrapCache {
     /// The source lines of the text last wrapped (shared with the stateful
     /// highlighter, `highlight_cache.rs`).
-    pub(super) fn index(&self) -> &LineIndex {
-        &self.index
+    pub(super) fn index(&self) -> Ref<'_, LineIndex> {
+        self.index.borrow()
+    }
+
+    /// The index, for a reader that outlives no edit of it: the history
+    /// handle's line queries (`line_query.rs`), which check its epoch.
+    pub(super) fn shared_index(&self) -> Weak<RefCell<LineIndex>> {
+        Rc::downgrade(&self.index)
+    }
+
+    /// Record that the text last given to [`update`](Self::update) is the
+    /// edit state's text at `epoch`.
+    pub(super) fn note_epoch(&self, epoch: u64) {
+        self.index.borrow_mut().set_epoch(epoch);
+    }
+
+    /// The rows the last update replaced, if it spliced rather than leaving
+    /// the rows as they were or wrapping them all.
+    pub(super) fn row_splice(&self) -> Option<RowSplice> {
+        self.row_splice
     }
 
     /// Bring `rows` up to `text` wrapped at `max_width`. Also returns which
@@ -97,14 +131,15 @@ impl WrapCache {
             typography_epoch: crate::font_settings::current_thread_typography_epoch(),
         };
         let old_len = self.text_len;
-        let splice = self.index.apply(text);
+        let splice = self.index.borrow_mut().apply(text);
         self.text_len = text.len();
+        self.row_splice = None;
         if self.key != Some(key) || rows.is_empty() {
             *rows = wrap_text_indexed(font, text, font_size, max_width);
             self.key = Some(key);
             #[cfg(test)]
             {
-                self.paragraphs_wrapped += self.index.starts().len() as u64;
+                self.paragraphs_wrapped += self.index.borrow().starts().len() as u64;
             }
             return (WrapUpdate::Rebuilt, splice);
         }
@@ -112,7 +147,8 @@ impl WrapCache {
             return (WrapUpdate::Unchanged, None);
         };
         let delta = text.len() as isize - old_len as isize;
-        let starts = self.index.starts();
+        let index = self.index.borrow();
+        let starts = index.starts();
         let line_count = starts.len();
         // Old rows of the replaced source lines: from the first row of line
         // `first` (whose start did not move) to the first row of the first
@@ -126,7 +162,7 @@ impl WrapCache {
             None => rows.len(),
         };
         let mut fresh = Vec::new();
-        let (index, scratch) = (&self.index, &mut self.scratch);
+        let scratch = &mut self.scratch;
         with_pen_shaper(font, font_size, |shaper| {
             for line in splice.first..splice.new_end {
                 let (s, e) = index.line_range(line);
@@ -151,6 +187,11 @@ impl WrapCache {
         }
         let change = diff_line_range(&rows[row_lo..row_hi], &fresh)
             .map(|(first, last, count)| (row_lo + first, row_lo + last, count));
+        self.row_splice = Some(RowSplice {
+            lo: row_lo,
+            old_hi: row_hi,
+            new_hi: row_lo + fresh.len(),
+        });
         rows.splice(row_lo..row_hi, fresh);
         (WrapUpdate::Spliced(change), Some(splice))
     }

@@ -353,7 +353,12 @@ impl Widget for TextArea {
                     .unwrap_or(v.selection_bg_unfocused)
             };
             ctx.set_fill_color(hl_color);
-            for (i, line) in self.cached_lines.iter().enumerate() {
+            let near = self.rows_near_clip(clip_lo, clip_hi);
+            for (i, line) in self.cached_lines[near.clone()]
+                .iter()
+                .enumerate()
+                .map(|(j, line)| (near.start + j, line))
+            {
                 if line.end < lo || line.start > hi {
                     continue;
                 }
@@ -388,7 +393,12 @@ impl Widget for TextArea {
         // Muted text is the hint's colour, the theme's "not real text yet".
         let muted_color = self.theme.placeholder_color_for(self.focused, v.text_dim);
         ctx.set_fill_color(text_color);
-        for (i, line) in self.cached_lines.iter().enumerate() {
+        let near = self.rows_near_clip(clip_lo, clip_hi);
+        for (i, line) in self.cached_lines[near.clone()]
+            .iter()
+            .enumerate()
+            .map(|(j, line)| (near.start + j, line))
+        {
             if line.text.is_empty() {
                 continue;
             }
@@ -404,11 +414,18 @@ impl Widget for TextArea {
             match self.line_spans(line, muted_color) {
                 // Highlighted or muted path (`muted.rs`): paint each coloured
                 // run at its measured x offset; gaps stay in the ambient
-                // text colour.
+                // text colour. Runs outside the clip's sideways extent are
+                // not drawn (an unwrapped line can be megabytes long).
                 Some(spans) => {
                     let th = pt::start();
                     self.paint_highlighted_line(
-                        ctx, &line.text, &spans, x0, baseline_y, text_color,
+                        ctx,
+                        &line.text,
+                        &spans,
+                        x0,
+                        baseline_y,
+                        text_color,
+                        (self.padding, w - self.padding),
                     );
                     tt.hl_ms += pt::ms(&th);
                 }
