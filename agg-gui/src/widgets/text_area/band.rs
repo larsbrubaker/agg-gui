@@ -34,6 +34,27 @@
 //! the edits' lines to repaint. A selection that appears, changes or goes
 //! repaints the whole band (`caret_move_tests.rs`).
 //!
+//! The anchor is a settled offset: [`settle_scroll_offset`], the rule every
+//! live offset follows (clamped to the scroll range, then rounded to a whole
+//! logical pixel), so the scroll since the anchor is always a whole number of
+//! logical pixels. At device scale 1 that is a whole number of physical
+//! pixels, and the band (framed or not) shows exactly the pixels of a fresh
+//! raster at every scroll offset, the document end included: where the
+//! scroll range ends on a half pixel, the live offset at the end and the
+//! anchor there are both half a pixel past it (the last line then sits half
+//! a pixel above the bottom padding, wholly in view), and the in-band test
+//! and the over-scan measure the range to that settled end, so it is in the
+//! band and an idle frame re-anchors nothing (`band_end_tests.rs`). At a
+//! fractional scale a whole logical pixel is not a whole physical one (1
+//! logical px is 1.25 physical at 1.25), so the band is exact where the
+//! scroll since the anchor is a whole number of physical pixels (a multiple
+//! of 4 logical px at 1.25, of 2 at 1.5); elsewhere the blit moves by whole
+//! physical pixels, as a framed band's does, and glyphs keep the sub-pixel
+//! phase they were painted at, up to half a physical pixel from a fresh
+//! raster's. The caret and a host's gutter (drawn from the scroll watch) sit
+//! at the exact live offset, so there they can be up to half a physical
+//! pixel from the blitted rows.
+//!
 //! An edit repaints only the rows of its changed lines into the retained band
 //! buffer, and never fewer pixels than changed: when unsure, the whole band
 //! repaints. The contract, from the edit to the published pixels:
@@ -74,6 +95,7 @@
 use super::sig::TextAreaSig;
 use super::*;
 use crate::widget::BackbufferBand;
+use crate::widgets::scrollbar::settle_scroll_offset;
 
 /// Find the visual-line index range that differs between two wraps, so an
 /// in-place edit can re-raster just that strip. Returns `(first, last,
@@ -201,7 +223,8 @@ pub(crate) const BAND_OVERSCAN_FRACTION: f64 = 0.5;
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct BandState {
     pub active: bool,
-    /// Scroll offset (content space) the band was rastered at.
+    /// Scroll offset (content space) the band was rastered at: a settled
+    /// offset ([`settle_scroll_offset`]), so a whole logical pixel.
     pub anchor: f64,
     /// Extra logical px of content rastered above the viewport top.
     pub over_top: f64,
@@ -210,7 +233,9 @@ pub(crate) struct BandState {
 }
 
 /// Over-scan extents around `anchor`, clamped to the content actually available
-/// on each side. `margin` is the desired extent per side (logical px).
+/// on each side. `margin` is the desired extent per side (logical px);
+/// `max_scroll` is the furthest offset the band must reach, the settled end
+/// of the scroll range in [`TextArea::recompute_band`].
 ///
 /// Scrolling up consumes `over_top` (content above the viewport, of which there
 /// is `anchor` px); scrolling down consumes `over_bottom` (content below, of
@@ -247,11 +272,19 @@ impl TextArea {
             self.band.active = false;
             return;
         }
+        // The band lives in the settled offsets: the live offset is always one
+        // (`sync_scroll`'s clamp settles it), and so is the anchor, so at
+        // device scale 1 the blit moves by whole pixels. Where the travel
+        // ends on a half pixel the settled end is half a pixel past
+        // `max_scroll`; the anchor may sit there, and the over-scan reaches
+        // it, so the band neither re-anchors on every layout at the end nor
+        // leaves the reachable end out.
+        let end = settle_scroll_offset(max_scroll, max_scroll);
         let vp = self.inner_height();
         let margin = vp * BAND_OVERSCAN_FRACTION;
         let live = self.vbar.offset;
         let in_band = self.band.active
-            && self.band.anchor <= max_scroll
+            && self.band.anchor <= end
             && offset_in_band(
                 live,
                 self.band.anchor,
@@ -259,8 +292,8 @@ impl TextArea {
                 self.band.over_bottom,
             );
         if !in_band {
-            let anchor = live.clamp(0.0, max_scroll);
-            let (over_top, over_bottom) = plan_overscan(anchor, max_scroll, margin);
+            let anchor = settle_scroll_offset(live, max_scroll);
+            let (over_top, over_bottom) = plan_overscan(anchor, end, margin);
             self.band = BandState {
                 active: true,
                 anchor,

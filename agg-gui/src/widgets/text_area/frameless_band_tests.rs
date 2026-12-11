@@ -17,7 +17,8 @@
 //! The guarantee: at device scale 1 a frameless banded area is identical to
 //! the unbanded raster at every scroll offset (the band anchor and the live
 //! offset are both settled on whole pixels, see `band.rs`), for strips,
-//! caret moves, selections and sideways scrolls too. At a fractional scale
+//! caret moves, selections and sideways scrolls too, and at a document end
+//! that is not a whole pixel (`band_end_tests.rs`). At a fractional scale
 //! the band blit moves by whole physical pixels, and a whole logical pixel
 //! is not one, so it is identical wherever the scroll since the band was
 //! painted is a whole number of physical pixels (a multiple of 4 logical px

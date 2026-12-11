@@ -660,6 +660,8 @@ use wrap::{wrap_text_indexed, WrappedLine};
 #[cfg(test)]
 mod async_state_tests;
 #[cfg(test)]
+mod band_end_tests;
+#[cfg(test)]
 mod band_tests;
 #[cfg(test)]
 mod caret_api_tests;

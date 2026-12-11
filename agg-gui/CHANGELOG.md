@@ -329,6 +329,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   whose ink reaches into the strip were skipped). The strip's height now comes from the LCD
   coverage mask geometry the text is drawn with, and the strip repaints every line whose ink can
   reach it.
+- A `TextArea` scrolled to the end of a text whose scroll range ends on a half pixel (a line
+  pitch such as 17.55 px makes it) draws its text on the same pixels as a fresh raster at that
+  offset, framed or not. The scroll offset settles on a whole pixel, half a pixel past such an
+  end, but the band was anchored at the unrounded end, so the cached text was blitted half a
+  pixel off there and at every offset scrolled to inside that band. The band now anchors on the
+  settled offset and its over-scan reaches the settled end, so an idle frame there re-anchors
+  nothing.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only
