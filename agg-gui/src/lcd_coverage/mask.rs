@@ -52,6 +52,70 @@ pub struct CachedLcdText {
 
 const MASK_PAD: f64 = 2.0;
 
+/// Device rows a placed text mask reaches past [`text_mask_ink_bound_px`] on
+/// either side of the baseline: the mask's [`MASK_PAD`], up to one row from
+/// rounding its height up, half a row from rounding its baseline row (hinting
+/// on) and half a row from placing the mask on a whole device row
+/// (`LcdGfxCtx::fill_text`).
+pub(super) const TEXT_MASK_OVERHANG_PX: f64 = MASK_PAD + 2.0;
+
+/// The vertical ink bound `(above, below)` the baseline (both positive) that
+/// sizes every text mask of `font` at `size`, whatever the text: a mask spans
+/// the ascender and descender in force and the outline bounds of the glyphs
+/// of `font` it draws ([`text_mask_ink_extent`]), which the face's `head`
+/// bounding box encloses. Glyphs drawn from a fallback face are cropped to
+/// this mask, so the primary face alone bounds it. Never less than
+/// [`Font::ink_extent_px`].
+pub(crate) fn text_mask_ink_bound_px(font: &Font, size: f64) -> (f64, f64) {
+    let (ink_above, ink_below) = font.ink_extent_px(size);
+    let scale = size / f64::from(font.units_per_em().max(1));
+    let (bbox_above, bbox_below) = font.with_ttf_face(|t| {
+        let r = t.global_bounding_box();
+        (f64::from(r.y_max) * scale, -f64::from(r.y_min) * scale)
+    });
+    (
+        ink_above.max(bbox_above).max(font.ascender_px(size)),
+        ink_below.max(bbox_below).max(font.descender_px(size)),
+    )
+}
+
+/// How far `(above, below)` a baseline at any device position a text mask of
+/// `font` at `size` (device px) can reach once placed, in device px: the ink
+/// bound plus [`TEXT_MASK_OVERHANG_PX`]. Text drawn from a mask puts no ink
+/// outside its rows, so this bounds that text's ink, stacked marks included.
+pub(crate) fn text_mask_reach_px(font: &Font, size: f64) -> (f64, f64) {
+    let (above, below) = text_mask_ink_bound_px(font, size);
+    (above + TEXT_MASK_OVERHANG_PX, below + TEXT_MASK_OVERHANG_PX)
+}
+
+/// The vertical ink extent `(above, below)` a mask of `text` spans: the
+/// ascender and descender in force, grown to the outline bounds of the
+/// glyphs of `font` being drawn. Music and icon fonts deliberately overflow
+/// their ascender/descender (a SMuFL treble clef spans staff spaces far past
+/// the em box), so a mask sized from the font-wide metrics alone would crop
+/// such glyphs flat.
+fn text_mask_ink_extent(font: &Font, text: &str, size: f64) -> (f64, f64) {
+    let mut ink_ascent = font.ascender_px(size);
+    let mut ink_descent = font.descender_px(size);
+    for ch in text.chars() {
+        if let Some((y_min, y_max)) = font.glyph_visual_bounds(ch, size) {
+            ink_ascent = ink_ascent.max(y_max);
+            ink_descent = ink_descent.max(-y_min);
+        }
+    }
+    (ink_ascent, ink_descent)
+}
+
+/// A text mask's height in rows and its baseline's row (Y-up, from the
+/// bottom) for the vertical ink extent `(ink_ascent, ink_descent)`; with
+/// `hint_y` the baseline row is whole. [`TEXT_MASK_OVERHANG_PX`] covers the
+/// rows this adds past the extent.
+fn text_mask_rows(ink_ascent: f64, ink_descent: f64, hint_y: bool) -> (u32, f64) {
+    let height = (ink_ascent + ink_descent + MASK_PAD * 2.0).ceil().max(1.0) as u32;
+    let baseline = MASK_PAD + ink_descent;
+    (height, if hint_y { baseline.round() } else { baseline })
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct LcdMaskKey {
     text: String,
@@ -208,24 +272,12 @@ fn rasterize_text_mask_cached(
     let bold_slack = font.faux_bold_weight() * size / 15.0;
     let extra_pad = (width_slack + italic_slack + bold_slack).ceil();
     let pad_x = MASK_PAD + extra_pad;
-    // Music and icon fonts deliberately overflow their ascender/descender
-    // (a SMuFL treble clef spans staff spaces far past the em box), so a
-    // mask sized from the font-wide metrics would crop such glyphs flat.
-    // Grow to the actual outline extents of the glyphs being drawn.
-    let mut ink_ascent = m.ascent;
-    let mut ink_descent = m.descent;
-    for ch in text.chars() {
-        if let Some((y_min, y_max)) = font.glyph_visual_bounds(ch, size) {
-            ink_ascent = ink_ascent.max(y_max);
-            ink_descent = ink_descent.max(-y_min);
-        }
-    }
+    let (ink_ascent, ink_descent) = text_mask_ink_extent(font, text, size);
     let bw = (m.width + pad_x * 2.0 + phase_x_16 as f64 / 16.0)
         .ceil()
         .max(1.0) as u32;
-    let bh = (ink_ascent + ink_descent + MASK_PAD * 2.0).ceil().max(1.0) as u32;
     let bx = pad_x + phase_x_16 as f64 / 16.0;
-    // Snap the mask's internal baseline Y to a whole pixel **only when
+    // The mask's internal baseline Y snaps to a whole pixel **only when
     // the user has hinting enabled** — the same checkbox that drives
     // the per-glyph `gy` snap inside `shape_text`.  This keeps the
     // two renderers aligned at integer pixels when the user opted in
@@ -234,12 +286,7 @@ fn rasterize_text_mask_cached(
     // hinting is OFF is intrinsic to LCD's composite-row-alignment
     // requirement, not something we can paper over without forcing a
     // permanent snap that the user explicitly rejected).
-    let by_unhinted = MASK_PAD + ink_descent;
-    let by = if hint_y_now {
-        by_unhinted.round()
-    } else {
-        by_unhinted
-    };
+    let (bh, by) = text_mask_rows(ink_ascent, ink_descent, hint_y_now);
     let mask = if gray {
         rasterize_gray_mask(font, text, size, bx, by, bw, bh, &TransAffine::new())
     } else {

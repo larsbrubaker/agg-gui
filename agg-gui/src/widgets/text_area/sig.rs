@@ -1,6 +1,8 @@
 //! The backbuffer-cache signature of a [`TextArea`]: every input that changes
 //! the cached bitmap (`widget_impl.rs` compares it at each `layout` and drops
-//! the cache on a difference). Split out of `text_area.rs` (800-line cap).
+//! the cache on a difference, and the strip planner in `band.rs` compares it
+//! to decide whether a raster may repaint only the changed rows). Split out
+//! of `text_area.rs` (800-line cap).
 
 use super::*;
 
@@ -10,14 +12,16 @@ use super::*;
 /// typing / selecting re-rasterise but an idle (blinking-only) frame just
 /// re-blits the cached pixels.
 ///
-/// Deliberately excludes cursor-blink phase, the floating scrollbar, and the
-/// border — all paint in `paint_overlay` after the cache blit, so they never
-/// force a re-raster. While the band is active it also excludes the *raw*
+/// Deliberately excludes the caret (its blink phase, and its position while
+/// collapsed), the floating scrollbar, and the border — all paint in
+/// `paint_overlay` after the cache blit, so they never force a re-raster
+/// (nothing else in the bitmap follows a collapsed caret). While the band is
+/// active it also excludes the *raw*
 /// scroll offset: the widget rasters an over-scan band anchored in content
 /// space, so plain scrolling within the band only moves the blit offset. Only
 /// the band *anchor* and its margins are tracked then, so re-anchoring (offset
-/// left the band) still re-rasters exactly once. Without a band (content fits,
-/// or a frameless area) the raster is taken at the live offset, which the sig
+/// left the band) still re-rasters exactly once. Without a band (the content
+/// fits, framed or not) the raster is taken at the live offset, which the sig
 /// then tracks. Typography- and theme-driven invalidation (font
 /// swap, LCD/hinting toggle, dark/light flip) is handled by the framework via
 /// the epoch checks in `paint_subtree_backbuffered`, so this sig only tracks the
@@ -25,8 +29,8 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(super) struct TextAreaSig {
     pub(super) epoch: u64,
-    pub(super) cursor: usize,
-    pub(super) anchor: usize,
+    /// The selected byte range `(lo, hi)`; `None` while the caret is collapsed.
+    pub(super) selection: Option<(usize, usize)>,
     pub(super) focused: bool,
     pub(super) hovered: bool,
     /// The band anchor (content-space offset the backbuffer is rastered at) and
@@ -46,8 +50,8 @@ pub(super) struct TextAreaSig {
     /// Whether the background and border are painted (see `frame.rs`).
     pub(super) frame: bool,
     /// The live scroll offset while the band is inactive: the raster is then
-    /// taken at that offset (a frameless area scrolls without a band), so a
-    /// scroll must re-raster. Always `0` bits while the band is active.
+    /// taken at that offset (nothing scrolls then, so it stays 0), and a
+    /// change must re-raster. Always `0` bits while the band is active.
     pub(super) unbanded_offset_bits: u64,
     /// How far the text has scrolled sideways (`no_wrap.rs`); always `0`
     /// bits while the area wraps.
@@ -64,14 +68,32 @@ pub(super) struct TextAreaSig {
     pub(super) highlight_revision: u64,
 }
 
+impl TextAreaSig {
+    /// The signature with its size zeroed, for comparing a signature `layout`
+    /// stored with one taken after a host set the bounds (see
+    /// `TextArea::planned_strip`).
+    pub(super) fn without_size(&self) -> Self {
+        Self {
+            w_bits: 0,
+            h_bits: 0,
+            ..self.clone()
+        }
+    }
+}
+
+/// The bits of `bounds`' size, as the signature holds them.
+pub(super) fn size_bits(bounds: Rect) -> (u64, u64) {
+    (bounds.width.to_bits(), bounds.height.to_bits())
+}
+
 impl TextArea {
     /// Build the backbuffer-cache invalidation signature from current state.
     pub(super) fn cache_sig(&self) -> TextAreaSig {
         let st = self.edit.borrow();
         TextAreaSig {
             epoch: st.epoch,
-            cursor: st.cursor,
-            anchor: st.anchor,
+            selection: (st.cursor != st.anchor)
+                .then(|| (st.cursor.min(st.anchor), st.cursor.max(st.anchor))),
             focused: self.focused,
             hovered: self.hovered,
             band_active: self.band.active,

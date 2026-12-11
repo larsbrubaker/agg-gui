@@ -133,11 +133,15 @@ impl Widget for TextArea {
         self.backbuffer_band_impl()
     }
 
+    fn backbuffer_band_clip_y(&self) -> Option<(f64, f64)> {
+        self.band_blit_clip_y()
+    }
+
     /// A closure highlighter may read anything outside the area, and a child
     /// pushed into it would paint into its cache, so with either the area
     /// follows async-state changes. Otherwise `false` while the cache
     /// signature is current: everything the cached bitmap shows is in it
-    /// (`layout` compares it: text, caret, selection, wrapping, scroll,
+    /// (`layout` compares it: text, selection, wrapping, scroll,
     /// alignment, focus, hover, size, and a stateful highlighter's
     /// `revision`) or follows the theme and typography epochs.
     fn depends_on_async_state(&self) -> bool {
@@ -202,10 +206,9 @@ impl Widget for TextArea {
             .max(self.padding * 2.0 + self.min_text_height());
         self.bounds = Rect::new(0.0, 0.0, w, h);
         let inner_w = (w - self.padding * 2.0).max(1.0);
-        // `refresh_wrap` adds the edited row range to `wrap_change` when it
-        // re-wraps (an edit's own funnel may have done so already, before this
-        // layout); `plan_dirty_strip` below consumes and clears it, so a
-        // scroll-only frame plans no stale strip.
+        // `refresh_wrap` adds the edited row range to `pending_repaint` when
+        // it re-wraps (an edit's own funnel may have done so already, before
+        // this layout); it waits there for the paint (`band.rs`).
         self.refresh_wrap(inner_w);
         self.sync_scroll();
         self.restore_scroll_if_pending(available);
@@ -234,17 +237,16 @@ impl Widget for TextArea {
         self.refresh_highlight();
 
         // Decide whether the next re-raster can be confined to the edited line
-        // strip. Must run before `last_sig` is overwritten below (it diffs the
-        // pending state against the previous signature).
+        // strip. Must run before `last_sig` is overwritten below (it compares
+        // this layout's state against the previous layout's signature).
         self.plan_dirty_strip();
-        self.wrap_change = None;
-        self.wrap_rebuilt = false;
 
         // The signature is the single source of truth for whether the cached
         // bitmap must re-raster: it captures every paint-affecting input (text,
-        // cursor, selection, band anchor, focus/hover, size, alignment, font
-        // size). Blink phase, the scrollbar and the border paint in
-        // `paint_overlay`; an in-band scroll only shifts the blit; and
+        // selection, band anchor, focus/hover, size, alignment, font size).
+        // The caret (its blink and, while collapsed, its position), the
+        // scrollbar and the border paint in `paint_overlay`, so a caret move
+        // rasters nothing; an in-band scroll only shifts the blit; and
         // theme / typography / async invalidation is tracked by separate epochs
         // in `paint_subtree_backbuffered`.
         //
@@ -284,6 +286,8 @@ impl Widget for TextArea {
         // reaches here.
         self.raster_count.set(self.raster_count.get() + 1);
         self.sig_unrastered = false;
+        // This raster brings the buffer up to the current state, strip or not.
+        self.pending_repaint = band::PendingRepaint::Clean;
 
         // Band mode: raster at the band's fixed anchor (not the live offset) so
         // the bitmap is scroll-stable, and paint over-scan content above/below.
@@ -292,12 +296,13 @@ impl Widget for TextArea {
             self.render_band_offset.set(Some(self.band.anchor));
         }
         // Dirty-line-strip re-raster: an in-place edit repaints ONLY the changed
-        // line strip into the retained band buffer (see `plan_dirty_strip`). It
-        // engages only when the widget planned a strip AND the framework was
-        // able to reuse the retained buffer (`partial_allowed`); otherwise this
-        // is a full band repaint that covers every pixel with opaque content.
+        // line strip into the retained band buffer (see `band.rs`). It engages
+        // only when the framework granted the strip (`partial_allowed`), which
+        // it does only for the strip `backbuffer_band` reported from the same
+        // `planned_strip`; otherwise this is a full band repaint into a
+        // cleared buffer.
         let strip = if band && self.cache.partial_allowed && self.cache.partial_strip_y.is_some() {
-            self.render_dirty_lines.get()
+            self.planned_strip()
         } else {
             None
         };
@@ -312,9 +317,18 @@ impl Widget for TextArea {
         // The strip's extent is the framework's: the planned rows widened to
         // whole device rows, the ones it cleared and will copy
         // (`BackbufferCache::partial_strip_y`).
-        let (clip_lo, clip_hi) = match strip.and(self.cache.partial_strip_y) {
-            Some(extent) => extent,
-            None => self.band_clip_y(),
+        let strip_rows = strip.and(self.cache.partial_strip_y);
+        let (clip_lo, clip_hi) = strip_rows.unwrap_or_else(|| self.band_clip_y());
+        // A strip draws every line a full repaint draws whose ink can reach
+        // its rows: the lines inside the band (the full repaint's cull), less
+        // those whose ink (`ink_reach`, the bound `dirty_strip_y` sizes the
+        // strip by) cannot reach them. A line's ink can reach rows outside its
+        // own cell at a tight line spacing, so the strip is no cell cull.
+        let (band_lo, band_hi) = self.band_clip_y();
+        let reach = if strip_rows.is_some() {
+            self.ink_reach()
+        } else {
+            (0.0, 0.0)
         };
 
         // Background — theme widget fill, shaped for band / strip / plain
@@ -327,7 +341,9 @@ impl Widget for TextArea {
         // Clip content to the padded inner width and the (band-expanded, or
         // strip-narrowed) inner height so overflow text can't leak sideways
         // across the border. Text that bleeds into the top/bottom padding while
-        // scrolling is covered by the padding-ring fill in `paint_overlay`.
+        // scrolling is covered by the padding-ring fill in `paint_overlay`
+        // (framed) or clipped out of the band blit by the framework
+        // (frameless, `band_blit_clip_y`).
         t = pt::start();
         ctx.clip_rect(
             self.padding,
@@ -401,7 +417,10 @@ impl Widget for TextArea {
         // Muted text is the hint's colour, the theme's "not real text yet".
         let muted_color = self.theme.placeholder_color_for(self.focused, v.text_dim);
         ctx.set_fill_color(text_color);
-        let near = self.rows_near_clip(clip_lo, clip_hi);
+        // The rows visited reach as far past the clip as a line's ink can
+        // (`reach`, zero outside a strip), so a line whose ink falls into a
+        // strip from many rows away at a tight spacing is still drawn.
+        let near = self.rows_near_clip(clip_lo - reach.0, clip_hi + reach.1);
         for (i, line) in self.cached_lines[near.clone()]
             .iter()
             .enumerate()
@@ -411,9 +430,12 @@ impl Widget for TextArea {
                 continue;
             }
             // Visible-range culling (see the selection loop): skip lines wholly
-            // outside the clip band.
+            // outside the band, and in a strip those whose ink cannot reach it.
             let line_top = self.line_top_y(i);
-            if line_top < clip_lo || line_top - self.cached_line_h > clip_hi {
+            if line_top < band_lo
+                || line_top - self.cached_line_h > band_hi
+                || !band::line_near_strip(self.line_baseline_y(i), strip_rows, reach)
+            {
                 continue;
             }
             tt.painted_lines += 1;
@@ -483,6 +505,8 @@ impl Widget for TextArea {
         // so a later full re-raster is never mistaken for a strip repaint.
         self.render_band_offset.set(None);
         self.render_dirty_lines.set(None);
+        // The size this raster painted at, which a later strip must match.
+        self.raster_size = Some(sig::size_bits(self.bounds));
 
         tt.tail_ms = pt::ms(&t);
         if strip.is_some() && pt::enabled() {
@@ -495,8 +519,9 @@ impl Widget for TextArea {
         // the area (this pass runs inside the tree's clips).
         self.touch_selection.note_paint(ctx);
         // Band mode: the border + padding-ring bg live here (fixed) instead of
-        // in the scrolling cache. Drawn first so the scrollbar + caret land on
-        // top, matching the plain path's z-order.
+        // in the scrolling cache (framed only: a frameless band's padding rows
+        // are clipped out of its blit). Drawn first so the scrollbar + caret
+        // land on top, matching the plain path's z-order.
         if self.band.active {
             let v = ctx.visuals();
             self.paint_band_frame(ctx, &v);

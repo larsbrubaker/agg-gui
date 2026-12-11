@@ -9,12 +9,14 @@
 //!
 //! A frameless area keeps its padding, so text sits exactly where it does in a
 //! framed one. It draws no focus ring (the framed border's focus colour): the
-//! host frame shows focus. It also never rasters an over-scan band: the band
-//! relies on an opaque background to overwrite stale pixels in its retained
-//! buffer and on the padding-ring fill to hide text scrolled into the padding,
-//! neither of which a transparent area can paint. Without the band the raster
-//! is clipped to the padded inner rect at the live scroll offset, and a scroll
-//! re-rasters (the cache signature tracks the offset then).
+//! host frame shows focus. It scrolls on the over-scan band as a framed one
+//! does (`band.rs`), over a transparent buffer: no pixel of it needs an opaque
+//! background, since a full repaint into a retained buffer clears it first
+//! and a strip clears its rows first. The band rows scrolled into the top and
+//! bottom padding, which a framed area hides under its padding ring, are
+//! hidden by the framework clipping the band blit to the padded inner rows
+//! ([`TextArea::band_blit_clip_y`]); the host's background shows through
+//! everywhere else the text leaves bare.
 //!
 //! The per-widget [`TextFieldTheme`] colours (`with_theme`) live here too, with
 //! the helpers the paint pass and `band.rs` resolve them through.
@@ -52,8 +54,10 @@ impl TextArea {
     /// `paint_overlay`. For a strip re-raster (`strip` is its `(lo, hi)` extent)
     /// fill only the strip rows (full width, opaque) so the changed lines' old
     /// pixels are replaced while the retained buffer keeps every other row.
-    /// Otherwise bake the rounded fill into the cache. Frameless: nothing (no
-    /// band or strip runs then, so the fresh buffer is already transparent).
+    /// Otherwise bake the rounded fill into the cache. Frameless: nothing. The
+    /// buffer a full repaint paints into starts transparent (fresh, or a
+    /// retained one cleared first), and a strip's rows are cleared before it
+    /// paints them, so either matches a fresh raster with no fill.
     pub(super) fn paint_background(
         &self,
         ctx: &mut dyn DrawCtx,
