@@ -1,8 +1,9 @@
 //! Pixel tests for [`TextArea::with_frame`] (`frame.rs`): a framed area paints
 //! its background and border, a frameless one leaves the host's background
 //! showing (no fill, no border, no focus ring) with its text in the same place,
-//! and a frameless area scrolls without the over-scan band yet still clips its
-//! text to the padded inner rect.
+//! and a frameless area scrolls inside its over-scan band yet still clips its
+//! text to the padded inner rect (the framework clips its band blit to it;
+//! `frameless_band_tests.rs` compares it with the unbanded raster).
 //!
 //! Each test paints the production widget through the software `GfxCtx` and
 //! `paint_subtree` (the backbuffer path the app uses), under both the LCD and
@@ -176,13 +177,13 @@ fn rust_only_frameless_text_sits_where_framed_text_does() {
 }
 
 #[test]
-fn rust_only_frameless_area_scrolls_without_a_band_and_clips_to_its_padding() {
+fn rust_only_frameless_area_scrolls_inside_its_band_and_clips_to_its_padding() {
     let text = (0..40)
         .map(|i| format!("line {i}"))
         .collect::<Vec<_>>()
         .join("\n");
     in_both_modes(|lcd| {
-        // A framed area of the same content scrolls through the band.
+        // Framed or not, the area scrolls through the band.
         let mut framed = area(&text);
         framed.layout(Size::new(W as f64, H as f64));
         assert!(
@@ -193,19 +194,24 @@ fn rust_only_frameless_area_scrolls_without_a_band_and_clips_to_its_padding() {
         let mut ta = area(&text).with_frame(false);
         render(&mut ta, HOST);
         assert!(
-            ta.backbuffer_band().is_none(),
-            "lcd={lcd}: frameless never bands"
+            ta.backbuffer_band().is_some(),
+            "lcd={lcd}: frameless bands too"
         );
         let rasters = ta.debug_raster_count();
 
         // Scroll by a fractional number of lines so a line straddles the top
-        // and bottom padding.
-        ta.vbar.offset = ta.cached_line_h * 2.5;
+        // and bottom padding, inside the band (half the inner height below
+        // the anchor at the top).
+        ta.vbar.offset = ta.cached_line_h * 1.5;
+        assert!(
+            ta.vbar.offset < ta.band.over_bottom,
+            "lcd={lcd}: in the band"
+        );
         let fb = render(&mut ta, HOST);
         assert_eq!(
             ta.debug_raster_count(),
-            rasters + 1,
-            "lcd={lcd}: a scroll re-rasters the unbanded cache"
+            rasters,
+            "lcd={lcd}: a scroll inside the band is a blit"
         );
         // The padding rows stay clear (left of the floating scroll bar).
         let lo = PADDING as u32 - 1;

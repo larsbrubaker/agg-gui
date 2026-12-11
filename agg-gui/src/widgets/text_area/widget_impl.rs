@@ -133,6 +133,10 @@ impl Widget for TextArea {
         self.backbuffer_band_impl()
     }
 
+    fn backbuffer_band_clip_y(&self) -> Option<(f64, f64)> {
+        self.band_blit_clip_y()
+    }
+
     /// A closure highlighter may read anything outside the area, and a child
     /// pushed into it would paint into its cache, so with either the area
     /// follows async-state changes. Otherwise `false` while the cache
@@ -328,7 +332,9 @@ impl Widget for TextArea {
         // Clip content to the padded inner width and the (band-expanded, or
         // strip-narrowed) inner height so overflow text can't leak sideways
         // across the border. Text that bleeds into the top/bottom padding while
-        // scrolling is covered by the padding-ring fill in `paint_overlay`.
+        // scrolling is covered by the padding-ring fill in `paint_overlay`
+        // (framed) or clipped out of the band blit by the framework
+        // (frameless, `band_blit_clip_y`).
         t = pt::start();
         ctx.clip_rect(
             self.padding,
@@ -496,8 +502,9 @@ impl Widget for TextArea {
         // the area (this pass runs inside the tree's clips).
         self.touch_selection.note_paint(ctx);
         // Band mode: the border + padding-ring bg live here (fixed) instead of
-        // in the scrolling cache. Drawn first so the scrollbar + caret land on
-        // top, matching the plain path's z-order.
+        // in the scrolling cache (framed only: a frameless band's padding rows
+        // are clipped out of its blit). Drawn first so the scrollbar + caret
+        // land on top, matching the plain path's z-order.
         if self.band.active {
             let v = ctx.visuals();
             self.paint_band_frame(ctx, &v);

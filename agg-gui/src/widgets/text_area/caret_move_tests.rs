@@ -1,6 +1,7 @@
 //! Caret-move tests for [`TextArea`]'s cached text band, driven through the
-//! real `on_event` path an app uses, on a focused framed area (the caret
-//! overlay draws) on the over-scan band and its strips.
+//! real `on_event` path an app uses, on a focused area (the caret overlay
+//! draws), framed and frameless (both on the over-scan band and its strips;
+//! the frameless one clips the band blit to its padded inner rows).
 //!
 //! The collapsed caret paints in `paint_overlay`, never into the cached
 //! bitmap, so moving it by a key or a click changes none of the bitmap's
@@ -111,8 +112,8 @@ fn run_steps(word_wrap: bool, frame: bool, caret: usize, steps: &[&Action]) -> V
     })
 }
 
-/// Every combination of word wrap and frame that bands.
-const MODES: [(bool, bool); 2] = [(true, true), (false, true)];
+/// Every combination of word wrap and frame.
+const MODES: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
 
 #[test]
 fn collapsed_caret_moves_by_key_raster_nothing() {

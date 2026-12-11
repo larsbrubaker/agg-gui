@@ -126,6 +126,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   lines on whole device pixels, so it is crisp at any scale. Show it on an icon-only `Button` with
   `with_icon_painter(|ctx, size, color| paint_panel_left_icon(ctx, rect_in(size), color))`; the
   painter gets the button's text colour, so the icon follows the theme like a glyph label.
+- `Widget::backbuffer_band_clip_y()`, a default method (`None`), lets a widget on the over-scan
+  band (`backbuffer_band`) name the widget-local rows `(lo, hi)` its band blit may show. The
+  framework clips the blit to them as well as to the bounds, rounded out to whole physical rows
+  as a raster's own clip rounds a clip edge. It is for a band widget with a transparent
+  background, which cannot paint over band rows that must not show (a frameless `TextArea`'s
+  padding). Nothing changes for a widget that does not override it.
 
 - `TextAreaHistory::line_count()` and `TextAreaHistory::caret_line_col()`: how many source lines
   the buffer has, and the caret's line and column (from 0; the column counts `char`s). They read
@@ -152,6 +158,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   then unknown; see `TextRevision`), even if the write left the text the same. Rebuilds after the
   widget's own input are unaffected.
 
+- A frameless `TextArea` (`with_frame(false)`) holding more text than it shows scrolls on the
+  over-scan band like a framed one: a scroll inside the band (a wheel notch, an arrow key past
+  the last line) moves the cached text instead of painting it again, and a typed key repaints
+  only the rows of the lines it changed. It clips its band to the padded inner rows through
+  `backbuffer_band_clip_y`, and the host's background shows through as before. At device scale
+  1 it shows exactly the pixels it showed unbanded at every whole-pixel scroll offset; at a
+  fractional scale it does wherever the scroll since the band was painted is a whole number of
+  physical pixels, and elsewhere the text sits up to half a physical pixel from where a fresh
+  raster puts it, as in a framed area. The caret, and a gutter a host draws from the scroll
+  watch (`with_scroll_watch`), are drawn at the exact live offset, so after such a scroll they
+  can sit up to half a physical pixel from the blitted text rows, as in a framed area. Memory:
+  such an area now retains a band of about twice its inner height (half a view above and below
+  the view) between paints, where it kept a buffer of its own size, and the first paint and a
+  scroll that leaves the band raster that taller band.
 - `TextArea` stays fast on large files. A keystroke re-wraps only the source lines it touched
   (the area keeps a line index of the text and splices the new rows in), where it re-wrapped the
   whole text; and wrapping measures each line from one shaping of it, where it shaped every growing
@@ -255,7 +275,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   unwrapped line took seconds (2 KB) or never painted (minified JSON); the paint now walks the
   line once, carrying kerning and ligatures across colour boundaries so every run lands where it
   did, skips runs left of the view without filling the shape cache, and stops at the right edge.
-- A typed character in a framed `TextArea` repaints only its line strip, as an edit through the
+- A typed character in a `TextArea` repaints only its line strip, as an edit through the
   shared state already did: the edit's re-wrap now survives until the strip is planned.
 - A `TextArea` strip repaint matches a full raster at its edges. The rows copied into the cached
   planes are placed at the band's anchor, not the live scroll offset, so an edit that also

@@ -180,6 +180,31 @@ pub(super) fn paint_subtree_layer(
     ctx.restore();
 }
 
+/// The logical `(y, height)` of the clip [`paint_subtree_backbuffered`]
+/// applies for a band blit clip `(lo, hi)` (widget-local Y-up logical rows)
+/// at `dps_y` physical px per logical px: whole physical rows, `lo` rounded
+/// down and `hi` up. That is how the widget's own raster clip rounds the same
+/// edge (an LCD mask composites into every row its clip touches), so the blit
+/// shows the rows a raster clipped to `(lo, hi)` at the live offset would.
+/// The widget's origin sits on a physical row (the blit runs after
+/// `snap_to_pixel`); the rect is inset by a hair inside those rows, so both
+/// of its edges are row-aligned up to the hair and a backend's own rounding
+/// keeps exactly those rows: it cannot add a row to float error in
+/// `row / dps_y * dps_y`, and a scissor that floors its origin and ceils its
+/// height (wgpu's) cannot drop one, as it can for an edge off a row boundary.
+fn band_clip_rows(lo: f64, hi: f64, dps_y: f64) -> (f64, f64) {
+    const HAIR: f64 = 1e-3;
+    let lo_row = (lo * dps_y).floor();
+    let hi_row = (hi * dps_y).ceil().max(lo_row);
+    if hi_row - lo_row < 2.0 * HAIR {
+        return (lo_row / dps_y, 0.0);
+    }
+    (
+        (lo_row + HAIR) / dps_y,
+        (hi_row - lo_row - 2.0 * HAIR) / dps_y,
+    )
+}
+
 /// Backbuffered paint: re-raster through AGG if dirty, blit the cached
 /// bitmap via `draw_image_rgba_arc` regardless.
 ///
@@ -233,6 +258,8 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
     // Quantize the extents and the blit offset to whole PHYSICAL pixels so the
     // LCD subpixel structure is never resampled by a fractional shift.
     let band = widget.backbuffer_band();
+    // The rows the band blit may show, read with the band (see the blit below).
+    let band_clip = band.and_then(|_| widget.backbuffer_band_clip_y());
     // Ink outset (text overhanging its one-em box, `Widget::backbuffer_ink_outset`):
     // the same taller buffer as a band, rounded out to whole physical pixels so
     // no partly covered row is lost, and blitted unclipped by the widget's bounds.
@@ -507,11 +534,11 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
                 BackbufferMode::LcdCoverage => {
                     // The LCD pipeline is strictly WRITE-only.  The buffer
                     // starts at zero coverage everywhere; the widget paints
-                    // opaque content covering its full bounds (the contract
-                    // for this mode) into it via an `LcdGfxCtx`; then the
-                    // two planes (premultiplied colour + per-channel alpha)
-                    // are cached and composited onto the destination at
-                    // blit time via `draw_lcd_backbuffer_arc` — which
+                    // into it via an `LcdGfxCtx` (an opaque background of
+                    // its own, or none, leaving the rest transparent); then
+                    // the two planes (premultiplied colour + per-channel
+                    // alpha) are cached and composited onto the destination
+                    // at blit time via `draw_lcd_backbuffer_arc` — which
                     // preserves LCD per-channel chroma through the cache.
                     //
                     // We deliberately do NOT read from any destination —
@@ -520,9 +547,6 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
                     // screen position (stale on scroll / reparent), stall
                     // the GPU pipeline on GL (glReadPixels is sync), and
                     // break on backends that can't read their own target.
-                    // Widgets that can't paint their own opaque bg should
-                    // use `Rgba` mode or paint through the parent's ctx
-                    // directly instead.
                     // Reuse the retained band buffer when the widget is doing a
                     // strip-only repaint; otherwise start from a fresh (zeroed)
                     // buffer for a full rebuild.
@@ -616,6 +640,13 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
         let shift_logical = (blit_dy_phys - over_bottom_phys as f64) / dps_y;
         ctx.save();
         ctx.clip_rect(0.0, 0.0, b.width, b.height);
+        // A widget that cannot hide band rows itself (a frameless text area's
+        // padding) narrows the blit to the rows it may show, fixed in the
+        // widget (see `Widget::backbuffer_band_clip_y`).
+        if let Some((lo, hi)) = band_clip {
+            let (y, h) = band_clip_rows(lo, hi, dps_y);
+            ctx.clip_rect(0.0, y, b.width, h);
+        }
         ctx.translate(0.0, shift_logical);
         let t_blit = pt::start();
         match (cache.pixels.as_ref(), cache.lcd_alpha.as_ref()) {

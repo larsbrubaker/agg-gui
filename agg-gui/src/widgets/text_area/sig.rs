@@ -18,8 +18,8 @@ use super::*;
 /// scroll offset: the widget rasters an over-scan band anchored in content
 /// space, so plain scrolling within the band only moves the blit offset. Only
 /// the band *anchor* and its margins are tracked then, so re-anchoring (offset
-/// left the band) still re-rasters exactly once. Without a band (content fits,
-/// or a frameless area) the raster is taken at the live offset, which the sig
+/// left the band) still re-rasters exactly once. Without a band (the content
+/// fits, framed or not) the raster is taken at the live offset, which the sig
 /// then tracks. Typography- and theme-driven invalidation (font
 /// swap, LCD/hinting toggle, dark/light flip) is handled by the framework via
 /// the epoch checks in `paint_subtree_backbuffered`, so this sig only tracks the
@@ -48,8 +48,8 @@ pub(super) struct TextAreaSig {
     /// Whether the background and border are painted (see `frame.rs`).
     pub(super) frame: bool,
     /// The live scroll offset while the band is inactive: the raster is then
-    /// taken at that offset (a frameless area scrolls without a band), so a
-    /// scroll must re-raster. Always `0` bits while the band is active.
+    /// taken at that offset (nothing scrolls then, so it stays 0), and a
+    /// change must re-raster. Always `0` bits while the band is active.
     pub(super) unbanded_offset_bits: u64,
     /// How far the text has scrolled sideways (`no_wrap.rs`); always `0`
     /// bits while the area wraps.

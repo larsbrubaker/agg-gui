@@ -192,6 +192,33 @@ macro_rules! widget_paint_hooks {
             None
         }
 
+        /// The widget-local Y-up logical rows `(lo, hi)` the band blit may
+        /// show, for a band widget that cannot hide band rows itself.
+        ///
+        /// The framework always clips the band blit to the widget's bounds.
+        /// A widget whose band holds content that must not show in part of
+        /// its bounds (a text area's top and bottom padding, which rows of
+        /// the band scroll into) hides it there by painting over it in
+        /// [`paint_overlay`](Self::paint_overlay), if it paints an opaque
+        /// background; one with a transparent background cannot, and returns
+        /// the rows here instead. The framework then clips the blit to them
+        /// as well, rounded out to whole physical rows (`lo` down, `hi` up,
+        /// as the raster's own clip rounds the same edge), so the rows shown
+        /// are those a raster clipped to `(lo, hi)` at the live offset would
+        /// show. The clip it hands the backend lies a hair inside those row
+        /// boundaries, so a backend's own rounding of a clip edge keeps
+        /// exactly those rows: an edge off a row boundary could lose one (the
+        /// wgpu scissor floors its origin and ceils its height, which drops
+        /// the top row an unaligned clip touches). The clip is fixed in the
+        /// widget, it does not scroll with the band.
+        ///
+        /// Only consulted while [`backbuffer_band`](Self::backbuffer_band)
+        /// returns `Some`. Default `None`: the blit is clipped to the bounds
+        /// alone.
+        fn backbuffer_band_clip_y(&self) -> Option<(f64, f64)> {
+            None
+        }
+
         /// Logical pixels of ink this widget paints `(below, above)` its bounds:
         /// text on a one-em line box overhangs the box by however far the face's
         /// ascent and descent reach past an em. A backbuffered widget's bitmap
@@ -208,8 +235,11 @@ macro_rules! widget_paint_hooks {
         /// Storage format for this widget's backbuffer.  Ignored unless
         /// [`backbuffer_cache_mut`] returns `Some`.  Default
         /// [`BackbufferMode::Rgba`] — correct for any widget.
-        /// Opt into [`BackbufferMode::LcdCoverage`] only when the widget
-        /// paints opaque content covering its full bounds.
+        /// [`BackbufferMode::LcdCoverage`] keeps LCD subpixel text through
+        /// the cache: the buffer holds per-channel coverage, so pixels the
+        /// widget leaves unpainted stay transparent and text over them
+        /// composites onto whatever the parent painted behind it (a
+        /// frameless `TextArea` relies on that).
         fn backbuffer_mode(&self) -> BackbufferMode {
             BackbufferMode::Rgba
         }

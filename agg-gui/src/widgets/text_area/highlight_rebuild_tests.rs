@@ -2,8 +2,9 @@
 //! from the top: an area rebuilt on the same [`TextAreaHistory`] takes over the
 //! highlighting of the one before it (`layout_park.rs`) unless its highlighter
 //! differs, rows at the bottom of a long file are coloured as highlighting it
-//! from the top colours them, and a frameless area (which has no over-scan
-//! band, as Notewell's editor) recolours the rows below an edit.
+//! from the top colours them, and a frameless area (as Notewell's editor, on
+//! the over-scan band and its strips like a framed one) recolours the rows
+//! below an edit.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -213,7 +214,7 @@ fn a_frameless_area_recolours_the_rows_below_an_edit() {
     let (w, h) = (400, 300);
     let mut ta = frameless(doc(200));
     layout_and_paint(&mut ta, &mut Framebuffer::new(w, h));
-    assert!(!ta.band.active, "setup: a frameless area has no band");
+    assert!(ta.band.active, "setup: a frameless area bands");
     ta.set_cursor_to_start();
     ta.insert_str("/*");
     let mut edited = Framebuffer::new(w, h);

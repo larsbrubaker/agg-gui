@@ -33,16 +33,19 @@ pub enum BackbufferMode {
     /// including ones with transparent areas.  Text inside is grayscale
     /// AA (no LCD subpixel).
     Rgba,
-    /// 3 bytes-per-pixel **composited opaque RGB** — no alpha channel.
-    /// Every fill (rects, strokes, text, etc.) inside the buffer goes
-    /// through the 3× horizontal supersample + 5-tap filter + per-channel
-    /// src-over pipeline described in `lcd-subpixel-compositing.md`.
-    /// The buffer is blitted as an opaque RGB texture.
+    /// Two planes of 3 bytes per pixel: premultiplied colour and
+    /// per-channel alpha (coverage). Every fill (rects, strokes, text,
+    /// etc.) inside the buffer goes through the 3× horizontal supersample,
+    /// the 5-tap filter and the per-channel src-over pipeline, and the blit
+    /// composites the planes per channel onto the parent
+    /// ([`DrawCtx::draw_lcd_backbuffer_arc`](crate::DrawCtx::draw_lcd_backbuffer_arc)),
+    /// so LCD chroma survives the cache.
     ///
-    /// **Contract:** the widget is responsible for painting content
-    /// that covers its full bounds with opaque fills (starting with a
-    /// bg rect).  Uncovered pixels land as black on the parent because
-    /// there is no alpha channel to carry "no paint here."
+    /// The buffer starts at zero coverage: pixels the widget does not paint
+    /// leave the parent's pixels as they are, and text painted over them
+    /// composites onto the parent's background at blit time. A widget may
+    /// paint an opaque background of its own (a framed `TextArea`) or none
+    /// (a frameless one over its host's).
     LcdCoverage,
 }
 
@@ -323,10 +326,16 @@ impl Default for BackbufferState {
 ///   never resampled. The widget may pass raw (unquantized) logical values.
 /// * **Who clips.** The framework clips the band blit to the widget's bounds on
 ///   every backend, so the over-scan margins never paint over sibling widgets.
-///   The widget is responsible for painting opaque content across the *whole*
-///   band (including the over-scan margins) so no gap shows through as the band
-///   is scrolled, and for painting any fixed chrome (border) in `paint_overlay`
-///   so it does not scroll with the band.
+///   The widget paints the *whole* band (including the over-scan margins) the
+///   same way at every anchor, so no seam shows as the band is scrolled: an
+///   opaque background across it, or none (the buffer starts transparent and
+///   the parent shows through). It paints any fixed chrome (border) in
+///   `paint_overlay` so it does not scroll with the band. Band content that
+///   must not show in part of the bounds (rows scrolled into a padding) is
+///   hidden either by painting over it in `paint_overlay` (an opaque widget)
+///   or, for a widget that cannot, by naming the rows the blit may show in
+///   [`Widget::backbuffer_band_clip_y`](crate::widget::Widget::backbuffer_band_clip_y),
+///   which the framework clips the blit to as well.
 /// * **Invalidation.** The widget must keep the band's anchor (and hence the
 ///   rastered content) out of its backbuffer-cache signature, so scrolling
 ///   within the band does not invalidate the cache. It must re-anchor and

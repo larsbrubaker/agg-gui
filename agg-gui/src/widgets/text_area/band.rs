@@ -14,6 +14,18 @@
 //! unit-testable in isolation); the `impl TextArea` block wires them into the
 //! widget's layout / paint / `backbuffer_band` path.
 //!
+//! Framed and frameless areas band alike. Rows of the band scroll into the
+//! top and bottom padding and must not show there: a framed area paints its
+//! padding ring over them in `paint_overlay` ([`TextArea::paint_band_frame`]);
+//! a frameless one is transparent and cannot, so it names its padded inner
+//! rows ([`TextArea::band_blit_clip_y`]) and the framework clips the blit to
+//! them, rounded out to whole physical rows as the raster's own clip rounds
+//! them. Columns need nothing: the raster clips its text to the padded inner
+//! width. So a frameless band shows exactly what a raster at the live offset
+//! clipped to the inner rect shows, wherever the scroll since the band was
+//! painted is a whole number of physical pixels. `frameless_band_tests.rs`
+//! pins this against the unbanded raster.
+//!
 //! The collapsed caret is in no band pixel: it paints in `paint_overlay`, and
 //! the cache signature (`sig.rs`) holds the selection (`None` while
 //! collapsed), not the caret. So a caret move alone changes neither the
@@ -66,7 +78,8 @@ pub(crate) const BAND_OVERSCAN_FRACTION: f64 = 0.5;
 
 /// Anchor + over-scan extents of the currently rastered band. Recomputed each
 /// `layout`. `active` is false when the content fits (nothing to scroll), which
-/// keeps the widget on the byte-identical bounds-sized backbuffer path.
+/// keeps the widget on the byte-identical bounds-sized backbuffer path, framed
+/// or not.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct BandState {
     pub active: bool,
@@ -111,10 +124,8 @@ impl TextArea {
     /// band untouched, so the sig is stable and no re-raster happens.
     pub(crate) fn recompute_band(&mut self) {
         let max_scroll = self.max_scroll_y();
-        if max_scroll <= 0.0 || self.cached_line_h <= 0.0 || !self.frame {
+        if max_scroll <= 0.0 || self.cached_line_h <= 0.0 {
             // Everything fits: no scrolling, so keep the plain bounds-sized path.
-            // A frameless area never bands: the band needs the opaque background
-            // and padding-ring fill it doesn't paint (see `frame.rs`).
             self.band.active = false;
             return;
         }
@@ -163,6 +174,27 @@ impl TextArea {
                 .get()
                 .map(|(first, last)| self.dirty_strip_y_in_band(first, last)),
         })
+    }
+
+    /// The rows the band blit may show, for
+    /// [`Widget::backbuffer_band_clip_y`]: the padded inner rows of a
+    /// frameless banded area. Band rows scroll into the top and bottom
+    /// padding; a framed area covers them with its padding ring in
+    /// `paint_overlay`, a frameless one is transparent and cannot, so the
+    /// framework clips the blit to these rows instead. They are the rows the
+    /// unbanded raster clips its text to (`paint`'s clip at the live
+    /// offset), and the framework rounds them out to whole physical rows as
+    /// that clip's edges are rounded, so the blit shows what that raster
+    /// would. Columns need no clip: the band raster clips its text to the
+    /// padded inner width itself, sideways scroll included, as the unbanded
+    /// raster does. `None` when framed (the framed blit stays as it is) or
+    /// unbanded.
+    pub(crate) fn band_blit_clip_y(&self) -> Option<(f64, f64)> {
+        if self.frame || !self.band.active {
+            return None;
+        }
+        let lo = self.padding;
+        Some((lo, (self.bounds.height - self.padding).max(lo)))
     }
 
     /// [`dirty_strip_y`](Self::dirty_strip_y) placed as `paint` places it:
@@ -322,7 +354,8 @@ impl TextArea {
     /// the widget bg so text that bled into the padding while scrolling is
     /// covered and the rounded corners are restored, then stroke the border.
     /// Drawn in `paint_overlay` so it never scrolls with the cached content.
-    /// Frameless areas never band (see `recompute_band`), so this is framed only.
+    /// Framed only: a frameless area has no ring to paint, and the framework
+    /// clips its band blit to the inner rows instead ([`Self::band_blit_clip_y`]).
     pub(crate) fn paint_band_frame(&self, ctx: &mut dyn DrawCtx, v: &crate::theme::Visuals) {
         if !self.frame {
             return;

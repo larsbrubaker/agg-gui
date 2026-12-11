@@ -651,6 +651,8 @@ mod edit_strip_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod frameless_band_tests;
+#[cfg(test)]
 mod highlight_cache_tests;
 #[cfg(test)]
 mod highlight_paint_tests;
