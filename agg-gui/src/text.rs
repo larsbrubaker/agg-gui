@@ -31,6 +31,8 @@ mod faux_style;
 mod font_id;
 mod line_box;
 mod pen_shaper;
+#[cfg(test)]
+mod pen_shaper_tests;
 mod shape_cache;
 #[cfg(test)]
 mod shape_cache_tests;
@@ -44,7 +46,7 @@ pub use faux_style::{FAUX_BOLD_WEIGHT, FAUX_ITALIC_SHEAR};
 pub use line_box::{snapped_line_box, snapped_text_width, SnappedLineBox};
 pub use shape_cache::{shape_cache_len, shape_glyphs, with_shaped_glyphs};
 // The text-area word wrap measures each source line from one shaping.
-pub(crate) use pen_shaper::{with_pen_shaper, PenShaper};
+pub(crate) use pen_shaper::{with_pen_shaper, PenRun, PenShaper};
 #[cfg(test)]
 pub(crate) use shape_cache::shaping_count;
 pub use vertical_metrics::VerticalMetrics;

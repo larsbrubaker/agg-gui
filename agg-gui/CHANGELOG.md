@@ -125,8 +125,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   (the area keeps a line index of the text and splices the new rows in), where it re-wrapped the
   whole text; and wrapping measures each line from one shaping of it, where it shaped every growing
   prefix (seconds per frame at 1k lines, minutes at 100k). Lines that cannot reach the wrap width
-  are not shaped at all when the font only positions marks (a monospaced code font such as
-  Cascadia Code); fonts that kern are shaped. In a release build at 800 × 600, a 100k-line file
+  are not shaped at all when the font only positions marks and never turns an ASCII character into
+  several glyphs (a monospaced code font such as Cascadia Code); fonts that kern, track, morph
+  (AAT) or can multiply ASCII glyphs are shaped, as are lines with a character the font does not
+  map itself. Rows break between glyph clusters only, so a letter and its accents, an emoji
+  sequence or a ligature is never split across rows (it could be inside a long unbroken token). In a release build at 800 × 600, a 100k-line file
   opens to its first frame in about 0.25 s with word wrap on and 0.07 s with it off, and a
   keystroke and the frame after it take about 15–20 ms. The stateful highlighter reads its lines
   from the same index, so the area keeps one copy of the text rather than two. Wrapping keeps the
@@ -138,7 +141,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `revision()`: a type whose instances highlight differently (one per language) must report a
   different `revision()` for each, or the new area shows the old colours. A theme change still
   re-highlights through the visuals epoch. The wrap is kept only for the same font, size, width
-  and typography settings.
+  and typography settings. The layouts of the 4 histories parked most recently are kept (per
+  thread), and a history's goes when the history is dropped, so an app with many documents open
+  does not keep a copy of every one's text and rows. The rebuilt area publishes its rows to its
+  scroll watch at once, so a line-number gutter beside it is right from the first frame.
 - A `TextArea` with a stateful highlighter no longer re-rasters on every async-state signal: its
   `revision()` is in the cache signature, so only a revision bump (or an edit) repaints it.
 
@@ -214,7 +220,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   scrolls the caret into view (typing on the bottom visible line) is not cut off; and the strip
   repaints whole device rows after clearing them, so anti-aliased and LCD-filtered edge pixels (the
   frame's corners) no longer build up over the last raster. A full repaint into the retained band
-  buffer clears it first for the same reason.
+  buffer clears it first for the same reason. The framework works out the strip's device rows once
+  and hands them to the widget in the new `BackbufferCache::partial_strip_y`, so the rows cleared,
+  repainted and copied are the same at any device scale; and when the published planes cannot be
+  updated in place the widget is told to repaint everything (`partial_allowed` false) rather than
+  only its strip.
 - `TextArea` painting no longer copies the whole text every raster and every caret blink.
 - An unwrapped `TextArea` bound to a `TextAreaHistory` no longer measures every line of its text
   when it is built (6.4 s for a 100k-line file): the restored sideways scroll is clamped by

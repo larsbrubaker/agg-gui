@@ -355,50 +355,67 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
                     .as_ref()
                     .is_some_and(|b| b.width() == w_phys && b.height() == h_phys)
         };
+        // Is this a *granted, confined* strip update of the retained top-down
+        // planes rather than a full rebuild? Three things must line up:
+        //   1. the retained buffer can be reused (`partial_reuse`);
+        //   2. the widget planned a confined strip (`band.dirty_strip_y`);
+        //   3. the retained published planes are actually reusable (both Some and
+        //      full-size), since we mutate them in place through `Arc::make_mut`.
+        // Any miss → the full path below (fresh flipped planes + new Arcs), and
+        // the widget is told to repaint everything (`partial_allowed` false).
+        //
+        // The strip is snapped out to whole device rows here, once: the sub
+        // ctx maps logical y → Y-up physical `y * dps_y + over_bottom_phys`,
+        // and the top-down row of a Y-up physical row `y_phys` is
+        // `h_phys - y_phys` from the top edge. Those rows are cleared to
+        // transparent, the widget repaints exactly them (it reads the extent
+        // back from `partial_strip_y`), and they are copied: nothing builds up
+        // over the last raster at the strip's anti-aliased or LCD-filtered
+        // edges, and at a fractional scale no row is left cleared.
+        let plane_len = (w_phys as usize) * (h_phys as usize) * 3;
+        let planes_ok = partial_reuse && {
+            let cache = widget.backbuffer_cache_mut().unwrap();
+            cache.pixels.as_ref().is_some_and(|p| p.len() == plane_len)
+                && cache
+                    .lcd_alpha
+                    .as_ref()
+                    .is_some_and(|a| a.len() == plane_len)
+        };
+        let strip_rows: Option<(u32, u32)> = if planes_ok {
+            band.and_then(|b| b.dirty_strip_y).map(|(lo, hi)| {
+                let y_lo_phys = lo * dps_y + over_bottom_phys as f64;
+                let y_hi_phys = hi * dps_y + over_bottom_phys as f64;
+                let h = h_phys as f64;
+                let row_start = (h - y_hi_phys).floor().clamp(0.0, h) as u32;
+                let row_end = (h - y_lo_phys).ceil().clamp(0.0, h) as u32;
+                (row_start, row_end)
+            })
+        } else {
+            None
+        };
         {
-            widget.backbuffer_cache_mut().unwrap().partial_allowed = partial_reuse;
+            let cache = widget.backbuffer_cache_mut().unwrap();
+            cache.partial_allowed = strip_rows.is_some();
+            cache.partial_strip_y = strip_rows.map(|(row_start, row_end)| {
+                let y_of =
+                    |row: u32| (h_phys as f64 - row as f64 - over_bottom_phys as f64) / dps_y;
+                (y_of(row_end), y_of(row_start))
+            });
         }
         let mut reused_buf = if partial_reuse {
             widget.backbuffer_cache_mut().unwrap().lcd_buffer.take()
         } else {
             None
         };
-        // With no strip planned the widget repaints its whole band, into the
-        // retained buffer when one was reused: clear it first, so partly
-        // covered edge pixels composite as onto a fresh buffer instead of
-        // building up over the last raster's.
-        if band.is_some_and(|b| b.dirty_strip_y.is_none()) {
+        // With no strip the widget repaints its whole band, into the retained
+        // buffer when one was reused: clear it first, so partly covered edge
+        // pixels composite as onto a fresh buffer instead of building up over
+        // the last raster's.
+        if strip_rows.is_none() {
             if let Some(buf) = reused_buf.as_mut() {
                 buf.clear(crate::color::Color::rgba(0.0, 0.0, 0.0, 0.0));
             }
         }
-
-        // Is this a *granted, confined* strip update of the retained top-down
-        // planes rather than a full rebuild? Three things must line up:
-        //   1. the framework granted the partial (`partial_reuse`);
-        //   2. the widget planned a confined strip (`band.dirty_strip_y` Some —
-        //      it repaints ONLY those rows, matching the fill+clip in its paint);
-        //   3. the retained published planes are actually reusable (both Some and
-        //      full-size), since we mutate them in place through `Arc::make_mut`.
-        // Any miss → the full path below (fresh flipped planes + new Arcs). The
-        // widget's `partial_allowed`-gated strip repaint stays in lockstep with
-        // this decision because both read the same `render_dirty_lines`.
-        let plane_len = (w_phys as usize) * (h_phys as usize) * 3;
-        let strip_rows: Option<(f64, f64)> = if partial_reuse {
-            let cache = widget.backbuffer_cache_mut().unwrap();
-            let planes_ok = cache.pixels.as_ref().is_some_and(|p| p.len() == plane_len)
-                && cache
-                    .lcd_alpha
-                    .as_ref()
-                    .is_some_and(|a| a.len() == plane_len);
-            if planes_ok {
-                band.and_then(|b| b.dirty_strip_y)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
 
         // Strip fast path (LCD band only): paint the edited line strip into the
         // reused buffer, then copy ONLY those rows of the flipped planes into the
@@ -407,68 +424,54 @@ pub(super) fn paint_subtree_backbuffered(widget: &mut dyn Widget, ctx: &mut dyn 
         // Weaks force a new Arc), so GPU backends key change detection on
         // `content_version` — bumped here — rather than pointer identity. No
         // whole-buffer flip, no fresh plane allocation: the win this step buys.
-        let strip_done = if let (BackbufferMode::LcdCoverage, Some((lo, hi))) = (mode, strip_rows) {
-            let mut buf = reused_buf
-                .take()
-                .expect("strip path requires the retained band buffer");
-            // Map the widget-local Y-up logical strip (lo, hi) to top-down
-            // physical rows. The sub ctx maps logical y → Y-up physical
-            // `y * dps_y + over_bottom_phys`; the top-down row of a Y-up
-            // physical row `y_phys` is `h_phys - y_phys` from the top edge.
-            // The widget paints whole physical rows (it snaps its strip the
-            // same way, `TextArea::paint`), so exactly those rows are cleared
-            // to transparent first, repainted as a fresh raster paints them,
-            // and copied: nothing builds up over the last raster at the
-            // strip's anti-aliased or LCD-filtered edges.
-            let y_lo_phys = lo * dps_y + over_bottom_phys as f64;
-            let y_hi_phys = hi * dps_y + over_bottom_phys as f64;
-            let row_start = (h_phys as f64 - y_hi_phys)
-                .floor()
-                .clamp(0.0, h_phys as f64) as u32;
-            let row_end = (h_phys as f64 - y_lo_phys).ceil().clamp(0.0, h_phys as f64) as u32;
-            buf.clear_rows_top_down(row_start, row_end);
-            {
-                let t_setup = pt::start();
-                let mut sub = crate::lcd_gfx_ctx::LcdGfxCtx::new(&mut buf);
-                if (dps_x - 1.0).abs() > 1e-6 || (dps_y - 1.0).abs() > 1e-6 {
-                    sub.scale(dps_x, dps_y);
+        let strip_done =
+            if let (BackbufferMode::LcdCoverage, Some((row_start, row_end))) = (mode, strip_rows) {
+                let mut buf = reused_buf
+                    .take()
+                    .expect("strip path requires the retained band buffer");
+                buf.clear_rows_top_down(row_start, row_end);
+                {
+                    let t_setup = pt::start();
+                    let mut sub = crate::lcd_gfx_ctx::LcdGfxCtx::new(&mut buf);
+                    if (dps_x - 1.0).abs() > 1e-6 || (dps_y - 1.0).abs() > 1e-6 {
+                        sub.scale(dps_x, dps_y);
+                    }
+                    if over_bottom_logical != 0.0 {
+                        sub.translate(0.0, over_bottom_logical);
+                    }
+                    tm.lcd_ctx_setup_ms += pt::ms(&t_setup);
+                    let t_paint = pt::start();
+                    paint_into_sub_ctx(widget, &mut sub);
+                    tm.widget_paint_ms += pt::ms(&t_paint);
                 }
-                if over_bottom_logical != 0.0 {
-                    sub.translate(0.0, over_bottom_logical);
+                let cache = widget.backbuffer_cache_mut().unwrap();
+                {
+                    // Disjoint field borrows: `pixels` and `lcd_alpha` are distinct
+                    // Arcs, both guaranteed Some + full-size by the `strip_rows`
+                    // preconditions above.
+                    let t_mkmut = pt::start();
+                    let dst_color = Arc::make_mut(cache.pixels.as_mut().unwrap());
+                    let dst_alpha = Arc::make_mut(cache.lcd_alpha.as_mut().unwrap());
+                    tm.make_mut_ms += pt::ms(&t_mkmut);
+                    let t_copy = pt::start();
+                    buf.copy_rows_flipped_into(row_start, row_end, dst_color, dst_alpha);
+                    tm.rowcopy_ms += pt::ms(&t_copy);
                 }
-                tm.lcd_ctx_setup_ms += pt::ms(&t_setup);
-                let t_paint = pt::start();
-                paint_into_sub_ctx(widget, &mut sub);
-                tm.widget_paint_ms += pt::ms(&t_paint);
-            }
-            let cache = widget.backbuffer_cache_mut().unwrap();
-            {
-                // Disjoint field borrows: `pixels` and `lcd_alpha` are distinct
-                // Arcs, both guaranteed Some + full-size by the `strip_rows`
-                // preconditions above.
-                let t_mkmut = pt::start();
-                let dst_color = Arc::make_mut(cache.pixels.as_mut().unwrap());
-                let dst_alpha = Arc::make_mut(cache.lcd_alpha.as_mut().unwrap());
-                tm.make_mut_ms += pt::ms(&t_mkmut);
-                let t_copy = pt::start();
-                buf.copy_rows_flipped_into(row_start, row_end, dst_color, dst_alpha);
-                tm.rowcopy_ms += pt::ms(&t_copy);
-            }
-            tm.plane_update_ms = tm.make_mut_ms + tm.rowcopy_ms;
-            tm.is_strip = true;
-            tm.strip_rows = Some((row_start, row_end));
-            cache.width = w_phys;
-            cache.height = h_phys;
-            cache.dirty = false;
-            cache.theme_epoch = theme_epoch;
-            cache.typography_epoch = typography_epoch;
-            cache.async_state_epoch = async_state_epoch;
-            cache.content_version = next_content_version();
-            cache.lcd_buffer = Some(buf);
-            true
-        } else {
-            false
-        };
+                tm.plane_update_ms = tm.make_mut_ms + tm.rowcopy_ms;
+                tm.is_strip = true;
+                tm.strip_rows = Some((row_start, row_end));
+                cache.width = w_phys;
+                cache.height = h_phys;
+                cache.dirty = false;
+                cache.theme_epoch = theme_epoch;
+                cache.typography_epoch = typography_epoch;
+                cache.async_state_epoch = async_state_epoch;
+                cache.content_version = next_content_version();
+                cache.lcd_buffer = Some(buf);
+                true
+            } else {
+                false
+            };
 
         // Buffer to hand back to the cache after this raster (band path only, so
         // non-band widgets keep dropping their scratch buffer as before).

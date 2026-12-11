@@ -288,7 +288,7 @@ impl Widget for TextArea {
         // engages only when the widget planned a strip AND the framework was
         // able to reuse the retained buffer (`partial_allowed`); otherwise this
         // is a full band repaint that covers every pixel with opaque content.
-        let strip = if band && self.cache.partial_allowed {
+        let strip = if band && self.cache.partial_allowed && self.cache.partial_strip_y.is_some() {
             self.render_dirty_lines.get()
         } else {
             None
@@ -301,10 +301,11 @@ impl Widget for TextArea {
         // Vertical extent painted into the buffer: the padded inner rect,
         // expanded by the over-scan margins in band mode, then narrowed to the
         // edited line strip when doing a partial re-raster.
-        let (clip_lo, clip_hi) = match strip {
-            Some((first, last)) => {
-                snap_to_device_rows(ctx.transform(), self.dirty_strip_y(first, last))
-            }
+        // The strip's extent is the framework's: the planned rows widened to
+        // whole device rows, the ones it cleared and will copy
+        // (`BackbufferCache::partial_strip_y`).
+        let (clip_lo, clip_hi) = match strip.and(self.cache.partial_strip_y) {
+            Some(extent) => extent,
             None => self.band_clip_y(),
         };
 
@@ -601,25 +602,4 @@ impl Widget for TextArea {
     fn hit_test_global_overlay(&self, local_pos: Point) -> bool {
         crate::widgets::touch_selection::hit_test(self, local_pos)
     }
-}
-
-/// Widen the Y-up extent `(lo, hi)` to whole device pixel rows under
-/// `transform` (the buffer's scale and bottom margin). A strip repaint fills
-/// and clips to whole rows, the rows the framework clears and copies for it
-/// (`widget/paint/offscreen.rs`), so no row is left partly painted over the
-/// cleared buffer.
-fn snap_to_device_rows(
-    transform: agg_rust::trans_affine::TransAffine,
-    (lo, hi): (f64, f64),
-) -> (f64, f64) {
-    let (mut x, mut y_lo, mut y_hi) = (0.0, lo, hi);
-    transform.transform(&mut x, &mut y_lo);
-    x = 0.0;
-    transform.transform(&mut x, &mut y_hi);
-    let (mut y_lo, mut y_hi) = (y_lo.min(y_hi).floor(), y_lo.max(y_hi).ceil());
-    x = 0.0;
-    transform.inverse_transform(&mut x, &mut y_lo);
-    x = 0.0;
-    transform.inverse_transform(&mut x, &mut y_hi);
-    (y_lo.min(y_hi), y_lo.max(y_hi))
 }

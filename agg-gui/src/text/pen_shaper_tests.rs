@@ -1,0 +1,131 @@
+//! Tests for [`PenShaper`](super::pen_shaper): which fonts the unshaped fit
+//! check (`surely_fits`) trusts, and what it costs to set up. Its soundness on
+//! random lines is in `widgets/text_area/incremental_wrap_tests.rs`.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use ttf_parser::gsub::SubstitutionSubtable;
+
+use super::pen_shaper::{ascii_bound_of, ascii_can_multiply, with_pen_shaper, BOUND_SCANS};
+use super::Font;
+
+const CASCADIA: &[u8] = include_bytes!("../../../demo/assets/CascadiaCode.ttf");
+const ARIAL: &[u8] = include_bytes!("../../../demo/assets/Arial-Regular.ttf");
+const LIBERATION: &[u8] = include_bytes!("../../../demo/assets/LiberationSans-Regular.ttf");
+const ALFA_SLAB: &[u8] = include_bytes!("../../../demo/assets/Alfa_Slab.ttf");
+
+fn face(data: &[u8]) -> ttf_parser::Face<'_> {
+    ttf_parser::Face::parse(data, 0).expect("font")
+}
+
+/// The printable ASCII bytes and tab, as mapped by every font here.
+fn printable() -> [bool; 128] {
+    let mut mapped = [false; 128];
+    for (b, slot) in mapped.iter_mut().enumerate() {
+        *slot = (32..127).contains(&b);
+    }
+    mapped
+}
+
+fn has_multiple_substitution(face: &ttf_parser::Face<'_>) -> bool {
+    face.tables().gsub.is_some_and(|gsub| {
+        gsub.lookups.into_iter().any(|lookup| {
+            lookup
+                .subtables
+                .into_iter::<SubstitutionSubtable>()
+                .any(|sub| matches!(sub, SubstitutionSubtable::Multiple(_)))
+        })
+    })
+}
+
+/// Cascadia Code has a multiple substitution, but for glyphs no ASCII text
+/// reaches, and positions only marks: the code font the fit check is for.
+#[test]
+fn cascadia_is_trusted_though_it_has_a_multiple_substitution() {
+    let cascadia = face(CASCADIA);
+    assert!(has_multiple_substitution(&cascadia), "setup");
+    assert!(!ascii_can_multiply(&cascadia, &printable()));
+    let bound = ascii_bound_of(&cascadia).expect("Cascadia is trusted");
+    assert!(bound.mapped[b'a' as usize] && bound.mapped[b'~' as usize]);
+    assert!(bound.widest_em > 0.0);
+}
+
+/// A multiple substitution ASCII text can reach (Arial has one) is caught on
+/// its own, apart from the font's kerning; so are a `kern` table (Liberation
+/// Sans) and GPOS lookups beyond mark attachment (Alfa Slab, which has no
+/// `kern` table and no multiple substitution).
+#[test]
+fn fonts_that_can_widen_ascii_text_are_not_trusted() {
+    let arial = face(ARIAL);
+    assert!(ascii_can_multiply(&arial, &printable()));
+    assert!(ascii_bound_of(&arial).is_none());
+
+    let liberation = face(LIBERATION);
+    assert!(liberation.tables().kern.is_some(), "setup");
+    assert!(ascii_bound_of(&liberation).is_none());
+
+    let alfa = face(ALFA_SLAB);
+    assert!(
+        alfa.tables().kern.is_none() && !has_multiple_substitution(&alfa),
+        "setup"
+    );
+    assert!(ascii_bound_of(&alfa).is_none());
+}
+
+/// The bound is worked out once per font, at the first fit check, not at
+/// every shaper (every wrap, so every keystroke); a wrap that never checks a
+/// fit (at unbounded width) never works it out.
+#[test]
+fn the_bound_is_scanned_once_per_font_and_only_when_asked() {
+    let font = Font::from_slice(CASCADIA).expect("font");
+    let scans = || BOUND_SCANS.with(|n| n.get());
+    let before = scans();
+    with_pen_shaper(&font, 13.0, |_| ());
+    assert_eq!(scans(), before, "no fit check, no scan");
+    for size in [13.0, 13.0, 20.0] {
+        assert!(with_pen_shaper(&font, size, |s| s.surely_fits("let x = 1;", 400.0)));
+    }
+    assert_eq!(scans(), before + 1, "one scan for the font, at any size");
+}
+
+/// Setting a shaper up is per wrap, so per keystroke: with a large fallback
+/// (a CJK face, ~30k glyphs) it must not scan every glyph's advance each time.
+/// Prints the mean per call; ignored, as it times rather than asserts.
+#[test]
+#[ignore]
+fn pen_shaper_setup_timing() {
+    let Ok(cjk) = std::fs::read("C:/Windows/Fonts/msyh.ttc") else {
+        eprintln!("no CJK system font to fall back on; skipped");
+        return;
+    };
+    let fallback = Arc::new(Font::from_bytes(cjk).expect("cjk font"));
+    let font = Font::from_slice(CASCADIA)
+        .expect("font")
+        .with_fallback(fallback);
+    let reps = 200;
+    let t = Instant::now();
+    let mut fits = 0;
+    for _ in 0..reps {
+        fits += with_pen_shaper(&font, 13.0, |s| s.surely_fits("let x = 1;", 400.0)) as u32;
+    }
+    let per_call = t.elapsed().as_secs_f64() * 1000.0 / reps as f64;
+    // What every call did before the bound was cached: read every advance of
+    // the primary face and of its fallback.
+    let cjk = std::fs::read("C:/Windows/Fonts/msyh.ttc").expect("read above");
+    let t = Instant::now();
+    let mut widest = 0u16;
+    for _ in 0..reps {
+        for data in [CASCADIA, &cjk[..]] {
+            let f = face(data);
+            for g in 0..f.number_of_glyphs() {
+                widest = widest.max(f.glyph_hor_advance(ttf_parser::GlyphId(g)).unwrap_or(0));
+            }
+        }
+    }
+    let scan = t.elapsed().as_secs_f64() * 1000.0 / reps as f64;
+    eprintln!(
+        "with_pen_shaper + one fit check: {per_call:.3} ms per call ({fits} fits); \
+         the advance scan it used to run each call: {scan:.3} ms ({widest})"
+    );
+}

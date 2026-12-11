@@ -5,7 +5,7 @@
 //! from the top colours them, and a frameless area (which has no over-scan
 //! band, as Notewell's editor) recolours the rows below an edit.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -233,5 +233,76 @@ fn a_frameless_area_recolours_the_rows_below_an_edit() {
         differing(&edited, &reference),
         0,
         "the edited area paints as a fresh one of the edited text"
+    );
+}
+
+/// A rebuilt area that takes over the parked rows of the one before it
+/// (`layout_park.rs`) with the text unchanged wraps nothing, yet its scroll
+/// watch is new: a gutter beside it (Notewell's) reads the row of each source
+/// line from it, so it must be published at the first wrap all the same.
+#[test]
+fn a_rebuild_publishes_the_row_map_to_its_new_scroll_watch() {
+    let font = font();
+    let history = TextArea::new(Arc::clone(&font))
+        .with_text(doc(50))
+        .history();
+    let build = |watch: &Rc<RefCell<TextAreaScrollInfo>>| {
+        TextArea::new(Arc::clone(&font))
+            .with_font_size(13.0)
+            .with_history(history.clone())
+            .with_scroll_watch(Rc::clone(watch))
+    };
+    let mut fb = Framebuffer::new(400, 300);
+    let first_watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
+    let mut first = build(&first_watch);
+    layout_and_paint(&mut first, &mut fb);
+    let rows: Vec<usize> = (0..50).collect();
+    assert_eq!(first_watch.borrow().source_line_rows, rows, "setup");
+    drop(first);
+
+    let watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
+    let mut rebuilt = build(&watch);
+    layout_and_paint(&mut rebuilt, &mut fb);
+    assert_eq!(watch.borrow().source_line_rows, rows);
+}
+
+/// Parked layouts are kept for the few histories parked most recently
+/// (`layout_park.rs`), not for every document an app ever showed, and a
+/// history's layout goes when the history does.
+#[test]
+fn only_the_most_recently_parked_layouts_are_kept() {
+    use super::layout_park::{is_parked, parked_count, PARKED_HISTORIES};
+    let font = font();
+    let mut histories: Vec<TextAreaHistory> = (0..PARKED_HISTORIES + 1)
+        .map(|i| {
+            TextArea::new(Arc::clone(&font))
+                .with_text(doc(20 + i))
+                .history()
+        })
+        .collect();
+    let mut fb = Framebuffer::new(200, 100);
+    for history in &histories {
+        let mut area = TextArea::new(Arc::clone(&font)).with_history(history.clone());
+        layout_and_paint(&mut area, &mut fb);
+    }
+    assert!(
+        !is_parked(&histories[0]),
+        "the least recently parked is evicted"
+    );
+    assert!(histories[1..].iter().all(is_parked));
+    assert_eq!(parked_count(), PARKED_HISTORIES);
+
+    // Showing an evicted document again parks it as the most recent.
+    let mut area = TextArea::new(Arc::clone(&font)).with_history(histories[0].clone());
+    layout_and_paint(&mut area, &mut fb);
+    drop(area);
+    assert!(is_parked(&histories[0]) && !is_parked(&histories[1]));
+
+    let last = histories.pop().expect("histories");
+    drop(last);
+    assert_eq!(
+        parked_count(),
+        PARKED_HISTORIES - 1,
+        "a dropped history's layout goes"
     );
 }

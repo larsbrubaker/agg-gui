@@ -41,7 +41,8 @@ impl Lcg {
 }
 
 /// Pieces random edits insert: words, spaces, newlines, a long run with no
-/// break, and multi-byte characters.
+/// break, multi-byte characters, carriage returns, a ligature, a combining
+/// accent and a ZWJ emoji sequence.
 const PIECES: &[&str] = &[
     "a",
     " ",
@@ -53,7 +54,28 @@ const PIECES: &[&str] = &[
     "日本",
     "  indented line\n",
     "\t",
+    "\r",
+    "\r\n",
+    "->",
+    "e\u{301}",
+    "\u{1F469}\u{200D}\u{1F4BB}",
 ];
+
+/// Cascadia Code (a font the unshaped fit check trusts, so the edits run
+/// through it) with an emoji fallback.
+fn code_font() -> Arc<Font> {
+    let emoji = Arc::new(
+        Font::from_slice(include_bytes!(
+            "../../../../demo/assets/NotoEmoji-Regular.ttf"
+        ))
+        .expect("emoji font"),
+    );
+    Arc::new(
+        Font::from_slice(include_bytes!("../../../../demo/assets/CascadiaCode.ttf"))
+            .expect("font")
+            .with_fallback(emoji),
+    )
+}
 
 /// A char boundary of `text` at or below `at`.
 fn floor_boundary(text: &str, mut at: usize) -> usize {
@@ -64,8 +86,8 @@ fn floor_boundary(text: &str, mut at: usize) -> usize {
     at
 }
 
-fn check_random_edits(max_width: f64, seed: u64) {
-    let font = font();
+fn check_random_edits(font: &Arc<Font>, max_width: f64, seed: u64) {
+    let font = Arc::clone(font);
     let size = 14.0;
     let mut text = String::from(
         "fn main() {\n    let x = 1; // a comment that runs on and on past the edge\n}\n\nend",
@@ -124,10 +146,12 @@ fn check_random_edits(max_width: f64, seed: u64) {
 
 #[test]
 fn incremental_wrap_matches_a_full_wrap_after_random_edits() {
-    for seed in [1, 2, 3, 42, 1234] {
-        check_random_edits(120.0, seed);
-        check_random_edits(400.0, seed);
-        check_random_edits(f64::INFINITY, seed);
+    for font in [font(), code_font()] {
+        for seed in [1, 2, 3, 42, 1234] {
+            check_random_edits(&font, 120.0, seed);
+            check_random_edits(&font, 400.0, seed);
+            check_random_edits(&font, f64::INFINITY, seed);
+        }
     }
 }
 
@@ -231,7 +255,7 @@ fn the_unshaped_fit_never_claims_a_line_that_shaping_overflows() {
     for (font, expect_shortcut) in [(cascadia, true), (font(), false)] {
         let mut shortcuts = 0;
         crate::text::with_pen_shaper(&font, 13.0, |shaper| {
-            let mut x = Vec::new();
+            let mut run = crate::text::PenRun::default();
             for _ in 0..400 {
                 let len = 1 + rng.below(120);
                 let text: String = (0..len)
@@ -240,11 +264,11 @@ fn the_unshaped_fit_never_claims_a_line_that_shaping_overflows() {
                 let max_width = 50.0 + rng.below(900) as f64;
                 if shaper.surely_fits(&text, max_width) {
                     shortcuts += 1;
-                    shaper.pen_positions(&text, &mut x);
+                    shaper.pen_positions(&text, &mut run);
                     assert!(
-                        x[text.len()] <= max_width,
+                        run.x[text.len()] <= max_width,
                         "{text:?} is {} wide, over {max_width}",
-                        x[text.len()]
+                        run.x[text.len()]
                     );
                 }
             }
@@ -324,4 +348,36 @@ fn a_rebuild_after_a_typography_change_rewraps() {
         "setup: the wider spacing wraps differently"
     );
     assert_eq!(got, expected);
+}
+
+/// A long unbroken token breaks between glyph clusters, never inside one: a
+/// row starting inside a cluster would be measured too narrow (the cluster's
+/// advance counts at its first byte) and would split what is drawn as one
+/// thing. The token mixes Cascadia's `->` ligature, a combining accent and a
+/// ZWJ emoji sequence (from an emoji fallback).
+#[test]
+fn a_long_token_breaks_only_between_clusters() {
+    let font = code_font();
+    let token = "a->be\u{301}\u{1F469}\u{200D}\u{1F4BB}x".repeat(12);
+    let size = 13.0;
+    for width in (12..90).step_by(3).map(f64::from) {
+        let rows = wrap_text_indexed(&font, &token, size, width);
+        for row in &rows {
+            let first = token[row.start..].chars().next();
+            assert!(
+                !matches!(first, Some('\u{301}' | '\u{200D}' | '\u{1F4BB}')),
+                "at {width}: a row starts inside a cluster: {:?}",
+                row.text
+            );
+            let shaped = crate::text::measure_advance(&font, &row.text, size);
+            let one_cluster = row.text.chars().count() <= 1
+                || ["e\u{301}", "\u{1F469}\u{200D}\u{1F4BB}"].contains(&row.text.as_str());
+            assert!(
+                shaped <= width + 1e-6 || one_cluster,
+                "at {width}: {:?} is {shaped} wide",
+                row.text
+            );
+        }
+        assert_eq!(rows.last().map(|r| r.end), Some(token.len()));
+    }
 }

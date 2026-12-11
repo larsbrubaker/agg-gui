@@ -170,11 +170,21 @@ pub struct BackbufferCache {
     pub lcd_buffer: Option<crate::lcd_coverage::LcdBuffer>,
     /// Set by the framework immediately before a band widget's `paint`: `true`
     /// means the retained [`Self::lcd_buffer`] was reused unchanged (same size,
-    /// mode and styling epochs), so the widget may repaint only its dirty line
-    /// strip and leave the rest of the buffer intact. `false` forces a full
-    /// repaint (first raster, resize, re-anchor, theme flip). Transient — the
-    /// widget reads it during `paint` and must not rely on it afterwards.
+    /// mode and styling epochs) and the widget's planned strip will be copied
+    /// into the published planes, so the widget repaints only that strip
+    /// (exactly [`Self::partial_strip_y`]) and leaves the rest of the buffer
+    /// intact. `false` forces a full repaint (first raster, resize,
+    /// re-anchor, theme flip, planes that cannot be updated in place).
+    /// Transient — the widget reads it during `paint` and must not rely on it
+    /// afterwards.
     pub partial_allowed: bool,
+    /// With [`Self::partial_allowed`], the Y-up logical extent the widget must
+    /// fill and clip its strip repaint to: its planned
+    /// [`BackbufferBand::dirty_strip_y`] widened to whole device rows, the
+    /// rows the framework clears beforehand and copies afterwards. Computed
+    /// once, by the framework, so the rows cleared, painted and copied are the
+    /// same ones at any device scale. `None` otherwise.
+    pub partial_strip_y: Option<(f64, f64)>,
     /// Stamped with a globally-unique value (see [`next_content_version`]) on
     /// every raster that changes the published `pixels` / `lcd_alpha` content.
     /// It lets backends that cache GPU textures by buffer *identity* detect an
@@ -198,6 +208,7 @@ impl BackbufferCache {
             async_state_epoch: 0,
             lcd_buffer: None,
             partial_allowed: false,
+            partial_strip_y: None,
             content_version: 0,
         }
     }

@@ -440,7 +440,7 @@ impl TextArea {
         drop(st);
         // An area rebuilt on the same history takes over the wrap and
         // highlighting of the one before it (`layout_park.rs`).
-        self.adopt_parked_layout();
+        let adopted = self.adopt_parked_layout();
         let st = self.edit.borrow();
         let (update, splice) = self.wrap_cache.update(
             &self.font,
@@ -464,7 +464,7 @@ impl TextArea {
         // widen one range (a row-count change in any of them repaints to the
         // bottom, so their differing row coordinates stay covered).
         let rows_moved = match update {
-            wrap_cache::WrapUpdate::Unchanged => false,
+            wrap_cache::WrapUpdate::Unchanged => adopted,
             wrap_cache::WrapUpdate::Rebuilt => {
                 self.wrap_change = None;
                 self.wrap_rebuilt = true;

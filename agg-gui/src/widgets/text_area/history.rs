@@ -27,7 +27,7 @@
 //! widest line.
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::undo_stack::TextAreaUndoHistory;
 use super::TextArea;
@@ -52,9 +52,13 @@ pub(super) struct HistoryInner {
     pub(super) edit: Rc<RefCell<TextEditState>>,
     pub(super) undo: TextAreaUndoHistory,
     scroll: ScrollPlace,
-    /// The wrap and highlighting of the last area dropped on this handle,
-    /// for the next one built on it (`layout_park.rs`).
-    pub(super) parked: Option<super::layout_park::ParkedLayout>,
+}
+
+impl Drop for HistoryInner {
+    /// The layout parked for this history (`layout_park.rs`) goes with it.
+    fn drop(&mut self) {
+        super::layout_park::forget_dropped_histories();
+    }
 }
 
 /// A shared handle on one buffer's undo / redo history and scroll position
@@ -85,7 +89,6 @@ impl TextAreaHistory {
             edit,
             undo,
             scroll: ScrollPlace::default(),
-            parked: None,
         })))
     }
 
@@ -171,17 +174,15 @@ impl TextAreaHistory {
         Rc::ptr_eq(&self.0.borrow().edit, edit)
     }
 
-    /// Leave a dropped area's layout for the next area (`layout_park.rs`).
-    /// Skipped when the handle is borrowed (an area dropped mid-update).
-    pub(super) fn park(&self, layout: super::layout_park::ParkedLayout) {
-        if let Ok(mut inner) = self.0.try_borrow_mut() {
-            inner.parked = Some(layout);
-        }
+    /// A reference to this history that does not keep it alive, for the
+    /// parked layouts (`layout_park.rs`), which must not outlive it.
+    pub(super) fn downgrade(&self) -> Weak<RefCell<HistoryInner>> {
+        Rc::downgrade(&self.0)
     }
 
-    /// Take the parked layout, if any.
-    pub(super) fn take_parked(&self) -> Option<super::layout_park::ParkedLayout> {
-        self.0.try_borrow_mut().ok()?.parked.take()
+    /// Whether `other` refers to this history.
+    pub(super) fn is(&self, other: &Weak<RefCell<HistoryInner>>) -> bool {
+        std::ptr::eq(Rc::as_ptr(&self.0), other.as_ptr())
     }
 
     pub(super) fn inner_mut(&self) -> RefMut<'_, HistoryInner> {

@@ -64,7 +64,7 @@ pub(super) struct WrapCache {
     /// Length of the text the index holds, for the byte delta of an edit.
     text_len: usize,
     /// Pen positions of the paragraph being wrapped, reused between lines.
-    scratch: Vec<f64>,
+    scratch: crate::text::PenRun,
     /// Source lines wrapped so far (test introspection: a keystroke must
     /// wrap the lines it touched, not the file).
     #[cfg(test)]

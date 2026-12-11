@@ -5,7 +5,7 @@
 //! that file under the project's 800-line cap.
 
 use super::*;
-use crate::text::{with_pen_shaper, PenShaper};
+use crate::text::{with_pen_shaper, PenRun, PenShaper};
 
 /// A single visual line produced by [`wrap_text_indexed`].
 #[derive(Clone, Debug)]
@@ -41,7 +41,7 @@ pub(super) fn wrap_text_indexed(
     max_width: f64,
 ) -> Vec<WrappedLine> {
     let mut out: Vec<WrappedLine> = Vec::new();
-    let mut scratch = Vec::new();
+    let mut scratch = PenRun::default();
     with_pen_shaper(font, font_size, |shaper| {
         let mut para_start = 0usize;
         for para in split_keep_newlines(text) {
@@ -81,7 +81,8 @@ pub(super) fn wrap_text_indexed(
 ///
 /// Widths come from one shaping of the paragraph
 /// ([`PenShaper::pen_positions`], reused in `scratch`): the width of
-/// `para[a..b]` is the pen position at `b` minus the one at `a`. A
+/// `para[a..b]` is the pen position at `b` minus the one at `a`, for `a`
+/// and `b` between glyph clusters, where rows break. A
 /// paragraph whose whole width fits is one line; a short one is known to fit
 /// without shaping ([`PenShaper::surely_fits`]), and an unbounded width
 /// (unwrapped mode, `no_wrap.rs`) breaks only at newlines without measuring
@@ -92,14 +93,14 @@ pub(super) fn wrap_paragraph(
     hard_break: bool,
     max_width: f64,
     shaper: &mut PenShaper,
-    scratch: &mut Vec<f64>,
+    scratch: &mut PenRun,
     out: &mut Vec<WrappedLine>,
 ) {
     let first_row = out.len();
     let fits_whole =
         para.is_empty() || max_width.is_infinite() || shaper.surely_fits(para, max_width) || {
             shaper.pen_positions(para, scratch);
-            scratch[para.len()] <= max_width
+            scratch.x[para.len()] <= max_width
         };
     if fits_whole {
         // One line: the paragraph as is, trailing whitespace trimmed from the
@@ -112,9 +113,11 @@ pub(super) fn wrap_paragraph(
         });
         return;
     }
-    let x = &scratch[..];
-    // Walk the paragraph's char byte indices and fill lines up to
-    // `max_width`.
+    let run = &*scratch;
+    let x = &run.x[..];
+    // Walk the paragraph's glyph clusters and fill lines up to `max_width`
+    // (a break inside a cluster splits what is drawn as one thing, and is
+    // measured wrong, `PenShaper::pen_positions`).
     let mut cursor = 0usize; // byte offset within `para`
     while cursor < para.len() {
         // Find the longest prefix of `para[line_start..]` that
@@ -126,7 +129,7 @@ pub(super) fn wrap_paragraph(
         let mut last_word_end: Option<usize> = None;
         let mut idx = line_start;
         while idx < para.len() {
-            let next = next_char_boundary(para, idx);
+            let next = run.next_cluster(idx);
             let w = x[next] - x[line_start];
             if w > max_width && fit_end > line_start {
                 break;
@@ -146,7 +149,7 @@ pub(super) fn wrap_paragraph(
         // at `fit_end`.
         let break_at = match last_word_end {
             Some(word_end) if fit_end < para.len() => word_end,
-            _ => fit_end.max(next_char_boundary(para, line_start)),
+            _ => fit_end.max(run.next_cluster(line_start)),
         };
         out.push(WrappedLine {
             start: para_abs_start + line_start,
@@ -161,7 +164,7 @@ pub(super) fn wrap_paragraph(
             if !ch.is_whitespace() || ch == '\n' {
                 break;
             }
-            next_line_start = next_char_boundary(para, next_line_start);
+            next_line_start = run.next_cluster(next_line_start);
         }
         cursor = next_line_start;
     }
