@@ -281,6 +281,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   unrounded value until then. `scroll_rect_into_view` and the caret scroll round outward, so the
   rect or the caret's line stays wholly in view; a restored place is within half a pixel of the
   recorded one. `ScrollbarAxis::clamp_offset` settles by the same rule.
+- Moving a `TextArea`'s caret without selecting (an arrow key, Home / End, a click) no longer
+  repaints its text. The collapsed caret is drawn over the cached text, yet its position was part
+  of what invalidated that cache, so every caret move repainted all the text it had cached.
+  Creating, changing or clearing a selection still repaints, and an edit's strip repaint still
+  holds when the caret moves before the paint.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only

@@ -137,7 +137,7 @@ impl Widget for TextArea {
     /// pushed into it would paint into its cache, so with either the area
     /// follows async-state changes. Otherwise `false` while the cache
     /// signature is current: everything the cached bitmap shows is in it
-    /// (`layout` compares it: text, caret, selection, wrapping, scroll,
+    /// (`layout` compares it: text, selection, wrapping, scroll,
     /// alignment, focus, hover, size, and a stateful highlighter's
     /// `revision`) or follows the theme and typography epochs.
     fn depends_on_async_state(&self) -> bool {
@@ -242,9 +242,10 @@ impl Widget for TextArea {
 
         // The signature is the single source of truth for whether the cached
         // bitmap must re-raster: it captures every paint-affecting input (text,
-        // cursor, selection, band anchor, focus/hover, size, alignment, font
-        // size). Blink phase, the scrollbar and the border paint in
-        // `paint_overlay`; an in-band scroll only shifts the blit; and
+        // selection, band anchor, focus/hover, size, alignment, font size).
+        // The caret (its blink and, while collapsed, its position), the
+        // scrollbar and the border paint in `paint_overlay`, so a caret move
+        // rasters nothing; an in-band scroll only shifts the blit; and
         // theme / typography / async invalidation is tracked by separate epochs
         // in `paint_subtree_backbuffered`.
         //

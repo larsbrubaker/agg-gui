@@ -641,6 +641,8 @@ mod band_tests;
 #[cfg(test)]
 mod caret_api_tests;
 #[cfg(test)]
+mod caret_move_tests;
+#[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]
 mod edit_complete_tests;

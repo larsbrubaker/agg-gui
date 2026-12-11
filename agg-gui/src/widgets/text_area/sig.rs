@@ -10,9 +10,11 @@ use super::*;
 /// typing / selecting re-rasterise but an idle (blinking-only) frame just
 /// re-blits the cached pixels.
 ///
-/// Deliberately excludes cursor-blink phase, the floating scrollbar, and the
-/// border — all paint in `paint_overlay` after the cache blit, so they never
-/// force a re-raster. While the band is active it also excludes the *raw*
+/// Deliberately excludes the caret (its blink phase, and its position while
+/// collapsed), the floating scrollbar, and the border — all paint in
+/// `paint_overlay` after the cache blit, so they never force a re-raster
+/// (nothing else in the bitmap follows a collapsed caret). While the band is
+/// active it also excludes the *raw*
 /// scroll offset: the widget rasters an over-scan band anchored in content
 /// space, so plain scrolling within the band only moves the blit offset. Only
 /// the band *anchor* and its margins are tracked then, so re-anchoring (offset
@@ -25,8 +27,8 @@ use super::*;
 #[derive(Clone, PartialEq)]
 pub(super) struct TextAreaSig {
     pub(super) epoch: u64,
-    pub(super) cursor: usize,
-    pub(super) anchor: usize,
+    /// The selected byte range `(lo, hi)`; `None` while the caret is collapsed.
+    pub(super) selection: Option<(usize, usize)>,
     pub(super) focused: bool,
     pub(super) hovered: bool,
     /// The band anchor (content-space offset the backbuffer is rastered at) and
@@ -70,8 +72,8 @@ impl TextArea {
         let st = self.edit.borrow();
         TextAreaSig {
             epoch: st.epoch,
-            cursor: st.cursor,
-            anchor: st.anchor,
+            selection: (st.cursor != st.anchor)
+                .then(|| (st.cursor.min(st.anchor), st.cursor.max(st.anchor))),
             focused: self.focused,
             hovered: self.hovered,
             band_active: self.band.active,

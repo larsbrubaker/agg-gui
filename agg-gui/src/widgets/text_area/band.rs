@@ -13,6 +13,14 @@
 //! The functions here are the pure band math (kept side-effect free so they are
 //! unit-testable in isolation); the `impl TextArea` block wires them into the
 //! widget's layout / paint / `backbuffer_band` path.
+//!
+//! The collapsed caret is in no band pixel: it paints in `paint_overlay`, and
+//! the cache signature (`sig.rs`) holds the selection (`None` while
+//! collapsed), not the caret. So a caret move alone changes neither the
+//! signature nor the strip plan and rasters nothing (the published planes
+//! blit as on an idle frame), and a caret move mixed with edits leaves only
+//! the edits' lines to repaint. A selection that appears, changes or goes
+//! repaints the whole band (`caret_move_tests.rs`).
 
 use super::*;
 use crate::widget::BackbufferBand;
@@ -230,12 +238,12 @@ impl TextArea {
         let Some(prev) = self.last_sig.as_ref() else {
             return;
         };
-        let (now_no_sel, _) = {
+        let now_no_sel = {
             let st = self.edit.borrow();
-            (st.cursor == st.anchor, ())
+            st.cursor == st.anchor
         };
         let stable = now_no_sel
-            && prev.cursor == prev.anchor
+            && prev.selection.is_none()
             && prev.band_active
             && prev.band_anchor_bits == self.band.anchor.to_bits()
             && prev.band_over_top_bits == self.band.over_top.to_bits()
