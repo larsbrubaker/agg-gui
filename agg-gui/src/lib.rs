@@ -289,7 +289,7 @@ pub use widget::{
     find_widget_visible_rect, logical_root_transform, nearest_clear_spot, observe_events,
     painted_over, under_mouse_state_of, visible_root_rect, walk_painted, App, BackbufferKind,
     BackbufferSpec, BackbufferState, EventObserver, InspectorNode, InspectorOverlay, NamedTarget,
-    PaintWalk, TextSelection, UnderMouseState, Widget, WidgetAnchor, WidgetBaseEdit,
+    PaintWalk, TextRevision, TextSelection, UnderMouseState, Widget, WidgetAnchor, WidgetBaseEdit,
     WidgetBaseField, WidgetId,
 };
 pub use widget_background::{render_background, render_progress_fill};

@@ -41,7 +41,10 @@
 //! on its way to the select-all its release makes
 //! (`TextField::select_all_on_focus`), which the replacement's own
 //! `FocusGained` gives it instead. Focus that moves (a key, a press, a
-//! request) takes no selection along.
+//! request) takes no selection along. A widget whose text lives in a shared
+//! buffer (`TextArea`) is remembered by a [`TextRevision`] rather than a
+//! copy, so a keystroke in a large file copies nothing; its text is compared
+//! only when a replacement appears.
 //!
 //! Whether focus is shown (`WidgetBase::focus_visible`, a `Button`'s ring)
 //! depends on how it came: a keyboard move (Tab) shows it, a press hides it,
@@ -63,7 +66,7 @@ use crate::focus::FocusStamp;
 use crate::geometry::Point;
 use crate::widget::keyboard_scroll::FocusCause;
 use crate::widget::tree::dispatch_event;
-use crate::widget::{App, TextSelection, Widget};
+use crate::widget::{App, TextRevision, TextSelection, Widget};
 
 /// What `App` knows of the widget last sent `FocusGained` (see the module
 /// docs).
@@ -74,7 +77,7 @@ pub(super) struct ToldFocus {
     stamp: Option<FocusStamp>,
     /// Its text and selection as last seen; `None` for a widget without
     /// text.
-    selection: Option<(String, TextSelection)>,
+    selection: Option<(RememberedText, TextSelection)>,
     /// The pointer-press epoch current when focus moved to it (any
     /// [`FocusCause::Moved`]) while a button was held: the press that
     /// focused it. Cleared when that press ends (its release) and when the
@@ -82,6 +85,32 @@ pub(super) struct ToldFocus {
     /// leaves the epoch alone), so a key held later is never taken for it.
     /// `None` when focus came with no button held.
     focusing_press: Option<u64>,
+}
+
+/// The told widget's text as last seen: copied, or, for a widget that hands
+/// out a [`TextRevision`], that revision, so remembering it after every
+/// keystroke copies nothing (see [`Widget::text_input_revision`]).
+enum RememberedText {
+    Copied(String),
+    Revision(TextRevision),
+}
+
+impl RememberedText {
+    /// `widget`'s text as it is now.
+    fn of(widget: &dyn Widget) -> Option<Self> {
+        match widget.text_input_revision() {
+            Some(revision) => Some(Self::Revision(revision)),
+            None => widget.text_input_value().map(Self::Copied),
+        }
+    }
+
+    /// Whether `widget` shows this text.
+    fn is_shown_by(&self, widget: &dyn Widget) -> bool {
+        match self {
+            Self::Copied(text) => widget.text_input_value().as_deref() == Some(text.as_str()),
+            Self::Revision(revision) => revision.same_text_as(widget),
+        }
+    }
 }
 
 impl App {
@@ -135,7 +164,7 @@ impl App {
             dispatch_event(&mut self.root, new, &Event::FocusGained, Point::ORIGIN);
             if let (FocusCause::Replaced, Some((text, selection))) = (cause, carried) {
                 if let Some(widget) = widget_at_path(&mut self.root, new) {
-                    if widget.text_input_value().as_deref() == Some(text.as_str()) {
+                    if text.is_shown_by(&*widget) {
                         widget.set_text_selection(selection);
                     }
                 }
@@ -185,7 +214,7 @@ impl App {
             return;
         };
         self.told.selection = widget_at_path_ref(self.root.as_ref(), path)
-            .and_then(|w| Some((w.text_input_value()?, w.text_selection()?)));
+            .and_then(|w| Some((RememberedText::of(w)?, w.text_selection()?)));
     }
 
     /// Whether the widget at the focus path is the one last sent

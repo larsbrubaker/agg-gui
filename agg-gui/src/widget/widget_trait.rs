@@ -484,6 +484,14 @@ pub trait Widget {
         None
     }
 
+    /// A cheap stand-in for [`text_input_value`](Self::text_input_value)
+    /// that `App` remembers after each input event instead of copying the
+    /// text (see [`TextRevision`](super::TextRevision)). Default `None`: the
+    /// text is copied. `TextArea` overrides it.
+    fn text_input_revision(&self) -> Option<super::TextRevision> {
+        None
+    }
+
     /// The committed text before the caret (before the selection, and
     /// before any input-method composition, which is not part of the text),
     /// if this widget is text-bearing: what the on-screen keyboard's

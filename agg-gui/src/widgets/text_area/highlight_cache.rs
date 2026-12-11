@@ -58,7 +58,7 @@ pub(crate) struct LineIndex {
 
 /// Length of the common prefix of `a` and `b` in bytes, compared a block at a
 /// time so a large unchanged text costs a few `memcmp`s.
-fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     const BLOCK: usize = 64;
     let max = a.len().min(b.len());
     let mut i = 0;
@@ -72,7 +72,7 @@ fn common_prefix(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// Length of the common suffix of `a` and `b`, at most `max` bytes.
-fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
+pub(super) fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
     const BLOCK: usize = 64;
     let (la, lb) = (a.len(), b.len());
     let mut n = 0;

@@ -75,6 +75,7 @@ mod focus_follows_rebuilt_list;
 mod focus_follows_replacement;
 mod focus_replaced_subtree;
 mod focus_replacement_keeps_selection;
+mod focus_replacement_text_revision;
 mod framebuffer_size;
 mod horizontal_wheel_routing;
 mod hover_cursor_tests;

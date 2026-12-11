@@ -22,8 +22,10 @@ use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
 
+mod text_revision;
 mod widget_trait;
 
+pub use text_revision::TextRevision;
 pub use widget_trait::{CaretWord, TextSelection, Widget};
 
 mod app;

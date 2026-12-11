@@ -4,7 +4,7 @@
 //! gets both back when it builds a new area on the same handle.
 //!
 //! The handle owns the [`TextEditState`] its steps restore into: an undo step
-//! (`undo_stack.rs`) holds text snapshots of one buffer, so a history only
+//! (`undo_stack.rs`) holds the edits made to one buffer, so a history only
 //! makes sense with the buffer it was recorded on. [`TextArea::with_history`]
 //! therefore binds the area to the handle's state, and
 //! [`TextArea::with_edit_state`] keeps the handle only while it is given that
@@ -13,8 +13,8 @@
 //! [`TextArea::with_text`] goes into the handle's buffer, before or after.
 //!
 //! The history lives beside the edit state rather than inside it because
-//! `TextEditState` is `Clone`, and cloning it must stay cheap (the snapshots
-//! would be copied with it).
+//! `TextEditState` is `Clone`, and cloning it must stay cheap (the steps and
+//! the history's copy of the text would be copied with it).
 //!
 //! Scrolling: the area records where it is scrolled to as a place in the
 //! text, not in pixels: the source byte where its first visible row starts,
@@ -107,13 +107,16 @@ impl TextAreaHistory {
         self
     }
 
-    /// Keep at most `bytes` of text snapshots, dropping the oldest steps past
-    /// it (the newest step is always kept).
+    /// Keep at most `bytes` of edited text in the steps, dropping the
+    /// furthest redo steps and then the oldest undo steps past it, never
+    /// below [`MIN_UNDO_STEPS`](super::MIN_UNDO_STEPS).
     pub fn set_byte_budget(&self, bytes: usize) {
         self.0.borrow_mut().undo.set_byte_budget(bytes);
     }
 
-    /// Bytes of text the steps hold now, each shared snapshot counted once.
+    /// Bytes of edited text (removed and inserted) the steps hold now. The
+    /// one copy of the text the history compares outside changes against is
+    /// not counted.
     pub fn memory_bytes(&self) -> usize {
         self.0.borrow().undo.memory_bytes()
     }

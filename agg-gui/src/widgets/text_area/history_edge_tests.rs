@@ -237,36 +237,51 @@ fn typed(history: &TextAreaHistory, steps: usize) -> TextArea {
     ta
 }
 
+/// An area on `history` with `steps` pastes of `bytes` bytes each at its
+/// end, each paste a step holding its `bytes`.
+fn pasted(history: &TextAreaHistory, steps: usize, bytes: usize) -> TextArea {
+    let mut ta = area_on(history);
+    ta.set_cursor_to_end();
+    for _ in 0..steps {
+        commit(&mut ta, &"p".repeat(bytes));
+    }
+    ta
+}
+
 #[test]
 fn the_budget_keeps_at_least_the_step_floor() {
     let history = TextAreaHistory::new(state(&"z".repeat(5000))).with_byte_budget(100);
-    let _ta = typed(&history, MIN_UNDO_STEPS + 5);
+    let _ta = pasted(&history, MIN_UNDO_STEPS + 5, 50);
     assert_eq!(history.step_count(), MIN_UNDO_STEPS);
 }
 
 #[test]
 fn the_budget_drops_the_oldest_steps_past_the_floor() {
     let history = TextAreaHistory::new(state(&"z".repeat(1000))).with_byte_budget(20_000);
-    let mut ta = typed(&history, 40);
+    let mut ta = pasted(&history, 40, 1000);
     let steps = history.step_count();
     assert!(steps > MIN_UNDO_STEPS && steps < 40, "{steps} steps kept");
     assert!(history.memory_bytes() <= 20_000);
     for _ in 0..steps {
         ta.undo();
     }
-    assert_eq!(ta.text().len(), 1040 - steps, "the newest steps were kept");
+    assert_eq!(
+        ta.text().len(),
+        41_000 - steps * 1000,
+        "the newest steps were kept"
+    );
     assert!(!ta.can_undo());
 }
 
 #[test]
 fn a_smaller_budget_drops_redo_steps_before_undo_steps() {
     let history = TextAreaHistory::new(state(&"z".repeat(1000))).with_byte_budget(usize::MAX);
-    let mut ta = typed(&history, 30);
+    let mut ta = pasted(&history, 30, 1000);
     for _ in 0..5 {
         ta.undo();
     }
     assert_eq!((history.step_count(), history.redo_step_count()), (25, 5));
-    let undo_only = 26 * 1030;
+    let undo_only = 25 * 1000;
     history.set_byte_budget(undo_only + 1000);
     assert_eq!(history.step_count(), 25, "the undo steps are kept");
     assert!(
@@ -276,7 +291,18 @@ fn a_smaller_budget_drops_redo_steps_before_undo_steps() {
     assert!(history.memory_bytes() <= undo_only + 1000);
     // What is left still redoes in order.
     ta.redo();
-    assert_eq!(ta.text().len(), 1026);
+    assert_eq!(ta.text().len(), 27_000);
+}
+
+#[test]
+fn typing_into_a_text_bigger_than_the_budget_keeps_every_step() {
+    let history = TextAreaHistory::new(state(&"z".repeat(5000))).with_byte_budget(100);
+    let _ta = typed(&history, MIN_UNDO_STEPS + 5);
+    assert_eq!(
+        history.step_count(),
+        MIN_UNDO_STEPS + 5,
+        "a typed step costs its byte, not the text"
+    );
 }
 
 #[test]

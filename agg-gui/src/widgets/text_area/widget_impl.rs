@@ -61,6 +61,14 @@ impl Widget for TextArea {
         Some(self.committed_text())
     }
 
+    /// The shared buffer at its epoch, while no composition is shown in it
+    /// (the committed text is then the buffer's whole text).
+    fn text_input_revision(&self) -> Option<crate::widget::TextRevision> {
+        self.composition
+            .is_none()
+            .then(|| crate::widget::TextRevision::new(Rc::clone(&self.edit)))
+    }
+
     fn text_before_caret(&self) -> Option<String> {
         self.text_up_to_caret()
     }

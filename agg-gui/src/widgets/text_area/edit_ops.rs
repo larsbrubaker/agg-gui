@@ -4,7 +4,8 @@
 //! These are the low-level funnels the widget's key/mouse handlers call:
 //! `insert_str`/`delete` mutate the buffer (`replace_before_caret_now`, the
 //! on-screen keyboard's word replacement, through `insert_str`) (and fire `on_change` — see
-//! `callbacks.rs` — and record an undo step each — see `undo.rs`; typed
+//! `callbacks.rs` — and record an undo step each, handing the history the
+//! edits they made — see `undo.rs` and `text_edit.rs`; typed
 //! characters and single Backspaces / Deletes extend the step of their run,
 //! see `undo_group.rs`), while `move_cursor_to`/`move_char`/`move_line` reposition
 //! the caret without touching the text, ending any such run. They are `pub(super)` so the sibling
@@ -12,6 +13,7 @@
 //! funnel returns without a change while the area is read-only
 //! (`read_only.rs`), whatever path reached it.
 
+use super::text_edit::{replace_recorded, Edit};
 use super::undo_group::EditKind;
 use super::*;
 
@@ -47,12 +49,12 @@ impl TextArea {
         // Make sure we slice at grapheme boundaries.
         let lo = lo.min(st.text.len());
         let hi = hi.min(st.text.len());
-        st.text.replace_range(lo..hi, s);
+        let edit = replace_recorded(&mut st.text, lo..hi, s);
         st.cursor = lo + s.len();
         st.anchor = st.cursor;
         st.note_text_change();
         drop(st);
-        self.record_edit_as(kind);
+        self.record_edits_as(kind, vec![edit]);
         self.mark_dirty();
         self.notify_change();
     }
@@ -74,24 +76,25 @@ impl TextArea {
             (false, 1) => EditKind::DeleteForward,
             _ => EditKind::Other,
         };
+        let mut edits = Vec::new();
         if lo != hi {
-            st.text.replace_range(lo..hi, "");
+            edits.push(replace_recorded(&mut st.text, lo..hi, ""));
             st.cursor = lo;
             st.anchor = lo;
         } else if dir < 0 && st.cursor > 0 {
             let cur = st.cursor;
             let prev = prev_char_boundary(&st.text, cur);
-            st.text.replace_range(prev..cur, "");
+            edits.push(replace_recorded(&mut st.text, prev..cur, ""));
             st.cursor = prev;
             st.anchor = prev;
         } else if dir > 0 && st.cursor < st.text.len() {
             let cur = st.cursor;
             let next = next_char_boundary(&st.text, cur);
-            st.text.replace_range(cur..next, "");
+            edits.push(replace_recorded(&mut st.text, cur..next, ""));
         }
         st.note_text_change();
         drop(st);
-        self.record_edit_as(kind);
+        self.record_edits_as(kind, edits);
         self.mark_dirty();
         self.notify_change();
     }
@@ -123,24 +126,25 @@ impl TextArea {
         self.begin_undoable_edit();
         let mut st = self.edit.borrow_mut();
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+        let mut edits = Vec::new();
         if lo != hi {
-            st.text.replace_range(lo..hi, "");
+            edits.push(replace_recorded(&mut st.text, lo..hi, ""));
             st.cursor = lo;
             st.anchor = lo;
         } else if dir < 0 && st.cursor > 0 {
             let cur = st.cursor;
             let prev = prev_word_boundary(&st.text, cur);
-            st.text.replace_range(prev..cur, "");
+            edits.push(replace_recorded(&mut st.text, prev..cur, ""));
             st.cursor = prev;
             st.anchor = prev;
         } else if dir > 0 && st.cursor < st.text.len() {
             let cur = st.cursor;
             let next = next_word_boundary(&st.text, cur);
-            st.text.replace_range(cur..next, "");
+            edits.push(replace_recorded(&mut st.text, cur..next, ""));
         }
         st.note_text_change();
         drop(st);
-        self.record_edit();
+        self.record_edits_as(EditKind::Other, edits);
         self.mark_dirty();
         self.notify_change();
     }
@@ -214,9 +218,11 @@ impl TextArea {
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
         let starts = touched_line_starts(&st.text, lo, hi);
         // Insert descending so earlier line-start offsets stay valid.
-        for &s in starts.iter().rev() {
-            st.text.insert_str(s, INDENT);
-        }
+        let edits: Vec<Edit> = starts
+            .iter()
+            .rev()
+            .map(|&s| replace_recorded(&mut st.text, s..s, INDENT))
+            .collect();
         // Shift an endpoint right by one indent for every inserted line start
         // strictly before it.
         let shift =
@@ -225,7 +231,7 @@ impl TextArea {
         st.anchor = shift(st.anchor);
         st.note_text_change();
         drop(st);
-        self.record_edit();
+        self.record_edits_as(EditKind::Other, edits);
         self.mark_dirty();
         self.notify_change();
     }
@@ -258,9 +264,10 @@ impl TextArea {
             })
             .collect();
         // Remove descending so earlier offsets stay valid.
+        let mut edits = Vec::new();
         for &(s, r) in removals.iter().rev() {
             if r > 0 {
-                st.text.replace_range(s..s + r, "");
+                edits.push(replace_recorded(&mut st.text, s..s + r, ""));
             }
         }
         // Map an original offset to its post-removal position.
@@ -283,7 +290,7 @@ impl TextArea {
         st.anchor = adjust(st.anchor);
         st.note_text_change();
         drop(st);
-        self.record_edit();
+        self.record_edits_as(EditKind::Other, edits);
         self.mark_dirty();
         self.notify_change();
     }

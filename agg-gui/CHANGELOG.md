@@ -10,6 +10,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `Widget::text_input_revision()` (default `None`) and `TextRevision`: a cheap stand-in for a text
+  widget's committed text, the shared `TextEditState` and its content epoch. `App` remembers the
+  focused widget's text after every key, text input, press, release and drag (so a rebuilt widget
+  showing the same text keeps the caret and selection); it now remembers a revision where the widget
+  gives one instead of copying the text, which cost a copy of the whole buffer per keystroke in a
+  large file. `TextArea` gives one while no input-method composition is shown. A custom widget on a
+  shared buffer can return `TextRevision::new(buffer)`.
+
 - `claim_web_key(key)` / `release_web_key` / `is_web_key_claimed`: claim a key pressed without
   Ctrl/Cmd (with or without Shift, never with Alt) from the browser, so the web keyboard bridge
   `preventDefault()`s it after forwarding it to the app. For F-keys an app binds itself, such as
@@ -127,6 +135,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   area's next layout, they count newlines instead.
 
 ### Changed
+
+- `TextArea`'s undo history records edits, not copies of the text: a step holds where it edited,
+  the text it removed and the text it inserted, and the caret before and after, so typing into a
+  100 MB file costs a few bytes per step where it cost a copy of the file (17–35 ms per keystroke, and
+  about 1.2 GB over 50 keystrokes). Undo takes the edits back, redo reapplies them; a group of edits (an indent, a
+  typed word) is one step. A change written from outside the area is found by comparing the text
+  once by common prefix and suffix and recorded as one replacement. The byte budget
+  (`TextAreaHistory::set_byte_budget`, `DEFAULT_UNDO_BYTE_BUDGET`) and `memory_bytes()` now count
+  the edited text the steps hold, so typing never reaches the budget and only large pastes and
+  replacements are dropped past it (never below `MIN_UNDO_STEPS`). The history still keeps one copy
+  of the text, to compare outside changes against; it is not counted.
+
+- A focused text widget rebuilt by the app no longer gets the old one's selection when the buffer's
+  content epoch moved after the last input event and before the rebuild (the remembered text is
+  then unknown; see `TextRevision`), even if the write left the text the same. Rebuilds after the
+  widget's own input are unaffected.
 
 - `TextArea` stays fast on large files. A keystroke re-wraps only the source lines it touched
   (the area keeps a line index of the text and splices the new rows in), where it re-wrapped the

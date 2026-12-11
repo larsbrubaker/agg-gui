@@ -2,33 +2,48 @@
 //! handle (`history.rs`): what one step holds, how an edit made outside the
 //! area becomes a step, and how much memory the steps may keep.
 //!
-//! A step pairs the text, caret and selection before and after one change.
-//! Texts are shared `Rc<str>` snapshots: the state one step leaves is the
-//! state the next one starts from, so neighbouring steps hold one copy
-//! between them, and undo or redo moves the baseline onto the snapshot it
-//! restored rather than copying the buffer again. A history of `n` steps
-//! over a text of `len` bytes keeps about `(n + 1) * len` bytes.
+//! A step holds the edits it made ([`Edit`]: where, the text taken out, the
+//! text put in), applied in order to redo and taken back in reverse order to
+//! undo, and the caret and selection before and after it. A step therefore
+//! costs the bytes it changed, not a copy of the text: typing into a 100 MB
+//! file adds a few bytes per keystroke. Several edits made as one (an indent
+//! of many lines) are one step; a change made outside the area is found by
+//! comparing the text once with the [`Baseline`] (the text, caret and epoch
+//! the last step left, `undo_baseline.rs`) by common prefix and suffix, and
+//! recorded as the one replacement of the middle, which is the whole text
+//! when nothing is shared (a snapshot, in effect, for that step only).
 //!
-//! Two limits bound that: at most [`MAX_UNDO_STEPS`] steps, and a byte
-//! budget ([`DEFAULT_UNDO_BYTE_BUDGET`] unless set). Past the budget the
-//! steps furthest from the text shown go first: redo steps from the far end
-//! of the redo stack, then the oldest undo steps, but never below
-//! [`MIN_UNDO_STEPS`], so a few edits to a text bigger than the budget can
-//! still be undone (a 5 MB file then keeps about 55 MB).
+//! Text the program sets without a step (`set_text`) still leaves the steps
+//! below it undoable: undo jumps back to where
+//! the step below left the text. The history keeps that jump as a `gap`, the
+//! edits from where the newest step left the text to the baseline, and a new
+//! step keeps the gap it starts from as its `lead`. Undo takes the gap back
+//! before the step; redo puts the text where the step below left it, then
+//! applies the step's lead and edits. After an undo the baseline is the
+//! undone step's `before`, so the gap is then counted from there
+//! (`gap_from_redo`).
+//!
+//! Two limits bound the memory: at most [`MAX_UNDO_STEPS`] steps, and a byte
+//! budget ([`DEFAULT_UNDO_BYTE_BUDGET`] unless set) on the text the steps
+//! hold. Past the budget the steps furthest from the text shown go first:
+//! redo steps from the far end of the redo stack, then the oldest undo
+//! steps, but never below [`MIN_UNDO_STEPS`], so a few large changes (a
+//! Replace All in a file bigger than the budget) can still be undone. The
+//! baseline's copy of the text is not counted: there is one, whatever the
+//! steps.
 //!
 //! Edits in one run (typing a word, a Backspace run; see `undo_group.rs`)
-//! share a step: a keystroke that extends the run replaces the newest step's
-//! `after` snapshot instead of pushing a step, so typing keeps one snapshot
-//! per step, not one per keystroke. While a run is open the newest step's
-//! `after` is the baseline; every path that moves the baseline any other way
-//! (accept, an outside change, undo, redo, clear) ends the run.
+//! share a step: a keystroke that extends the run joins the newest step's
+//! edits (growing its last edit when they touch) instead of pushing a step.
+//! While a run is open the newest step's `after` is the baseline; every path
+//! that moves the baseline any other way (accept, an outside change, undo,
+//! redo, clear) ends the run.
 //!
 //! The TextArea-facing half (the edit funnels, `undo`, `redo`, baselines)
 //! lives in `undo.rs`.
 
-use std::collections::HashSet;
-use std::rc::Rc;
-
+use super::text_edit::{diff, Edit};
+use super::undo_baseline::Baseline;
 use super::undo_group::{EditKind, OpenGroup};
 use crate::widgets::text_field_core::TextEditState;
 
@@ -39,44 +54,78 @@ pub const MAX_UNDO_STEPS: usize = 200;
 /// made).
 pub const MIN_UNDO_STEPS: usize = 10;
 
-/// The bytes of text snapshots a history keeps before it drops its oldest
-/// steps, unless [`TextAreaHistory::set_byte_budget`](super::TextAreaHistory::set_byte_budget)
-/// says otherwise: 200 steps of a 40 KB file; a bigger file keeps
-/// [`MIN_UNDO_STEPS`].
+/// The bytes of edited text the steps keep before the history drops its
+/// oldest steps, unless [`TextAreaHistory::set_byte_budget`](super::TextAreaHistory::set_byte_budget)
+/// says otherwise. Typing costs a few bytes a step, so the budget binds only
+/// for large pastes and replacements; [`MIN_UNDO_STEPS`] of those are kept
+/// whatever their size.
 pub const DEFAULT_UNDO_BYTE_BUDGET: usize = 8 * 1024 * 1024;
 
-/// The text, caret and selection one undo step restores.
-#[derive(Clone)]
-struct Snapshot {
-    text: Rc<str>,
+/// A caret and selection anchor, as one step restores them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Caret {
     cursor: usize,
     anchor: usize,
 }
 
-impl Snapshot {
-    fn restore_into(&self, st: &mut TextEditState) {
-        st.text = self.text.to_string();
+impl Caret {
+    fn of(st: &TextEditState) -> Self {
+        Self {
+            cursor: st.cursor,
+            anchor: st.anchor,
+        }
+    }
+
+    fn restore_into(self, st: &mut TextEditState) {
         st.cursor = self.cursor.min(st.text.len());
         st.anchor = self.anchor.min(st.text.len());
-        st.note_text_change();
     }
 }
 
 /// One undo step.
 struct Step {
-    before: Snapshot,
-    after: Snapshot,
+    /// The edits from where the step below left the text to where this one
+    /// started: text set without a step in between (see the module header).
+    lead: Vec<Edit>,
+    /// The step's own edits, in the order they were made.
+    edits: Vec<Edit>,
+    before: Caret,
+    after: Caret,
+}
+
+impl Step {
+    /// Bytes of text the step holds.
+    fn bytes(&self) -> usize {
+        edit_bytes(&self.lead) + edit_bytes(&self.edits)
+    }
+}
+
+fn edit_bytes(edits: &[Edit]) -> usize {
+    edits.iter().map(Edit::bytes).sum()
+}
+
+/// Which way an edit is run over the text.
+#[derive(Clone, Copy)]
+enum Way {
+    Apply,
+    Revert,
 }
 
 /// The undo history of one buffer (C#'s `TextEditUndoHistory`).
 pub(super) struct TextAreaUndoHistory {
     undo: Vec<Step>,
     redo: Vec<Step>,
-    /// The state the last step (or undo, redo, reset) left.
-    last_recorded: Snapshot,
-    /// The content epoch at `last_recorded`; a different live epoch means
-    /// someone changed the text through the shared handle since.
-    last_epoch: u64,
+    /// The state the last step (or undo, redo, reset) left, and the content
+    /// epoch then; a different live epoch means someone changed the text
+    /// through the shared handle since.
+    baseline: Baseline,
+    /// The edits from where the newest undo step left the text (or, with
+    /// `gap_from_redo`, from where the newest redo step starts) to the
+    /// baseline's text: text set without a step (see the module header).
+    gap: Vec<Edit>,
+    /// The gap starts at the newest redo step's `before` (after an undo)
+    /// rather than at the newest undo step's `after`.
+    gap_from_redo: bool,
     byte_budget: usize,
     /// The run the newest step belongs to, while the next edit may extend
     /// it (`undo_group.rs`).
@@ -88,42 +137,36 @@ impl TextAreaUndoHistory {
         Self {
             undo: Vec::new(),
             redo: Vec::new(),
-            last_recorded: Snapshot {
-                text: Rc::from(st.text.as_str()),
-                cursor: st.cursor,
-                anchor: st.anchor,
-            },
-            last_epoch: st.epoch,
+            baseline: Baseline::new(st),
+            gap: Vec::new(),
+            gap_from_redo: false,
             byte_budget: DEFAULT_UNDO_BYTE_BUDGET,
             open_group: None,
-        }
-    }
-
-    /// `st` as a snapshot, sharing the baseline's text when it is the same.
-    fn snapshot(&self, st: &TextEditState) -> Snapshot {
-        let text = if *self.last_recorded.text == *st.text {
-            Rc::clone(&self.last_recorded.text)
-        } else {
-            Rc::from(st.text.as_str())
-        };
-        Snapshot {
-            text,
-            cursor: st.cursor,
-            anchor: st.anchor,
         }
     }
 
     /// Whether the buffer holds text changed outside the area that is not a
     /// step yet.
     fn outside_change_pending(&self, st: &TextEditState) -> bool {
-        st.epoch != self.last_epoch && *self.last_recorded.text != *st.text
+        st.epoch != self.baseline.epoch && !self.baseline.text_is(&st.text)
     }
 
-    /// Make `st` where the next step starts, without a step.
+    /// Make `st` where the next step starts, without a step. Text other than
+    /// the baseline's becomes part of the gap, so undo still reaches the
+    /// steps below it.
     pub(super) fn accept(&mut self, st: &TextEditState) {
         self.open_group = None;
-        self.last_recorded = self.snapshot(st);
-        self.last_epoch = st.epoch;
+        if self.baseline.text_is(&st.text) {
+            self.baseline.take_caret(st);
+            return;
+        }
+        if !(self.undo.is_empty() && self.redo.is_empty()) {
+            if let Some(edit) = diff(&self.baseline.text(), &st.text) {
+                self.gap.push(edit);
+            }
+        }
+        self.baseline.reset(st);
+        self.enforce_limits();
     }
 
     /// End the open run: the next edit is a new step.
@@ -135,44 +178,84 @@ impl TextAreaUndoHistory {
     /// last step left them: a caret move or selection change the area did
     /// not announce (a program setting the caret) still starts a new step.
     pub(super) fn break_group_if_caret_moved(&mut self, st: &TextEditState) {
-        if st.cursor != self.last_recorded.cursor || st.anchor != self.last_recorded.anchor {
+        if st.cursor != self.baseline.cursor || st.anchor != self.baseline.anchor {
             self.open_group = None;
         }
     }
 
-    /// Record the state now as a step from the baseline, or, when the text
-    /// is unchanged, only move the baseline's caret and selection. An edit
-    /// of `kind` that extends the open run (`undo_group.rs`) becomes part of
-    /// the newest step instead: its `after` is replaced, no step is added.
+    /// Record the state now as a step from the baseline, found by comparing
+    /// the two texts, or, when the text is unchanged, only move the
+    /// baseline's caret and selection. For edits nobody described (a key
+    /// chord's intercept); the funnels say what they did with
+    /// [`record_edits`](Self::record_edits).
     pub(super) fn record(&mut self, st: &TextEditState, kind: EditKind) {
-        let now = self.snapshot(st);
-        let mut merged = false;
-        if !Rc::ptr_eq(&now.text, &self.last_recorded.text) {
-            let at = crate::clock::now();
-            let extended = self.open_group.and_then(|g| g.extend(kind, at));
-            match (extended, self.undo.last_mut()) {
-                (Some(group), Some(step)) if self.redo.is_empty() => {
-                    step.after = now.clone();
-                    self.open_group = Some(group);
-                    merged = true;
+        if self.baseline.text_is(&st.text) {
+            self.baseline.take_caret(st);
+            return;
+        }
+        let edits = diff(&self.baseline.text(), &st.text).into_iter().collect();
+        self.record_edits(st, kind, edits);
+    }
+
+    /// Record `edits`, which turned the baseline's text into `st`'s, as a
+    /// step, or, when they changed nothing, only move the baseline's caret
+    /// and selection. An edit of `kind` that extends the open run
+    /// (`undo_group.rs`) joins the newest step instead of adding one.
+    pub(super) fn record_edits(&mut self, st: &TextEditState, kind: EditKind, edits: Vec<Edit>) {
+        let edits: Vec<Edit> = edits.into_iter().filter(|e| !e.is_noop()).collect();
+        if edits.is_empty() {
+            self.baseline.take_caret(st);
+            return;
+        }
+        let before = Caret {
+            cursor: self.baseline.cursor,
+            anchor: self.baseline.anchor,
+        };
+        self.baseline.follow_applied(&edits, st);
+        let at = crate::clock::now();
+        let extended = self.open_group.and_then(|g| g.extend(kind, at));
+        let can_merge = self.redo.is_empty() && self.gap.is_empty();
+        match (extended, self.undo.last_mut()) {
+            (Some(group), Some(step)) if can_merge => {
+                for edit in edits {
+                    let absorbed = step.edits.last_mut().is_some_and(|last| last.absorb(&edit));
+                    if !absorbed {
+                        step.edits.push(edit);
+                    }
                 }
-                _ => {
-                    let before = self.last_recorded.clone();
-                    self.push(Step {
-                        before,
-                        after: now.clone(),
-                    });
-                    self.open_group = OpenGroup::start(kind, at);
-                }
+                step.after = Caret::of(st);
+                self.open_group = Some(group);
+                // The step's text grew or shrank in place: re-check the
+                // budget (a new step is checked as it is pushed).
+                self.enforce_limits();
+            }
+            _ => {
+                let lead = self.take_lead();
+                self.redo.clear();
+                self.undo.push(Step {
+                    lead,
+                    edits,
+                    before,
+                    after: Caret::of(st),
+                });
+                self.open_group = OpenGroup::start(kind, at);
+                self.enforce_limits();
             }
         }
-        self.last_recorded = now;
-        self.last_epoch = st.epoch;
-        if merged {
-            // The step's text grew or shrank in place: re-check the budget
-            // (a new step was checked as it was pushed).
-            self.enforce_limits();
+    }
+
+    /// The gap as the lead of a step pushed now, which starts at the newest
+    /// undo step's `after`.
+    fn take_lead(&mut self) -> Vec<Edit> {
+        let gap = std::mem::take(&mut self.gap);
+        if std::mem::take(&mut self.gap_from_redo) {
+            if let Some(top) = self.redo.last_mut() {
+                let mut lead = std::mem::take(&mut top.lead);
+                lead.extend(gap);
+                return lead;
+            }
         }
+        gap
     }
 
     /// Bring the history up to the buffer before an edit, undo or redo: text
@@ -181,14 +264,14 @@ impl TextAreaUndoHistory {
     /// step of its own, so undo takes it back as one and redo cannot
     /// overwrite it.
     pub(super) fn catch_up(&mut self, st: &TextEditState) {
-        if st.epoch == self.last_epoch {
+        if st.epoch == self.baseline.epoch {
             return;
         }
-        if self.outside_change_pending(st) {
-            self.open_group = None;
-            self.record(st, EditKind::Other);
+        self.open_group = None;
+        if self.baseline.text_is(&st.text) {
+            self.baseline.take_caret(st);
         } else {
-            self.accept(st);
+            self.record(st, EditKind::Other);
         }
     }
 
@@ -198,9 +281,16 @@ impl TextAreaUndoHistory {
             return false;
         };
         self.open_group = None;
-        step.before.restore_into(st);
-        self.last_recorded = step.before.clone();
-        self.last_epoch = st.epoch;
+        let mut ops: Vec<(&Edit, Way)> = self.gap.iter().rev().map(|e| (e, Way::Revert)).collect();
+        if self.gap_from_redo {
+            if let Some(top) = self.redo.last() {
+                ops.extend(top.lead.iter().rev().map(|e| (e, Way::Revert)));
+            }
+        }
+        ops.extend(step.edits.iter().rev().map(|e| (e, Way::Revert)));
+        run(st, &mut self.baseline, &ops, step.before);
+        self.gap.clear();
+        self.gap_from_redo = true;
         self.redo.push(step);
         true
     }
@@ -211,9 +301,14 @@ impl TextAreaUndoHistory {
             return false;
         };
         self.open_group = None;
-        step.after.restore_into(st);
-        self.last_recorded = step.after.clone();
-        self.last_epoch = st.epoch;
+        let mut ops: Vec<(&Edit, Way)> = self.gap.iter().rev().map(|e| (e, Way::Revert)).collect();
+        if !self.gap_from_redo {
+            ops.extend(step.lead.iter().map(|e| (e, Way::Apply)));
+        }
+        ops.extend(step.edits.iter().map(|e| (e, Way::Apply)));
+        run(st, &mut self.baseline, &ops, step.after);
+        self.gap.clear();
+        self.gap_from_redo = false;
         self.undo.push(step);
         true
     }
@@ -222,7 +317,10 @@ impl TextAreaUndoHistory {
     pub(super) fn clear(&mut self, st: &TextEditState) {
         self.undo.clear();
         self.redo.clear();
-        self.accept(st);
+        self.gap.clear();
+        self.gap_from_redo = false;
+        self.open_group = None;
+        self.baseline.reset(st);
     }
 
     /// Whether undo has a step to take back, counting an outside change
@@ -248,7 +346,7 @@ impl TextAreaUndoHistory {
     /// Whether `text` differs from where the next step starts: a change not
     /// yet a step (judged on the committed text while a composition shows).
     pub(super) fn differs_from_baseline(&self, text: &str) -> bool {
-        *self.last_recorded.text != *text
+        !self.baseline.text_is(text)
     }
 
     pub(super) fn set_byte_budget(&mut self, bytes: usize) {
@@ -256,28 +354,14 @@ impl TextAreaUndoHistory {
         self.enforce_limits();
     }
 
-    /// Bytes of text the snapshots hold, each shared snapshot counted once.
+    /// Bytes of edited text the steps (and the gap) hold.
     pub(super) fn memory_bytes(&self) -> usize {
-        let mut seen = HashSet::new();
-        let mut total = 0;
-        let snapshots = self
-            .undo
+        self.undo
             .iter()
             .chain(self.redo.iter())
-            .flat_map(|s| [&s.before, &s.after])
-            .chain(std::iter::once(&self.last_recorded));
-        for snap in snapshots {
-            if seen.insert(Rc::as_ptr(&snap.text) as *const u8 as usize) {
-                total += snap.text.len();
-            }
-        }
-        total
-    }
-
-    fn push(&mut self, step: Step) {
-        self.redo.clear();
-        self.undo.push(step);
-        self.enforce_limits();
+            .map(Step::bytes)
+            .sum::<usize>()
+            + edit_bytes(&self.gap)
     }
 
     /// Drop the oldest steps past [`MAX_UNDO_STEPS`], then, past the byte
@@ -288,11 +372,64 @@ impl TextAreaUndoHistory {
             let excess = self.undo.len() - MAX_UNDO_STEPS;
             self.undo.drain(..excess);
         }
-        while !self.redo.is_empty() && self.memory_bytes() > self.byte_budget {
-            self.redo.remove(0);
+        let mut bytes = self.memory_bytes();
+        while !self.redo.is_empty() && bytes > self.byte_budget {
+            let dropped = self.redo.remove(0);
+            bytes -= dropped.bytes();
+            if self.redo.is_empty() && self.gap_from_redo {
+                // The gap started where the dropped step did: count it from
+                // the newest undo step's `after` instead.
+                let mut lead = dropped.lead;
+                bytes += edit_bytes(&lead);
+                lead.append(&mut self.gap);
+                self.gap = lead;
+                self.gap_from_redo = false;
+            }
         }
-        while self.undo.len() > MIN_UNDO_STEPS && self.memory_bytes() > self.byte_budget {
-            self.undo.remove(0);
+        while self.undo.len() > MIN_UNDO_STEPS && bytes > self.byte_budget {
+            bytes -= self.undo.remove(0).bytes();
+        }
+        if self.undo.is_empty() && self.redo.is_empty() {
+            // Nothing below the baseline is reachable any more.
+            self.gap.clear();
+            self.gap_from_redo = false;
         }
     }
+}
+
+/// Run `ops` over `st`'s text (which should be the baseline's), put the
+/// caret at `caret`, and make the result the baseline. Should the buffer not
+/// hold the text an edit expects (it was written without announcing it,
+/// see `history.rs`), the baseline's text is put back first (the write is
+/// lost, as the step's own text wins), and the edits run on that.
+fn run(st: &mut TextEditState, baseline: &mut Baseline, ops: &[(&Edit, Way)], caret: Caret) {
+    let ran = run_all(&mut st.text, ops) || {
+        st.text = baseline.text();
+        run_all(&mut st.text, ops)
+    };
+    if !ran {
+        // The steps do not describe the baseline either (never expected):
+        // leave the text where the history last saw it.
+        st.text = baseline.text();
+    }
+    caret.restore_into(st);
+    st.note_text_change();
+    if ran {
+        let spans = ops.iter().map(|&(e, way)| match way {
+            Way::Apply => (e.at, e.removed.len(), e.inserted.len()),
+            Way::Revert => (e.at, e.inserted.len(), e.removed.len()),
+        });
+        baseline.follow(spans, st);
+    } else {
+        baseline.reset(st);
+    }
+}
+
+/// Run every op over `text` in order; `false` at the first that does not
+/// fit (the ones before it stay done).
+fn run_all(text: &mut String, ops: &[(&Edit, Way)]) -> bool {
+    ops.iter().all(|&(e, way)| match way {
+        Way::Apply => e.apply(text),
+        Way::Revert => e.revert(text),
+    })
 }

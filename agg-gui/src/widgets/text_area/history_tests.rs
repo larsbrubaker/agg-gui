@@ -319,14 +319,12 @@ fn typed_steps(history: &TextAreaHistory, steps: usize) -> TextArea {
 }
 
 #[test]
-fn neighbouring_steps_share_one_text_snapshot() {
+fn steps_hold_their_edits_not_the_text() {
     let text = "z".repeat(1000);
     let history = TextAreaHistory::new(state(&text));
     let _ta = typed_steps(&history, 10);
     assert_eq!(history.step_count(), 10);
-    // One snapshot per step plus the starting text, each about 1000 bytes;
-    // two copies per step would be about 20 000.
-    let bytes = history.memory_bytes();
-    assert!(bytes <= 11 * 1010, "{bytes} bytes for 10 steps of 1000");
-    assert!(bytes >= 11 * 1000);
+    // Each step holds the one byte it typed; a copy of the text per step
+    // would be about 10 000.
+    assert_eq!(history.memory_bytes(), 10);
 }

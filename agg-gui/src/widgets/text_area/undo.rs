@@ -13,8 +13,9 @@
 //! the rules are in `undo_group.rs`.
 //!
 //! The edit funnels in `edit_ops.rs` call [`TextArea::begin_undoable_edit`]
-//! before and [`TextArea::record_edit`] (or [`TextArea::record_edit_as`],
-//! naming the edit's kind for coalescing) after they change the text. A change
+//! before and [`TextArea::record_edits_as`] (handing over the edits they
+//! made, and naming the edit's kind for coalescing) after they change the
+//! text, so a step holds only the bytes it changed (`undo_stack.rs`). A change
 //! made through the shared [`TextEditState`] handle by someone else (another
 //! view writing back, a replace, a reload the app does not clear), detected by
 //! its content epoch, becomes a step of its own when the area next edits,
@@ -38,6 +39,7 @@
 //! position maps to the same index the user sees.
 
 use super::caret_api::byte_of_char;
+use super::text_edit::Edit;
 use super::undo_group::EditKind;
 use super::*;
 
@@ -80,17 +82,22 @@ impl TextArea {
 
     /// Make the edit just applied one undo step of its own (C#'s
     /// `RecordEdit`). An edit that left the text as it was (a backspace at
-    /// the start) adds no step.
+    /// the start) adds no step. The history finds what changed by comparing
+    /// the text with where the last step left it, which reads the whole
+    /// text: for edits nobody described (a key chord's intercept); the
+    /// funnels say what they did with [`record_edits_as`](Self::record_edits_as).
     pub(super) fn record_edit(&mut self) {
-        self.record_edit_as(EditKind::Other);
+        let st = self.edit.borrow();
+        self.history.inner_mut().undo.record(&st, EditKind::Other);
     }
 
-    /// Record the edit just applied as an edit of `kind`: it extends the
-    /// newest step when it continues that step's run (`undo_group.rs`),
-    /// otherwise it is a new step.
-    pub(super) fn record_edit_as(&mut self, kind: EditKind) {
+    /// Record `edits`, just applied in order to the text, as an edit of
+    /// `kind`: it extends the newest step when it continues that step's run
+    /// (`undo_group.rs`), otherwise it is a new step. Edits that changed
+    /// nothing add no step.
+    pub(super) fn record_edits_as(&mut self, kind: EditKind, edits: Vec<Edit>) {
         let st = self.edit.borrow();
-        self.history.inner_mut().undo.record(&st, kind);
+        self.history.inner_mut().undo.record_edits(&st, kind, edits);
     }
 
     /// End the run of typing or deleting the newest step belongs to, so the
