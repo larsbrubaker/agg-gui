@@ -36,12 +36,12 @@ use crate::widget::{paint_subtree, Widget};
 
 const FONT_BYTES: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");
 
-fn font() -> Arc<Font> {
+pub(super) fn font() -> Arc<Font> {
     Arc::new(Font::from_slice(FONT_BYTES).expect("font"))
 }
 
 /// A document far taller than the test viewport so the band is active.
-fn tall_doc() -> String {
+pub(super) fn tall_doc() -> String {
     (0..200)
         .map(|i| format!("line number {i} with some content"))
         .collect::<Vec<_>>()
@@ -50,7 +50,7 @@ fn tall_doc() -> String {
 
 /// Lay out to a small viewport (so content overflows and the band engages),
 /// then paint once through the backbuffered path into `fb`.
-fn layout_and_paint(ta: &mut TextArea, fb: &mut Framebuffer, w: f64, h: f64) {
+pub(super) fn layout_and_paint(ta: &mut TextArea, fb: &mut Framebuffer, w: f64, h: f64) {
     ta.layout(Size::new(w, h));
     let mut ctx = GfxCtx::new(fb);
     paint_subtree(ta, &mut ctx);

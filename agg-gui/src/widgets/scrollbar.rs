@@ -116,6 +116,17 @@ pub fn rests_at_full_width(style: ScrollBarStyle, visibility: ScrollBarVisibilit
     style.kind == ScrollBarKind::Floating && !auto_hides(style, visibility)
 }
 
+/// Where a scroll `offset` settles: clamped to `0..=max_scroll`, then
+/// rounded to a whole logical pixel, so content scrolls by whole pixels.
+/// Rounding after the clamp means that where the travel ends on a half pixel
+/// the settled end is half a pixel past it ([`ScrollbarAxis::at_end`] allows
+/// for that). [`ScrollbarAxis::clamp_offset`] and `TextArea`'s offset setters
+/// and band anchor all settle through here, so they cannot disagree.
+#[inline]
+pub(crate) fn settle_scroll_offset(offset: f64, max_scroll: f64) -> f64 {
+    offset.clamp(0.0, max_scroll.max(0.0)).round()
+}
+
 impl ScrollbarAxis {
     /// The content overflows `viewport` ([`overflows`]), whether or not the
     /// axis scrolls.
@@ -148,7 +159,7 @@ impl ScrollbarAxis {
     }
 
     pub fn clamp_offset(&mut self, viewport: f64) {
-        self.offset = self.offset.clamp(0.0, self.max_scroll(viewport)).round();
+        self.offset = settle_scroll_offset(self.offset, self.max_scroll(viewport));
     }
 
     pub fn scroll_by(&mut self, delta: f64, viewport: f64) -> bool {

@@ -211,8 +211,9 @@ fn scroll_offset_is_settable_clamped_and_resettable() {
     let mut ta = area(&text);
     ta.set_scroll_offset(40.0);
     assert_eq!(ta.scroll_offset(), 40.0);
+    // Clamped to the range, on the whole pixel every layout rounds it to.
     ta.set_scroll_offset(1.0e9);
-    assert_eq!(ta.scroll_offset(), ta.max_scroll_y());
+    assert_eq!(ta.scroll_offset(), ta.max_scroll_y().round());
     ta.set_scroll_offset(-5.0);
     assert_eq!(ta.scroll_offset(), 0.0);
 }

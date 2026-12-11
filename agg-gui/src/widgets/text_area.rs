@@ -645,6 +645,8 @@ mod disabled_tests;
 #[cfg(test)]
 mod edit_complete_tests;
 #[cfg(test)]
+mod edit_strip_tests;
+#[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
 mod highlight_cache_tests;
@@ -672,6 +674,8 @@ mod read_only_tests;
 mod redraw_tests;
 #[cfg(test)]
 mod repeated_layout_tests;
+#[cfg(test)]
+mod scroll_settle_tests;
 #[cfg(test)]
 mod scroll_watch_tests;
 #[cfg(test)]

@@ -26,7 +26,8 @@ use crate::widgets::scroll_view::{
     current_scroll_style, current_scroll_visibility, ScrollBarStyle, ScrollBarVisibility,
 };
 use crate::widgets::scrollbar::{
-    paint_prepared_scrollbar, ScrollbarGeometry, ScrollbarOrientation, DEFAULT_GRAB_MARGIN,
+    paint_prepared_scrollbar, settle_scroll_offset, ScrollbarGeometry, ScrollbarOrientation,
+    DEFAULT_GRAB_MARGIN,
 };
 
 /// Outcome of routing a `MouseMove` through the scroll bar first.
@@ -102,12 +103,13 @@ impl TextArea {
     }
 
     /// Scroll to `offset` px from the top (0 shows the first line), clamped
-    /// to the scrollable range at the last layout, as C#'s
+    /// to the scrollable range at the last layout and rounded to a whole
+    /// pixel ([`Self::settled_offset`]), as C#'s
     /// `TextEditWidget.TopLeftOffset` setter scrolls. `set_scroll_offset(0.0)`
     /// resets the view to the top.
     pub fn set_scroll_offset(&mut self, offset: f64) {
         let target = if offset.is_finite() {
-            offset.clamp(0.0, self.max_scroll_y())
+            self.settled_offset(offset)
         } else {
             0.0
         };
@@ -116,6 +118,20 @@ impl TextArea {
             self.publish_scroll_offset();
             crate::animation::request_draw();
         }
+    }
+
+    /// `offset` as every layout leaves the live offset: clamped to the scroll
+    /// range at the last layout and rounded to a whole pixel, the rule
+    /// `sync_scroll`'s `clamp_offset` and the band anchor (`band.rs`) share
+    /// ([`settle_scroll_offset`]). Every site that sets the offset
+    /// outside the scroll bar stores it through here: a fractional offset
+    /// would be rounded by the next layout, so the view would move under a
+    /// pixel on the frame after the one that showed it, with no event behind
+    /// it (and an area whose raster follows the live offset would raster
+    /// twice). A caller that must keep something wholly in view rounds
+    /// outward first (`ensure_cursor_visible`).
+    pub(crate) fn settled_offset(&self, offset: f64) -> f64 {
+        settle_scroll_offset(offset, self.max_scroll_y())
     }
 
     /// Publish this widget's live scroll state into a shared
@@ -274,13 +290,18 @@ impl TextArea {
         // the content top. The visible window is [offset, offset + inner_h].
         let top = line as f64 * line_h;
         let bottom = top + line_h;
+        // The offset lands on a whole pixel, as `sync_scroll`'s clamp leaves it
+        // in every layout: a fractional one here would be rounded by the next
+        // layout, scrolling (and, without a band, re-rastering) once more on
+        // the frame after the key with no event behind it. Outward rounding
+        // keeps the caret's line wholly in view.
         let mut off = self.vbar.offset;
         if top < off {
-            off = top; // caret above the window → scroll up to its line
+            off = top.floor(); // caret above the window → scroll up to its line
         } else if bottom > off + inner_h {
-            off = bottom - inner_h; // caret below → scroll down just enough
+            off = (bottom - inner_h).ceil(); // caret below → scroll down just enough
         }
-        self.vbar.offset = off.clamp(0.0, self.max_scroll_y());
+        self.vbar.offset = self.settled_offset(off);
         self.publish_scroll_offset();
         self.scroll_caret_into_view_sideways();
     }
@@ -363,12 +384,20 @@ impl TextArea {
 
     /// [`Widget::scroll_rect_into_view`] for the text: the visible band is
     /// the padded inner rect, and raising `vbar.offset` raises the lines.
+    /// The offset lands on a whole pixel ([`Self::settled_offset`]), rounded
+    /// outward (down when scrolling up, up when scrolling down) so the rect
+    /// stays wholly in view.
     pub(crate) fn scroll_local_rect_into_view(&mut self, rect: Rect) -> bool {
         let top = self.bounds.height - self.padding;
         let bottom = self.padding;
         let offset =
             crate::widgets::scrollbar::minimum_scroll_to_show(self.vbar.offset, bottom, top, rect);
-        let target = offset.clamp(0.0, self.max_scroll_y());
+        let outward = if offset < self.vbar.offset {
+            offset.floor()
+        } else {
+            offset.ceil()
+        };
+        let target = self.settled_offset(outward);
         if target != self.vbar.offset {
             self.vbar.offset = target;
             self.publish_scroll_offset();

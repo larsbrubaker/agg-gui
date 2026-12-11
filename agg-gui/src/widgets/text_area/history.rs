@@ -24,7 +24,9 @@
 //! an area built with a handle puts it back once, at its first layout given a
 //! non-empty size (the wrapped rows it needs exist only after layout),
 //! clamped to the text then: vertically to the last row, sideways to the
-//! widest line.
+//! widest line. The vertical offset lands on a whole pixel, as every layout
+//! leaves it (`scroll.rs`), so the restored place is within half a pixel of
+//! the recorded one.
 //!
 //! The handle also answers how many lines the buffer has and where the caret
 //! is in line and column, from the line index of the area on it
@@ -269,7 +271,10 @@ impl TextArea {
 
     /// At the first layout given a non-empty `available` size, scroll back to
     /// the place the handle's last area recorded, clamped to the text now
-    /// wrapped (see the module header).
+    /// wrapped (see the module header) and settled on a whole pixel as every
+    /// layout leaves the offset ([`Self::settled_offset`]): this runs after
+    /// that layout's own settle, so an offset left between pixels would move
+    /// on the next frame.
     pub(super) fn restore_scroll_if_pending(&mut self, available: Size) {
         if !self.restore_scroll || available.width <= 0.0 || available.height <= 0.0 {
             return;
@@ -284,7 +289,7 @@ impl TextArea {
             .partition_point(|line| line.start <= place.top_byte)
             .saturating_sub(1);
         let offset = (row as f64 + place.row_fraction) * self.cached_line_h;
-        self.vbar.offset = offset.clamp(0.0, self.max_scroll_y());
+        self.vbar.offset = self.settled_offset(offset);
         if !self.word_wrap {
             self.h_offset = self.clamp_restored_h_offset(place.h_offset);
         }

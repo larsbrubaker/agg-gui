@@ -273,6 +273,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   measuring lines only until one is wide enough, and not at all when there is none to restore.
 - The pointer over a `TextArea`'s or `RichTextEdit`'s scroll bar (thumb or track) is the arrow,
   not the text I-beam. `ScrollView` and the Markdown editor already showed the arrow there.
+- A `TextArea` scroll offset set from outside the scroll bar lands on a whole pixel, where the
+  next layout leaves it: `set_scroll_offset`, `scroll_rect_into_view`, a key that moves the caret
+  out of view and the scroll place an area rebuilt on a `TextAreaHistory` returns to. Each stored
+  a fractional offset that the next layout rounded, so the view moved again by under a pixel on
+  the frame after, with no event behind it, and the scroll watch a gutter paints from read the
+  unrounded value until then. `scroll_rect_into_view` and the caret scroll round outward, so the
+  rect or the caret's line stays wholly in view; a restored place is within half a pixel of the
+  recorded one. `ScrollbarAxis::clamp_offset` settles by the same rule.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only
