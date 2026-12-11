@@ -54,7 +54,12 @@
 //!   event between that `layout` and the `paint`), and both the framework
 //!   (through `backbuffer_band`) and `paint` read it only through there.
 //! * The strip's rows are in the band raster's coordinates (rows placed at
-//!   the band anchor, not the live scroll offset). The framework
+//!   the band anchor, not the live scroll offset) and reach as far as the
+//!   changed lines' ink can ([`TextArea::dirty_strip_y`]), a bound taken from
+//!   the fonts' LCD coverage masks ([`TextArea::ink_reach`]), not from the
+//!   line pitch: at a tight line spacing ink reaches several line cells past
+//!   its own. `paint` draws what a full repaint draws there, skipping only
+//!   lines whose ink cannot reach the rows (the same bound). The framework
 //!   (`widget/paint/offscreen.rs`) widens them to whole device rows, clears
 //!   those rows of the retained buffer, has `paint` repaint them and publishes
 //!   only them, so they come out as a fresh raster's and nothing outside them
@@ -161,6 +166,23 @@ fn strip_compatible(prev: &TextAreaSig, now: &TextAreaSig) -> bool {
         ..s.clone()
     };
     prev.selection.is_none() && now.selection.is_none() && without_text(prev) == without_text(now)
+}
+
+/// Whether a line whose baseline sits at `baseline` can draw into the strip
+/// extent `strip`: its ink, up to `reach` `(above, below)` the baseline (see
+/// [`TextArea::ink_reach`]), meets the extent. Always true without a strip.
+pub(super) fn line_near_strip(baseline: f64, strip: Option<(f64, f64)>, reach: (f64, f64)) -> bool {
+    let (above, below) = reach;
+    strip.is_none_or(|(lo, hi)| baseline + above >= lo && baseline - below <= hi)
+}
+
+/// The physical px per logical px [`TextArea::ink_reach`] converts a text
+/// mask's device-row overhang at: the framework's effective scale (device ×
+/// UX, what `App::paint` scales the root by), capped at 1 so an area an
+/// ancestor scales down to no fewer than one physical px per logical px is
+/// still covered. A smaller scale only widens the reach.
+pub(super) fn strip_scale_floor() -> f64 {
+    crate::ux_scale::effective_scale().clamp(1e-3, 1.0)
 }
 
 /// Over-scan margin as a fraction of the viewport height, applied to *each*
@@ -412,20 +434,64 @@ impl TextArea {
         self.render_dirty_lines.set(Some((first, end.max(first))));
     }
 
-    /// Y-up strip extent (clamped to the band clip) covering visual lines
-    /// `first..=last`, used by `paint` to fill the strip background and clip the
-    /// strip re-raster. Uses the same `line_top_y` the glyph loop uses, so the
-    /// strip lands exactly on the rows those lines paint into.
+    /// Y-up extent (clamped to the band clip) of the rows a strip repaint of
+    /// visual lines `first..=last` refreshes, at the current
+    /// `render_band_offset` ([`Self::dirty_strip_y_in_band`] places it at the
+    /// band anchor). The extent is where the changed lines' ink can be, old
+    /// or new: from [`Self::ink_reach`] above `first`'s baseline to its reach
+    /// below `last`'s, never one line cell, which a tight line spacing makes
+    /// shorter than the ink. Old and new lines of the same index share a
+    /// baseline, except when the line count changed, and then `last` is the
+    /// final line and the extent runs to the band bottom, where any line the
+    /// edit removed or moved down was.
     pub(crate) fn dirty_strip_y(&self, first: usize, last: usize) -> (f64, f64) {
         let (clip_lo, clip_hi) = self.band_clip_y();
+        let (above, below) = self.ink_reach();
         // Line cells stack top-to-bottom in Y-up: `first` (smaller index) is
-        // higher (larger Y). Use exact cell boundaries — the 1.35× line pitch
-        // leaves a gap between glyph runs, so an opaque strip fill at the cell
-        // edges covers the changed lines' glyphs without erasing the un-
-        // repainted neighbours above/below (which the retained buffer keeps).
-        let hi = self.line_top_y(first).min(clip_hi);
-        let lo = (self.line_top_y(last) - self.cached_line_h).max(clip_lo);
+        // higher (larger Y).
+        let hi = (self.line_baseline_y(first) + above).min(clip_hi);
+        let lo = if last + 1 >= self.cached_lines.len() {
+            clip_lo
+        } else {
+            (self.line_baseline_y(last) - below).max(clip_lo)
+        };
         (lo, hi.max(lo))
+    }
+
+    /// How far `(above, below)` a baseline any glyph this area paints can put
+    /// ink, in logical px (both positive), independent of the line spacing.
+    /// The strip runs only for LCD text (`widget/paint/offscreen.rs`), which
+    /// is drawn from cached coverage masks and puts no ink outside its mask's
+    /// rows, stacked marks and other vertical GPOS offsets included. So the
+    /// bound is the full vertical reach of a placed mask of the font
+    /// ([`crate::lcd_coverage::text_mask_reach_px`], the same geometry the
+    /// mask builder sizes masks by), its device-row overhang converted to
+    /// logical px at the smallest physical scale the area paints at (see
+    /// [`strip_scale_floor`]). Each face of the fallback chain contributes its
+    /// own ink bound too, though a fallback glyph is cropped to the primary's
+    /// mask, and the faux weight's outward thickening is added on top: both
+    /// only widen the bound. Outline (non-LCD) text never strips; were strips
+    /// enabled for it, this bound would have to come from the shaped glyphs'
+    /// y offsets and boxes instead, as nothing confines outline ink.
+    pub(crate) fn ink_reach(&self) -> (f64, f64) {
+        let size = self.font_size;
+        let scale = strip_scale_floor();
+        let (mut above, mut below) = (0.0_f64, 0.0_f64);
+        let mut face = Some(&self.font);
+        while let Some(f) = face {
+            // In device px at `scale`, back to logical: the ink bound scales
+            // with the size, the overhang's device rows grow as the scale
+            // falls.
+            let (a, b) = crate::lcd_coverage::text_mask_reach_px(f, size * scale);
+            above = above.max(a / scale);
+            below = below.max(b / scale);
+            face = f.fallback.as_ref();
+        }
+        let weight = (crate::font_settings::current_faux_weight().abs()
+            + self.font.faux_bold_weight().abs())
+            * size
+            / 15.0;
+        (above + weight, below + weight)
     }
 
     /// Stroke the rounded border in the current focus/hover colour. Shared by

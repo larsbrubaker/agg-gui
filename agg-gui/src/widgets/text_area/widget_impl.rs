@@ -317,9 +317,18 @@ impl Widget for TextArea {
         // The strip's extent is the framework's: the planned rows widened to
         // whole device rows, the ones it cleared and will copy
         // (`BackbufferCache::partial_strip_y`).
-        let (clip_lo, clip_hi) = match strip.and(self.cache.partial_strip_y) {
-            Some(extent) => extent,
-            None => self.band_clip_y(),
+        let strip_rows = strip.and(self.cache.partial_strip_y);
+        let (clip_lo, clip_hi) = strip_rows.unwrap_or_else(|| self.band_clip_y());
+        // A strip draws every line a full repaint draws whose ink can reach
+        // its rows: the lines inside the band (the full repaint's cull), less
+        // those whose ink (`ink_reach`, the bound `dirty_strip_y` sizes the
+        // strip by) cannot reach them. A line's ink can reach rows outside its
+        // own cell at a tight line spacing, so the strip is no cell cull.
+        let (band_lo, band_hi) = self.band_clip_y();
+        let reach = if strip_rows.is_some() {
+            self.ink_reach()
+        } else {
+            (0.0, 0.0)
         };
 
         // Background — theme widget fill, shaped for band / strip / plain
@@ -408,7 +417,10 @@ impl Widget for TextArea {
         // Muted text is the hint's colour, the theme's "not real text yet".
         let muted_color = self.theme.placeholder_color_for(self.focused, v.text_dim);
         ctx.set_fill_color(text_color);
-        let near = self.rows_near_clip(clip_lo, clip_hi);
+        // The rows visited reach as far past the clip as a line's ink can
+        // (`reach`, zero outside a strip), so a line whose ink falls into a
+        // strip from many rows away at a tight spacing is still drawn.
+        let near = self.rows_near_clip(clip_lo - reach.0, clip_hi + reach.1);
         for (i, line) in self.cached_lines[near.clone()]
             .iter()
             .enumerate()
@@ -418,9 +430,12 @@ impl Widget for TextArea {
                 continue;
             }
             // Visible-range culling (see the selection loop): skip lines wholly
-            // outside the clip band.
+            // outside the band, and in a strip those whose ink cannot reach it.
             let line_top = self.line_top_y(i);
-            if line_top < clip_lo || line_top - self.cached_line_h > clip_hi {
+            if line_top < band_lo
+                || line_top - self.cached_line_h > band_hi
+                || !band::line_near_strip(self.line_baseline_y(i), strip_rows, reach)
+            {
                 continue;
             }
             tt.painted_lines += 1;

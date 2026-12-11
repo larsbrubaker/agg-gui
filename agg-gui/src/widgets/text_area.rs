@@ -716,6 +716,8 @@ mod strip_edge_tests;
 #[cfg(test)]
 mod strip_highlight_tests;
 #[cfg(test)]
+mod strip_spacing_tests;
+#[cfg(test)]
 mod strip_stale_tests;
 #[cfg(test)]
 mod tests;

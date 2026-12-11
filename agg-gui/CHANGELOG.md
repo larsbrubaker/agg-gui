@@ -322,6 +322,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   paint, whose bounds differed. The rows now stay wrapped at their width within the half-pixel
   tolerance the layout already allowed, and the size is compared with the one the last raster
   painted at.
+- A `TextArea` strip repaint reaches as far as the edited lines' ink can, not one line cell: at
+  a tight line spacing (`with_line_spacing` below about 0.5) a tall script face's or an emoji
+  fallback's glyphs, and stacked combining marks at any spacing, put ink several cells past
+  their own, which the cell-high strip cleared and did not repaint (and the neighbouring lines
+  whose ink reaches into the strip were skipped). The strip's height now comes from the LCD
+  coverage mask geometry the text is drawn with, and the strip repaints every line whose ink can
+  reach it.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only

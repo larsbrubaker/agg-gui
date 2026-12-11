@@ -717,12 +717,15 @@ mod lcd_coverage_tests;
 mod lcd_mask_builder_tests;
 mod mask;
 mod mask_builder;
+#[cfg(test)]
+mod mask_reach_tests;
 mod plane_ops;
 mod src_composite;
 #[cfg(test)]
 mod tests;
 
 pub use icon_coverage::{IconLcdCoverage, IconLcdPlanes};
+pub(crate) use mask::text_mask_reach_px;
 pub use mask::{
     build_bounded_gray_mask, build_bounded_mask, composite_lcd_mask, identity_xform,
     rasterize_gray_mask, rasterize_lcd_mask, rasterize_lcd_mask_multi, rasterize_text_gray_cached,
