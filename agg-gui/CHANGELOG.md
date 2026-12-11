@@ -306,6 +306,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   of what invalidated that cache, so every caret move repainted all the text it had cached.
   Creating, changing or clearing a selection still repaints, and an edit's strip repaint still
   holds when the caret moves before the paint.
+- A `TextArea` strip repaint covers everything that changed since the band was last painted, so
+  no stale row is left: edits each followed by a `layout` but not by a paint all repaint (the
+  changed rows wait for the paint instead of for the next layout); an edit that lands between
+  the `layout` that planned a strip and its paint, or after a layout that re-anchored the band
+  unpainted, takes a full repaint; and the rows a muted range (`with_muted_range`) falls on before
+  and after an edit repaint with it, since the edit moves the text under the range. Anything
+  besides the text changing since the last paint (a resize, a scroll out of the band, a
+  selection, focus, hover, a sideways scroll, the muted range or the highlighter's revision)
+  still repaints the whole band.
+- A typed key in a `TextArea` whose host rounds the size `layout` returned before setting its
+  bounds repaints only its strip again. The key's own re-wrap measured the rounded bounds, a
+  width the rows were not wrapped at, so it wrapped every row afresh and the next layout wrapped
+  them all again; and the strip was planned for the size `layout` signed and refused at the
+  paint, whose bounds differed. The rows now stay wrapped at their width within the half-pixel
+  tolerance the layout already allowed, and the size is compared with the one the last raster
+  painted at.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only

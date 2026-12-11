@@ -4,15 +4,17 @@
 //! A key event edits the text and re-wraps it right away (to scroll the caret
 //! into view, `scroll.rs`), so the changed line range is found at event time,
 //! not in the next `layout`. These tests pin that the range survives to the
-//! paint that consumes it (`band.rs`): a same-line-count edit repaints only its
-//! strip, and whatever path a paint takes, its pixels equal a fresh full
-//! repaint of the same state. The structural cases (a line count change, a
-//! width change, several edits between paints, an external replacement of the
-//! text) must never leave stale pixels.
+//! paint that consumes it (`band.rs`, `PendingRepaint`): a same-line-count
+//! edit repaints only its strip, and whatever path a paint takes, its pixels
+//! equal a fresh full repaint of the same state. The structural cases (a line
+//! count change, a width change, a re-anchor or several edits between paints,
+//! an external replacement of the text) must never leave stale pixels.
 //!
 //! The helpers and the epoch-churn guard ([`stable_window`]) are shared with
 //! `band_tests.rs`; this file's priming, painting and reference helpers are
-//! shared with the other strip and scroll tests of the area.
+//! shared with `strip_stale_tests.rs`, which covers the other states a strip
+//! meets (scrolled inside the band, a muted range, an event between layout
+//! and paint), and with the other strip and scroll tests of the area.
 
 use super::band_tests::{font, layout_and_paint, stable_window, tall_doc};
 use super::*;
@@ -256,6 +258,32 @@ fn edit_then_width_change_repaints_everything() {
         "a width change after an edit repaints the whole band"
     );
     assert_same_pixels(&got, &want, w2, "edit then width change");
+}
+
+#[test]
+fn edit_after_an_unpainted_reanchor_repaints_everything() {
+    // A layout re-anchors the band (the caret jumps far down) but no paint
+    // follows; the next edit's strip alone would leave the whole band showing
+    // the old anchor's lines. Both anchors are mid-document, so the band keeps
+    // its size and the framework would grant the retained buffer.
+    let (strips, got, want) = stable_window(|| {
+        let mut ta = primed(true, line_start(100) + 5);
+        let extents = (ta.band.over_top, ta.band.over_bottom);
+        let strips_before = ta.debug_strip_raster_count();
+        set_caret(&ta, line_start(150) + 5);
+        ta.layout(Size::new(W, H));
+        assert_eq!(
+            (ta.band.over_top, ta.band.over_bottom),
+            extents,
+            "the re-anchored band has the primed band's size"
+        );
+        key(&mut ta, Key::Char('x'));
+        let got = paint_fresh(&mut ta, W);
+        let strips = ta.debug_strip_raster_count() - strips_before;
+        (strips, got, fresh_reference(&ta, W))
+    });
+    assert_same_pixels(&got, &want, W, "edit after an unpainted re-anchor");
+    assert_eq!(strips, 0, "an unpainted re-anchor forces a full repaint");
 }
 
 #[test]

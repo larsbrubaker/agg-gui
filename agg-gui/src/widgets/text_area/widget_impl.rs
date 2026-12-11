@@ -206,10 +206,9 @@ impl Widget for TextArea {
             .max(self.padding * 2.0 + self.min_text_height());
         self.bounds = Rect::new(0.0, 0.0, w, h);
         let inner_w = (w - self.padding * 2.0).max(1.0);
-        // `refresh_wrap` adds the edited row range to `wrap_change` when it
-        // re-wraps (an edit's own funnel may have done so already, before this
-        // layout); `plan_dirty_strip` below consumes and clears it, so a
-        // scroll-only frame plans no stale strip.
+        // `refresh_wrap` adds the edited row range to `pending_repaint` when
+        // it re-wraps (an edit's own funnel may have done so already, before
+        // this layout); it waits there for the paint (`band.rs`).
         self.refresh_wrap(inner_w);
         self.sync_scroll();
         self.restore_scroll_if_pending(available);
@@ -238,11 +237,9 @@ impl Widget for TextArea {
         self.refresh_highlight();
 
         // Decide whether the next re-raster can be confined to the edited line
-        // strip. Must run before `last_sig` is overwritten below (it diffs the
-        // pending state against the previous signature).
+        // strip. Must run before `last_sig` is overwritten below (it compares
+        // this layout's state against the previous layout's signature).
         self.plan_dirty_strip();
-        self.wrap_change = None;
-        self.wrap_rebuilt = false;
 
         // The signature is the single source of truth for whether the cached
         // bitmap must re-raster: it captures every paint-affecting input (text,
@@ -289,6 +286,8 @@ impl Widget for TextArea {
         // reaches here.
         self.raster_count.set(self.raster_count.get() + 1);
         self.sig_unrastered = false;
+        // This raster brings the buffer up to the current state, strip or not.
+        self.pending_repaint = band::PendingRepaint::Clean;
 
         // Band mode: raster at the band's fixed anchor (not the live offset) so
         // the bitmap is scroll-stable, and paint over-scan content above/below.
@@ -297,12 +296,13 @@ impl Widget for TextArea {
             self.render_band_offset.set(Some(self.band.anchor));
         }
         // Dirty-line-strip re-raster: an in-place edit repaints ONLY the changed
-        // line strip into the retained band buffer (see `plan_dirty_strip`). It
-        // engages only when the widget planned a strip AND the framework was
-        // able to reuse the retained buffer (`partial_allowed`); otherwise this
-        // is a full band repaint that covers every pixel with opaque content.
+        // line strip into the retained band buffer (see `band.rs`). It engages
+        // only when the framework granted the strip (`partial_allowed`), which
+        // it does only for the strip `backbuffer_band` reported from the same
+        // `planned_strip`; otherwise this is a full band repaint into a
+        // cleared buffer.
         let strip = if band && self.cache.partial_allowed && self.cache.partial_strip_y.is_some() {
-            self.render_dirty_lines.get()
+            self.planned_strip()
         } else {
             None
         };
@@ -490,6 +490,8 @@ impl Widget for TextArea {
         // so a later full re-raster is never mistaken for a strip repaint.
         self.render_band_offset.set(None);
         self.render_dirty_lines.set(None);
+        // The size this raster painted at, which a later strip must match.
+        self.raster_size = Some(sig::size_bits(self.bounds));
 
         tt.tail_ms = pt::ms(&t);
         if strip.is_some() && pt::enabled() {

@@ -33,7 +33,40 @@
 //! blit as on an idle frame), and a caret move mixed with edits leaves only
 //! the edits' lines to repaint. A selection that appears, changes or goes
 //! repaints the whole band (`caret_move_tests.rs`).
+//!
+//! An edit repaints only the rows of its changed lines into the retained band
+//! buffer, and never fewer pixels than changed: when unsure, the whole band
+//! repaints. The contract, from the edit to the published pixels:
+//!
+//! * The changed rows are found where the text re-wraps (`wrap_cache.rs`
+//!   splices the edited source lines' rows and names the rows that differ),
+//!   which for a typed key is the key event itself (`ensure_cursor_visible`
+//!   re-wraps to scroll the caret into view), one or more `layout`s before the
+//!   paint. So the range lives in a [`PendingRepaint`] that every re-wrap
+//!   widens, as do the rows the muted range falls on before and after an
+//!   edit (`muted.rs`) and the rows a stateful highlighter recolours below it
+//!   (`stateful_highlight.rs`), that each `layout` checks against the
+//!   previous one ([`TextArea::plan_dirty_strip`]) and that only a raster
+//!   (`paint`) clears: it always covers everything the buffer is missing since
+//!   it was last painted, or says the whole band is.
+//! * The planned strip holds only for the state `layout` planned it for:
+//!   [`TextArea::planned_strip`] drops it once the cache signature moved (an
+//!   event between that `layout` and the `paint`), and both the framework
+//!   (through `backbuffer_band`) and `paint` read it only through there.
+//! * The strip's rows are in the band raster's coordinates (rows placed at
+//!   the band anchor, not the live scroll offset). The framework
+//!   (`widget/paint/offscreen.rs`) widens them to whole device rows, clears
+//!   those rows of the retained buffer, has `paint` repaint them and publishes
+//!   only them, so they come out as a fresh raster's and nothing outside them
+//!   changes. A full repaint into the retained buffer clears it first.
+//! * A [`LineHighlighter`] closure is called per row at paint time, and a
+//!   strip repaints only the changed rows: its colours for a row may depend on
+//!   that row's text and on state whose changes bump the async epoch (which
+//!   repaints the whole band), not on other rows of the area. Colouring that
+//!   carries from line to line belongs in a stateful highlighter, whose
+//!   recoloured rows join the strip.
 
+use super::sig::TextAreaSig;
 use super::*;
 use crate::widget::BackbufferBand;
 
@@ -65,6 +98,69 @@ pub(super) fn diff_line_range(
     }
     let last = new.len().saturating_sub(1).saturating_sub(back);
     Some((first, last.max(first), count_changed))
+}
+
+/// What the retained band buffer is missing since its last raster. Re-wraps
+/// and recolours widen it ([`Self::widen`]), a `layout` that finds anything
+/// besides the text changed makes it [`Self::Full`], and `paint` resets it to
+/// [`Self::Clean`]. A strip is planned only from [`Self::Lines`], so a range
+/// can never be narrower than what changed: unsure means `Full`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum PendingRepaint {
+    /// The buffer shows the current rows.
+    #[default]
+    Clean,
+    /// Rows `first..=last` (current-row coordinates) changed; with
+    /// `count_changed` every row from `first` down may have moved.
+    Lines {
+        first: usize,
+        last: usize,
+        count_changed: bool,
+    },
+    /// Only a whole-band repaint is safe.
+    Full,
+}
+
+impl PendingRepaint {
+    /// Widen by rows `first..=last` (`count_changed`: the change added or
+    /// removed rows). Ranges merge by union: while no change moved the row
+    /// count, both are in the same row coordinates; once one did, the strip
+    /// runs from the first changed row to the end, which covers every row any
+    /// of them moved.
+    pub(crate) fn widen(self, first: usize, last: usize, count_changed: bool) -> Self {
+        match self {
+            Self::Clean => Self::Lines {
+                first,
+                last,
+                count_changed,
+            },
+            Self::Lines {
+                first: f0,
+                last: l0,
+                count_changed: c0,
+            } => Self::Lines {
+                first: first.min(f0),
+                last: last.max(l0),
+                count_changed: count_changed || c0,
+            },
+            Self::Full => Self::Full,
+        }
+    }
+}
+
+/// Whether a buffer rastered in state `prev` can be brought to state `now` by
+/// repainting changed rows alone: no selection in either (no selection band
+/// to redraw elsewhere) and every other paint input in the signature (size,
+/// band anchor and over-scan, alignment, font size, focus, hover, sideways
+/// scroll, wrap mode, muted range, highlighter revision, ...) unchanged. Only
+/// the text epoch may differ. The collapsed caret is not in the signature at
+/// all: it paints in the overlay.
+fn strip_compatible(prev: &TextAreaSig, now: &TextAreaSig) -> bool {
+    let without_text = |s: &TextAreaSig| TextAreaSig {
+        epoch: 0,
+        ..s.clone()
+    };
+    prev.selection.is_none() && now.selection.is_none() && without_text(prev) == without_text(now)
 }
 
 /// Over-scan margin as a fraction of the viewport height, applied to *each*
@@ -165,13 +261,13 @@ impl TextArea {
             overscan_top: self.band.over_top,
             overscan_bottom: self.band.over_bottom,
             blit_dy: self.vbar.offset - self.band.anchor,
-            // The strip extent the framework will confine the plane update to is
-            // exactly the extent `paint` fills + clips for its strip repaint (see
-            // `dirty_strip_y`), so both sides agree on the affected rows. `None`
-            // when no strip is planned → a granted partial repaints the whole band.
+            // The rows of the planned strip, read through the same guard
+            // `paint` reads (`planned_strip`): the framework widens them to
+            // whole device rows, clears them and hands them back to `paint`
+            // (`BackbufferCache::partial_strip_y`), so both sides agree on the
+            // rows. `None`: repaint the whole band.
             dirty_strip_y: self
-                .render_dirty_lines
-                .get()
+                .planned_strip()
                 .map(|(first, last)| self.dirty_strip_y_in_band(first, last)),
         })
     }
@@ -195,6 +291,29 @@ impl TextArea {
         }
         let lo = self.padding;
         Some((lo, (self.bounds.height - self.padding).max(lo)))
+    }
+
+    /// The strip [`Self::plan_dirty_strip`] planned, if the state it was
+    /// planned for is still the current one: the signature `layout` stored
+    /// right after planning still matches (an event since, such as an edit, a
+    /// selection or a focus change, changes it; a collapsed caret's move
+    /// changes no band pixel and so leaves it). Otherwise `None`, a full
+    /// repaint. Both the framework (through `backbuffer_band`) and `paint`
+    /// read the strip only through here, so they cannot disagree.
+    ///
+    /// The size is the exception: `layout` signs the size it returned, and a
+    /// host may then set other bounds (one that rounds its children's rects
+    /// does, on every frame alike), which the buffer is painted at. So the
+    /// size is compared with the one the last raster painted at instead
+    /// ([`sig::size_bits`]); `plan_dirty_strip` has already compared the
+    /// signed sizes from layout to layout.
+    pub(crate) fn planned_strip(&self) -> Option<(usize, usize)> {
+        let lines = self.render_dirty_lines.get()?;
+        let current = self.band.active
+            && self.last_sig.as_ref().map(TextAreaSig::without_size)
+                == Some(self.cache_sig().without_size())
+            && self.raster_size == Some(sig::size_bits(self.bounds));
+        current.then_some(lines)
     }
 
     /// [`dirty_strip_y`](Self::dirty_strip_y) placed as `paint` places it:
@@ -238,57 +357,48 @@ impl TextArea {
         self.strip_raster_count.get()
     }
 
-    /// Decide whether the pending re-raster can be confined to the edited line
-    /// strip (repainting just those rows into the retained band buffer) instead
-    /// of rebuilding the whole band. Sets [`Self::render_dirty_lines`]; `None`
-    /// there means a full band repaint.
+    /// Decide whether the pending re-raster can be confined to the changed
+    /// row strip (repainting just those rows into the retained band buffer)
+    /// instead of rebuilding the whole band. Sets [`Self::render_dirty_lines`];
+    /// `None` there means a full band repaint. The plan is for this layout's
+    /// state only: `layout` stores that state's signature right after, and
+    /// [`Self::planned_strip`] ignores the plan once the signature moves.
     ///
-    /// A strip is safe only when the edit is a plain in-place text change with a
-    /// collapsed caret (no selection band to update elsewhere) and nothing
-    /// structural moved — same size, same band anchor + over-scan, same
-    /// alignment and font size as the last raster. Anything else (a re-anchor, a
-    /// resize, a selection, a width re-flow) falls back to a full repaint, which
-    /// is always correct because the widget paints opaque coverage over the
-    /// whole band. The framework additionally vetoes the strip (via
-    /// `partial_allowed`) whenever it could not reuse the retained buffer.
+    /// Runs every `layout`, before `last_sig` takes this layout's signature, so
+    /// the layouts since the last raster compare as an unbroken chain: any one
+    /// that sees more than the text change (see [`strip_compatible`]), the band
+    /// inactive, or no previous signature makes [`Self::pending_repaint`]
+    /// `Full` until the next paint, which keeps a later layout from planning a
+    /// strip over a buffer rastered for another anchor, size or selection. The
+    /// rows the stateful highlighter recoloured in this layout join the
+    /// pending rows first. A full repaint is always correct because it paints
+    /// the whole band into a cleared buffer (over an opaque background when
+    /// framed, over nothing when frameless). The framework additionally vetoes
+    /// the strip (via `partial_allowed`) whenever it cannot reuse the retained
+    /// buffer and planes.
     pub(crate) fn plan_dirty_strip(&mut self) {
         self.render_dirty_lines.set(None);
-        if !self.band.active || self.wrap_rebuilt {
+        if let Some((first, last)) = self.highlight_change {
+            self.pending_repaint = self.pending_repaint.widen(first, last, false);
+        }
+        let stable = self.band.active
+            && !self.cached_lines.is_empty()
+            && self
+                .last_sig
+                .as_ref()
+                .is_some_and(|prev| strip_compatible(prev, &self.cache_sig()));
+        if !stable {
+            self.pending_repaint = PendingRepaint::Full;
             return;
         }
-        // The rows whose text re-wrapped, widened by the rows the stateful
-        // highlighter recoloured (an opened `/*` recolours lines below the
-        // edited one without changing their text).
-        let recoloured = self.highlight_change.map(|(a, b)| (a, b, false));
-        let change = match (self.wrap_change, recoloured) {
-            (Some((a0, a1, ac)), Some((b0, b1, _))) => Some((a0.min(b0), a1.max(b1), ac)),
-            (x, None) | (None, x) => x,
-        };
-        let Some((first, last, count_changed)) = change else {
+        let PendingRepaint::Lines {
+            first,
+            last,
+            count_changed,
+        } = self.pending_repaint
+        else {
             return;
         };
-        let Some(prev) = self.last_sig.as_ref() else {
-            return;
-        };
-        let now_no_sel = {
-            let st = self.edit.borrow();
-            st.cursor == st.anchor
-        };
-        let stable = now_no_sel
-            && prev.selection.is_none()
-            && prev.band_active
-            && prev.band_anchor_bits == self.band.anchor.to_bits()
-            && prev.band_over_top_bits == self.band.over_top.to_bits()
-            && prev.band_over_bottom_bits == self.band.over_bottom.to_bits()
-            && prev.w_bits == self.bounds.width.to_bits()
-            && prev.h_bits == self.bounds.height.to_bits()
-            && prev.h_align == self.resolved_h_align()
-            && prev.v_align == self.resolved_v_align()
-            && prev.font_size_bits == self.font_size.to_bits()
-            && prev.h_offset_bits == self.h_offset.to_bits();
-        if !stable || self.cached_lines.is_empty() {
-            return;
-        }
         let n = self.cached_lines.len();
         // A wrap-count change shifts every line from `first` down, so repaint
         // through the last line (the band clip + per-line culling keep the

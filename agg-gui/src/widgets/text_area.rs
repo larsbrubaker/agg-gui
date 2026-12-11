@@ -220,6 +220,10 @@ pub struct TextArea {
 
     /// Cached layout — invalidated when text / font / width changes.
     cached_wrap_width: f64,
+    /// The inner width the rows were last wrapped at; unlike
+    /// `cached_wrap_width`, which `mark_dirty` clears to force a re-wrap, it
+    /// keeps that width (see `refresh_wrap`).
+    wrapped_width: f64,
     cached_lines: Vec<WrappedLine>,
     cached_line_h: f64,
     /// `edit.epoch` observed when `cached_lines` was last (re)built. A
@@ -280,6 +284,9 @@ pub struct TextArea {
     cache: BackbufferCache,
     /// Last painted signature; a change invalidates [`Self::cache`] in `layout`.
     last_sig: Option<TextAreaSig>,
+    /// The bounds' size bits at the last raster (`sig.rs`), which a host may
+    /// set after `layout` stored [`Self::last_sig`].
+    raster_size: Option<(u64, u64)>,
     /// A signature change [`Self::cache`] has not re-rastered for yet: another `layout` before
     /// the paint finds the same signature and must not clear the invalidation.
     sig_unrastered: bool,
@@ -300,14 +307,11 @@ pub struct TextArea {
     /// it repaints only the edited strip). Introspection hook for the edit
     /// tests — a localized edit must bump this, a re-anchor must not.
     strip_raster_count: Cell<u64>,
-    /// Visual-line index range `(first, last)` that changed in the last
-    /// `refresh_wrap` re-wrap, plus whether the total line count changed.
-    /// `None` when nothing re-wrapped or the width changed (full re-flow).
-    /// Feeds [`Self::plan_dirty_strip`], which clears it each layout.
-    wrap_change: Option<(usize, usize, bool)>,
-    /// Every row was wrapped afresh since the last strip plan (a new width,
-    /// font or wrap mode), so the next raster repaints the whole band.
-    wrap_rebuilt: bool,
+    /// What the band buffer is missing since its last raster: widened by every
+    /// `refresh_wrap` re-wrap (an event's or a layout's) and by the rows the
+    /// stateful highlighter recolours, checked each layout by
+    /// [`Self::plan_dirty_strip`], cleared by `paint`. See `band.rs`.
+    pending_repaint: band::PendingRepaint,
     /// Inclusive visual-line range to repaint into the retained band buffer for
     /// a strip-only edit; `None` means repaint the whole band. Set in `layout`
     /// (see [`Self::plan_dirty_strip`]), consumed + cleared in `paint`.
@@ -378,6 +382,7 @@ impl TextArea {
             text_from_builder: false,
             edit,
             cached_wrap_width: -1.0,
+            wrapped_width: -1.0,
             cached_lines: Vec::new(),
             cached_line_h: 0.0,
             cached_epoch: 0,
@@ -399,13 +404,13 @@ impl TextArea {
             select_pivot: (0, 0),
             cache: BackbufferCache::default(),
             last_sig: None,
+            raster_size: None,
             sig_unrastered: false,
             band: band::BandState::default(),
             render_band_offset: Cell::new(None),
             raster_count: Cell::new(0),
             strip_raster_count: Cell::new(0),
-            wrap_change: None,
-            wrap_rebuilt: false,
+            pending_repaint: band::PendingRepaint::Clean,
             render_dirty_lines: Cell::new(None),
             context_menu: crate::widgets::text_context_menu::TextContextMenu::new(),
             context_menu_enabled: true,
@@ -432,15 +437,27 @@ impl TextArea {
         // catches that case so the cache never blits stale wrapping.
         let same_epoch = self.cached_epoch == st.epoch;
         if same_width && same_epoch && !self.cached_lines.is_empty() {
-            // No re-wrap: leave `wrap_change` as it is, so a later
-            // `refresh_wrap` before the strip plan can't clobber the change
-            // range an earlier, re-wrapping call recorded.
             return;
         }
         drop(st);
+        // Within the same tolerance the rows stay wrapped at the width they
+        // were. An edit's own re-wrap (`ensure_cursor_visible`) measures the
+        // bounds, which a host that rounds its children's rects set after
+        // `layout`; wrapping at that width would wrap every row afresh, and
+        // the next layout would wrap them all again at its own, so each key
+        // would repaint the whole band instead of its strip.
+        let inner_w = if (self.wrapped_width - inner_w).abs() < 0.5 {
+            self.wrapped_width
+        } else {
+            inner_w
+        };
         // An area rebuilt on the same history takes over the wrap and
         // highlighting of the one before it (`layout_park.rs`).
         let adopted = self.adopt_parked_layout();
+        // The rows the muted range falls on before the edit: the edit moves
+        // the text under the range, so they may change colour (`muted.rs`).
+        let muted = self.muted_range();
+        let muted_before = muted.and_then(|r| muted::muted_rows(&self.cached_lines, r));
         let st = self.edit.borrow();
         let (update, splice) = self.wrap_cache.update(
             &self.font,
@@ -458,34 +475,40 @@ impl TextArea {
             engine.follow(splice);
         }
         // The changed row range lets an in-place edit re-raster just that
-        // strip. A from-scratch wrap (first build, or a new width or font)
-        // records none, so the next raster repaints the whole band; a width
-        // re-flow would be rejected by `plan_dirty_strip`'s `w_bits` guard
-        // anyway.
-        //
-        // The range waits for the next `layout`'s strip plan, which clears it:
-        // an edit re-wraps here from its own funnel (`ensure_cursor_visible`)
-        // before that layout runs, and several edits between two layouts
-        // widen one range (a row-count change in any of them repaints to the
-        // bottom, so their differing row coordinates stay covered).
+        // strip. It widens the pending repaint, which waits for the paint: an
+        // edit re-wraps here from its own funnel (`ensure_cursor_visible`)
+        // before the next layout runs, and every edit until the paint adds to
+        // it (`band.rs`). A from-scratch wrap (first build, a new width or
+        // font, rows taken over from a parked layout) has no old rows to
+        // compare, so the next raster repaints the whole band.
         let rows_moved = match update {
-            wrap_cache::WrapUpdate::Unchanged => adopted,
+            wrap_cache::WrapUpdate::Unchanged => {
+                if adopted {
+                    self.pending_repaint = band::PendingRepaint::Full;
+                }
+                adopted
+            }
             wrap_cache::WrapUpdate::Rebuilt => {
-                self.wrap_change = None;
-                self.wrap_rebuilt = true;
+                self.pending_repaint = band::PendingRepaint::Full;
                 true
             }
             wrap_cache::WrapUpdate::Spliced(change) => {
-                self.wrap_change = match (self.wrap_change, change) {
-                    (Some((a0, a1, ac)), Some((b0, b1, bc))) => {
-                        Some((a0.min(b0), a1.max(b1), ac || bc))
+                let mut pending = self.pending_repaint;
+                if let Some((first, last, count_changed)) = change {
+                    pending = pending.widen(first, last, count_changed);
+                }
+                if muted.is_some() {
+                    let after = muted.and_then(|r| muted::muted_rows(&self.cached_lines, r));
+                    for (first, last) in muted_before.into_iter().chain(after) {
+                        pending = pending.widen(first, last, false);
                     }
-                    (x, None) | (None, x) => x,
-                };
+                }
+                self.pending_repaint = pending;
                 true
             }
         };
         self.cached_wrap_width = inner_w;
+        self.wrapped_width = inner_w;
         self.cached_epoch = st.epoch;
         drop(st);
         // Line height — a little slacker than tight metrics so
@@ -690,6 +713,10 @@ mod selection_tests;
 mod stateful_highlight_tests;
 #[cfg(test)]
 mod strip_edge_tests;
+#[cfg(test)]
+mod strip_highlight_tests;
+#[cfg(test)]
+mod strip_stale_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

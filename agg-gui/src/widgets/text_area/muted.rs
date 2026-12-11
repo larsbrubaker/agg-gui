@@ -10,7 +10,10 @@
 //! panics; the paint path (`widget_impl`) splits each wrapped line into
 //! coloured runs through the same segmentation as the line highlighter
 //! (`highlight.rs`), and the backbuffer signature includes the range, so a
-//! change of colour alone re-rasters.
+//! change of colour alone re-rasters. An edit moves the text under an
+//! unchanged range, so the rows the range falls on before and after the edit
+//! change colour without changing text: the re-wrap adds both to the strip
+//! repaint ([`muted_rows`], `band.rs`).
 //! Split out of `text_area.rs` (800-line cap).
 
 use super::*;
@@ -18,6 +21,16 @@ use crate::color::Color;
 
 /// The shared cell holding a [`TextArea`]'s muted byte range.
 pub type MutedRange = Rc<Cell<Option<(usize, usize)>>>;
+
+/// The inclusive range of `lines` the absolute muted byte `range` can fall
+/// on: every row whose bytes meet it, by its start and end offsets (a row
+/// it only touches at an edge is included). `None` when it falls on none.
+pub(super) fn muted_rows(lines: &[WrappedLine], range: (usize, usize)) -> Option<(usize, usize)> {
+    let (start, end) = range;
+    let first = lines.partition_point(|l| l.end < start);
+    let past = lines.partition_point(|l| l.start < end);
+    (first < past).then(|| (first, past - 1))
+}
 
 impl TextArea {
     /// Paint bytes `[start, end)` of the buffer, while `range` holds them, in

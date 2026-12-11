@@ -1,6 +1,8 @@
 //! The backbuffer-cache signature of a [`TextArea`]: every input that changes
 //! the cached bitmap (`widget_impl.rs` compares it at each `layout` and drops
-//! the cache on a difference). Split out of `text_area.rs` (800-line cap).
+//! the cache on a difference, and the strip planner in `band.rs` compares it
+//! to decide whether a raster may repaint only the changed rows). Split out
+//! of `text_area.rs` (800-line cap).
 
 use super::*;
 
@@ -64,6 +66,24 @@ pub(super) struct TextAreaSig {
     /// The stateful highlighter's revision (`stateful_highlight.rs`): a
     /// change recolours every line without changing the text.
     pub(super) highlight_revision: u64,
+}
+
+impl TextAreaSig {
+    /// The signature with its size zeroed, for comparing a signature `layout`
+    /// stored with one taken after a host set the bounds (see
+    /// `TextArea::planned_strip`).
+    pub(super) fn without_size(&self) -> Self {
+        Self {
+            w_bits: 0,
+            h_bits: 0,
+            ..self.clone()
+        }
+    }
+}
+
+/// The bits of `bounds`' size, as the signature holds them.
+pub(super) fn size_bits(bounds: Rect) -> (u64, u64) {
+    (bounds.width.to_bits(), bounds.height.to_bits())
 }
 
 impl TextArea {
