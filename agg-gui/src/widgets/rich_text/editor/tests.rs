@@ -616,3 +616,28 @@ fn direct_embed_engages_backbuffer_cache() {
          a framework paint — the cached LCD/RGBA path did not engage"
     );
 }
+
+// ── Cursor over the scroll bar ──────────────────────────────────────────────
+
+/// The pointer is the arrow over the editor's scroll bar (thumb and track)
+/// and the I-beam over its text.
+#[test]
+fn scroll_bar_shows_the_arrow_not_the_i_beam() {
+    use crate::cursor::{current_cursor_icon, reset_cursor_icon, CursorIcon};
+    let blocks: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+    let refs: Vec<&str> = blocks.iter().map(String::as_str).collect();
+    let mut ed = laid_out_editor(plain_doc(&refs), 200.0, 100.0);
+    ed.set_bounds(crate::geometry::Rect::new(0.0, 0.0, 200.0, 100.0));
+    ed.layout(Size::new(200.0, 100.0));
+    assert!(ed.max_scroll_y() > 0.0, "content should overflow");
+    let mut hover = |x: f64, y: f64| {
+        reset_cursor_icon();
+        ed.on_event(&Event::MouseMove {
+            pos: Point::new(x, y),
+        });
+        current_cursor_icon()
+    };
+    assert_eq!(hover(40.0, 50.0), CursorIcon::Text, "text");
+    assert_eq!(hover(195.0, 92.0), CursorIcon::Default, "thumb");
+    assert_eq!(hover(195.0, 8.0), CursorIcon::Default, "track");
+}

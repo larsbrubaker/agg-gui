@@ -605,6 +605,7 @@ mod stateful_highlight;
 mod text_filter;
 mod touch_select;
 mod undo;
+mod undo_group;
 mod undo_stack;
 mod widget_impl;
 mod wrap;
@@ -663,6 +664,8 @@ mod tests;
 mod text_filter_tests;
 #[cfg(test)]
 mod theme_tests;
+#[cfg(test)]
+mod undo_group_tests;
 #[cfg(test)]
 mod undo_tests;
 #[cfg(test)]

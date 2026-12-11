@@ -51,8 +51,11 @@ impl TextArea {
                 let was = self.hovered;
                 self.hovered = self.hit_test(*pos);
                 // Keep the I-beam for the whole selection drag, which may
-                // leave the area (it holds capture).
-                if self.hovered || self.selecting_drag {
+                // leave the area (it holds capture). Over the scroll bar
+                // the pointer stays the arrow, as over any bar (a thumb
+                // drag returned above, leaving the arrow too).
+                let on_bar = self.vbar.hovered_bar || self.vbar.hovered_thumb;
+                if (self.hovered && !on_bar) || self.selecting_drag {
                     set_cursor_icon(CursorIcon::Text);
                 }
                 if self.selecting_drag {
@@ -308,8 +311,7 @@ impl TextArea {
                         self.redo();
                     }
                     Key::Char(c) if !cmd => {
-                        let mut s = [0u8; 4];
-                        self.insert_str(c.encode_utf8(&mut s));
+                        self.insert_typed_char(*c);
                     }
                     _ => return EventResult::Ignored,
                 }

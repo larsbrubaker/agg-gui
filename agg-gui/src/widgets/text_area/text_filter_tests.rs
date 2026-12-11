@@ -44,9 +44,11 @@ fn typing_past_the_limit_is_refused_and_the_key_still_consumed() {
     assert!(press(&mut ta, Key::Enter).is_consumed());
     assert!(press(&mut ta, Key::Tab).is_consumed());
     assert_eq!(ta.text(), "abc", "Enter and Tab are insertions too");
-    // The refused keys left no undo steps: one undo removes the last letter.
+    // The refused keys left no undo steps: one undo takes back the typed
+    // word (one step, `undo_group.rs`) and nothing is left to undo.
     ta.undo();
-    assert_eq!(ta.text(), "ab");
+    assert_eq!(ta.text(), "");
+    assert!(!ta.can_undo());
 }
 
 #[test]

@@ -209,3 +209,67 @@ fn splitter_release_on_bar_keeps_resize_cursor() {
     app.on_mouse_up(200.0, 100.0, MouseButton::Left, Modifiers::default());
     assert_eq!(current_cursor_icon(), CursorIcon::ResizeHorizontal);
 }
+
+// ── Scroll bars over text ────────────────────────────────────────────────
+
+/// A 200×120 text area holding far more lines than it shows, so its
+/// vertical bar is live. Local coords are Y-up: the thumb starts at the top.
+fn overflowing_area() -> crate::TextArea {
+    let text: String = (0..60).map(|i| format!("line {i}\n")).collect();
+    let mut area = crate::TextArea::new(font()).with_text(text);
+    area.layout(Size::new(200.0, 120.0));
+    area.set_bounds(Rect::new(0.0, 0.0, 200.0, 120.0));
+    area.layout(Size::new(200.0, 120.0));
+    area
+}
+
+/// Over a text area's scroll bar, thumb and track alike, the pointer is the
+/// arrow; over its text, the I-beam.
+#[test]
+fn text_area_scroll_bar_shows_the_arrow() {
+    let mut area = overflowing_area();
+    assert_eq!(hover(&mut area, 40.0, 60.0), CursorIcon::Text, "text");
+    assert_eq!(hover(&mut area, 195.0, 112.0), CursorIcon::Default, "thumb");
+    assert_eq!(hover(&mut area, 195.0, 10.0), CursorIcon::Default, "track");
+    assert_eq!(
+        hover(&mut area, 40.0, 60.0),
+        CursorIcon::Text,
+        "back on text"
+    );
+}
+
+/// Dragging a text area's thumb keeps the arrow, even when the pointer
+/// wanders over the text, and the drag scrolls instead of selecting.
+#[test]
+fn text_area_thumb_drag_keeps_the_arrow() {
+    let mut area = overflowing_area();
+    area.on_event(&Event::FocusGained);
+    hover(&mut area, 195.0, 112.0);
+    press(&mut area, 195.0, 112.0);
+    assert_eq!(hover(&mut area, 195.0, 60.0), CursorIcon::Default);
+    assert_eq!(
+        hover(&mut area, 40.0, 40.0),
+        CursorIcon::Default,
+        "over text"
+    );
+    assert!(area.scroll_offset() > 0.0, "the thumb drag scrolled");
+    release(&mut area, 40.0, 40.0);
+    assert_eq!(hover(&mut area, 40.0, 40.0), CursorIcon::Text);
+}
+
+/// A scroll view's bar beside text children: the scroll view claims the
+/// pointer over its bar (and its grab margin, which reaches over the
+/// content), so a text child's I-beam does not show through.
+#[test]
+fn scroll_view_bar_over_text_children_shows_the_arrow() {
+    let mut column = FlexColumn::new();
+    for _ in 0..30 {
+        column = column.add(Box::new(TextField::new(font()).with_font_size(14.0)));
+    }
+    let mut app = App::new(Box::new(ScrollView::new(Box::new(column))));
+    app.layout(Size::new(200.0, 200.0));
+    app.on_mouse_move(50.0, 100.0);
+    assert_eq!(current_cursor_icon(), CursorIcon::Text, "over a field");
+    app.on_mouse_move(195.0, 100.0);
+    assert_eq!(current_cursor_icon(), CursorIcon::Default, "over the bar");
+}

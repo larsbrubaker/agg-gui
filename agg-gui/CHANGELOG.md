@@ -173,6 +173,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   after building the area, and does not want it undoable, calls `clear_undo_history` (or
   `TextAreaHistory::clear`) after loading.
 
+- `TextArea` undo groups typing, as text editors do: a run of typed characters is one step, as is
+  a run of Backspaces or of Deletes, so Ctrl+Z after typing "this" removes the word, not the "s".
+  A step ends at a word boundary (VS Code's rule: a space or punctuation typed after a word
+  starts a new step, which the word typed right after one separator joins, so "this is" undoes to
+  "this" and then to ""; after two or more separators the next word starts its own step; `_` and
+  `'` are word characters), at a caret move, click or selection change, at a switch between
+  typing and deleting, and after a pause of a second or more (read from the UI clock, so a
+  virtual clock drives it in tests). Paste, cut, Enter, Tab, word and selection deletes, an
+  input-method commit, a key-chord edit and an outside change (including
+  `TextAreaHistory::record_outside_change`) are steps of their own. Redo reapplies whole steps.
+  A run continues on an area rebuilt on the same `TextAreaHistory`. Typing into a run replaces
+  the step's end snapshot rather than adding one, so the history's memory grows per step, not per
+  keystroke.
+
 - `Visuals::for_preference(ThemePreference::System)` gives the palette of the OS theme instead of
   always the dark one. A build with `default-features = false` keeps the dark palette for `System`
   unless it turns `system-theme` on.
@@ -205,6 +219,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - An unwrapped `TextArea` bound to a `TextAreaHistory` no longer measures every line of its text
   when it is built (6.4 s for a 100k-line file): the restored sideways scroll is clamped by
   measuring lines only until one is wide enough, and not at all when there is none to restore.
+- The pointer over a `TextArea`'s or `RichTextEdit`'s scroll bar (thumb or track) is the arrow,
+  not the text I-beam. `ScrollView` and the Markdown editor already showed the arrow there.
 
 - An SVG picture loaded through a markdown view's remote image loader (`HttpRemoteImageLoader`
   included) or `decode_image_bytes` no longer reads the files its `<image href>` names: only

@@ -26,6 +26,13 @@ fn type_char(ta: &mut TextArea, c: char) {
     key(ta, Key::Char(c), Modifiers::default());
 }
 
+/// Type `c` as an undo step of its own: the run of typing it would extend
+/// (`undo_group.rs`) is ended first, as a caret move or a pause would.
+fn type_step(ta: &mut TextArea, c: char) {
+    ta.break_undo_group();
+    type_char(ta, c);
+}
+
 fn ctrl(shift: bool) -> Modifiers {
     Modifiers {
         ctrl: true,
@@ -51,11 +58,11 @@ fn undo_returns_to_the_baseline_text_not_the_initial_empty_state() {
 }
 
 #[test]
-fn each_typed_character_is_one_step_and_the_chords_undo_and_redo() {
+fn separate_steps_and_the_chords_undo_and_redo() {
     let mut ta = area("");
     ta.set_text_as_undo_baseline("", 0);
     for c in "abc".chars() {
-        type_char(&mut ta, c);
+        type_step(&mut ta, c);
     }
     key(&mut ta, Key::Char('z'), ctrl(false));
     assert_eq!(ta.text(), "ab");
@@ -85,8 +92,8 @@ fn cmd_z_undoes_on_macos() {
 #[test]
 fn a_new_edit_after_undo_forgets_the_undone_steps() {
     let mut ta = area("");
-    type_char(&mut ta, 'a');
-    type_char(&mut ta, 'b');
+    type_step(&mut ta, 'a');
+    type_step(&mut ta, 'b');
     ta.undo();
     type_char(&mut ta, 'c');
     ta.redo();

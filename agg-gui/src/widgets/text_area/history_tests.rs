@@ -44,6 +44,13 @@ fn type_char(ta: &mut TextArea, c: char) {
     });
 }
 
+/// Type `c` as an undo step of its own: the run of typing it would extend
+/// (`undo_group.rs`) is ended first, as a caret move or a pause would.
+fn type_step(ta: &mut TextArea, c: char) {
+    ta.break_undo_group();
+    type_char(ta, c);
+}
+
 fn ctrl_z(ta: &mut TextArea) {
     ta.on_event(&Event::KeyDown {
         key: Key::Char('z'),
@@ -58,8 +65,8 @@ fn ctrl_z(ta: &mut TextArea) {
 fn undo_and_redo_survive_a_rebuild_with_the_same_handle() {
     let history = TextAreaHistory::new(state("ab"));
     let mut first = area_on(&history);
-    type_char(&mut first, 'c');
-    type_char(&mut first, 'd');
+    type_step(&mut first, 'c');
+    type_step(&mut first, 'd');
     drop(first);
 
     let mut second = area_on(&history);
@@ -84,13 +91,13 @@ fn undo_and_redo_survive_a_rebuild_with_the_same_handle() {
 }
 
 #[test]
-fn each_typed_character_stays_one_step_across_a_rebuild() {
+fn separate_steps_stay_separate_across_a_rebuild() {
     let history = TextAreaHistory::new(state(""));
     let mut first = area_on(&history);
-    type_char(&mut first, 'a');
+    type_step(&mut first, 'a');
     drop(first);
     let mut second = area_on(&history);
-    type_char(&mut second, 'b');
+    type_step(&mut second, 'b');
     second.undo();
     assert_eq!(second.text(), "a");
     second.undo();
@@ -306,7 +313,7 @@ fn typed_steps(history: &TextAreaHistory, steps: usize) -> TextArea {
     let mut ta = area_on(history);
     ta.set_cursor_to_end();
     for _ in 0..steps {
-        type_char(&mut ta, 'k');
+        type_step(&mut ta, 'k');
     }
     ta
 }

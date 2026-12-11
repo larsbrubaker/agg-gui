@@ -16,12 +16,20 @@
 //! [`MIN_UNDO_STEPS`], so a few edits to a text bigger than the budget can
 //! still be undone (a 5 MB file then keeps about 55 MB).
 //!
+//! Edits in one run (typing a word, a Backspace run; see `undo_group.rs`)
+//! share a step: a keystroke that extends the run replaces the newest step's
+//! `after` snapshot instead of pushing a step, so typing keeps one snapshot
+//! per step, not one per keystroke. While a run is open the newest step's
+//! `after` is the baseline; every path that moves the baseline any other way
+//! (accept, an outside change, undo, redo, clear) ends the run.
+//!
 //! The TextArea-facing half (the edit funnels, `undo`, `redo`, baselines)
 //! lives in `undo.rs`.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use super::undo_group::{EditKind, OpenGroup};
 use crate::widgets::text_field_core::TextEditState;
 
 /// The most undo steps a history keeps (agg-sharp's `UndoBuffer` default).
@@ -70,6 +78,9 @@ pub(super) struct TextAreaUndoHistory {
     /// someone changed the text through the shared handle since.
     last_epoch: u64,
     byte_budget: usize,
+    /// The run the newest step belongs to, while the next edit may extend
+    /// it (`undo_group.rs`).
+    open_group: Option<OpenGroup>,
 }
 
 impl TextAreaUndoHistory {
@@ -84,6 +95,7 @@ impl TextAreaUndoHistory {
             },
             last_epoch: st.epoch,
             byte_budget: DEFAULT_UNDO_BYTE_BUDGET,
+            open_group: None,
         }
     }
 
@@ -109,23 +121,58 @@ impl TextAreaUndoHistory {
 
     /// Make `st` where the next step starts, without a step.
     pub(super) fn accept(&mut self, st: &TextEditState) {
+        self.open_group = None;
         self.last_recorded = self.snapshot(st);
         self.last_epoch = st.epoch;
     }
 
+    /// End the open run: the next edit is a new step.
+    pub(super) fn break_group(&mut self) {
+        self.open_group = None;
+    }
+
+    /// End the open run unless the caret and selection in `st` are where the
+    /// last step left them: a caret move or selection change the area did
+    /// not announce (a program setting the caret) still starts a new step.
+    pub(super) fn break_group_if_caret_moved(&mut self, st: &TextEditState) {
+        if st.cursor != self.last_recorded.cursor || st.anchor != self.last_recorded.anchor {
+            self.open_group = None;
+        }
+    }
+
     /// Record the state now as a step from the baseline, or, when the text
-    /// is unchanged, only move the baseline's caret and selection.
-    pub(super) fn record(&mut self, st: &TextEditState) {
+    /// is unchanged, only move the baseline's caret and selection. An edit
+    /// of `kind` that extends the open run (`undo_group.rs`) becomes part of
+    /// the newest step instead: its `after` is replaced, no step is added.
+    pub(super) fn record(&mut self, st: &TextEditState, kind: EditKind) {
         let now = self.snapshot(st);
+        let mut merged = false;
         if !Rc::ptr_eq(&now.text, &self.last_recorded.text) {
-            let before = self.last_recorded.clone();
-            self.push(Step {
-                before,
-                after: now.clone(),
-            });
+            let at = crate::clock::now();
+            let extended = self.open_group.and_then(|g| g.extend(kind, at));
+            match (extended, self.undo.last_mut()) {
+                (Some(group), Some(step)) if self.redo.is_empty() => {
+                    step.after = now.clone();
+                    self.open_group = Some(group);
+                    merged = true;
+                }
+                _ => {
+                    let before = self.last_recorded.clone();
+                    self.push(Step {
+                        before,
+                        after: now.clone(),
+                    });
+                    self.open_group = OpenGroup::start(kind, at);
+                }
+            }
         }
         self.last_recorded = now;
         self.last_epoch = st.epoch;
+        if merged {
+            // The step's text grew or shrank in place: re-check the budget
+            // (a new step was checked as it was pushed).
+            self.enforce_limits();
+        }
     }
 
     /// Bring the history up to the buffer before an edit, undo or redo: text
@@ -138,7 +185,8 @@ impl TextAreaUndoHistory {
             return;
         }
         if self.outside_change_pending(st) {
-            self.record(st);
+            self.open_group = None;
+            self.record(st, EditKind::Other);
         } else {
             self.accept(st);
         }
@@ -149,6 +197,7 @@ impl TextAreaUndoHistory {
         let Some(step) = self.undo.pop() else {
             return false;
         };
+        self.open_group = None;
         step.before.restore_into(st);
         self.last_recorded = step.before.clone();
         self.last_epoch = st.epoch;
@@ -161,6 +210,7 @@ impl TextAreaUndoHistory {
         let Some(step) = self.redo.pop() else {
             return false;
         };
+        self.open_group = None;
         step.after.restore_into(st);
         self.last_recorded = step.after.clone();
         self.last_epoch = st.epoch;

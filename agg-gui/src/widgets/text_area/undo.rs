@@ -4,15 +4,17 @@
 //! `SetTextAsUndoBaseline`, the `Text` setter) plus its line-end
 //! normalisation (`TextLineEndings`).
 //!
-//! As in C#, every edit is one step that pairs the state the previous step
-//! (or the last undo, redo or reset) left with the state now, so each step
-//! undoes to exactly where the one before it left off. A caret moved without
-//! editing is not restored by undo. C#'s `MergeTypingDuringUndo` never merged
-//! anything (both of its branches record a step), so each typed character is
-//! its own step here too.
+//! As in C#, every step pairs the state the previous step (or the last undo,
+//! redo or reset) left with the state after it, so each step undoes to
+//! exactly where the one before it left off. A caret moved without editing
+//! is not restored by undo. Unlike C# (whose `MergeTypingDuringUndo` never
+//! merged anything), a run of typing or of Backspaces is one step, up to a
+//! word boundary, a caret move, a pause or any other edit, as in VS Code:
+//! the rules are in `undo_group.rs`.
 //!
 //! The edit funnels in `edit_ops.rs` call [`TextArea::begin_undoable_edit`]
-//! before and [`TextArea::record_edit`] after they change the text. A change
+//! before and [`TextArea::record_edit`] (or [`TextArea::record_edit_as`],
+//! naming the edit's kind for coalescing) after they change the text. A change
 //! made through the shared [`TextEditState`] handle by someone else (another
 //! view writing back, a replace, a reload the app does not clear), detected by
 //! its content epoch, becomes a step of its own when the area next edits,
@@ -36,6 +38,7 @@
 //! position maps to the same index the user sees.
 
 use super::caret_api::byte_of_char;
+use super::undo_group::EditKind;
 use super::*;
 
 /// C#'s `TextLineEndings.Normalize(text, charIndex, out normalizedCharIndex)`:
@@ -70,14 +73,31 @@ impl TextArea {
     pub(super) fn begin_undoable_edit(&mut self) {
         self.end_composition(true);
         let st = self.edit.borrow();
-        self.history.inner_mut().undo.catch_up(&st);
+        let mut history = self.history.inner_mut();
+        history.undo.catch_up(&st);
+        history.undo.break_group_if_caret_moved(&st);
     }
 
-    /// Make the edit just applied one undo step (C#'s `RecordEdit`). An edit
-    /// that left the text as it was (a backspace at the start) adds no step.
+    /// Make the edit just applied one undo step of its own (C#'s
+    /// `RecordEdit`). An edit that left the text as it was (a backspace at
+    /// the start) adds no step.
     pub(super) fn record_edit(&mut self) {
+        self.record_edit_as(EditKind::Other);
+    }
+
+    /// Record the edit just applied as an edit of `kind`: it extends the
+    /// newest step when it continues that step's run (`undo_group.rs`),
+    /// otherwise it is a new step.
+    pub(super) fn record_edit_as(&mut self, kind: EditKind) {
         let st = self.edit.borrow();
-        self.history.inner_mut().undo.record(&st);
+        self.history.inner_mut().undo.record(&st, kind);
+    }
+
+    /// End the run of typing or deleting the newest step belongs to, so the
+    /// next edit is a step of its own. The caret and selection moves call it
+    /// (`edit_ops.rs`), so moving away and back still ends the run.
+    pub(super) fn break_undo_group(&self) {
+        self.history.inner_mut().undo.break_group();
     }
 
     /// Undo the last edit (Cmd/Ctrl+Z). Nothing happens when there is none,

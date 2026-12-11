@@ -395,3 +395,23 @@ fn scrolling_changes_which_blocks_draw() {
     assert!(bottom.start > top.end - 1);
     assert_eq!(bottom.end - 1, 59);
 }
+
+/// The pointer is the arrow over the editor's scroll bar and the I-beam over
+/// its text.
+#[test]
+fn the_scroll_bar_shows_the_arrow_not_the_i_beam() {
+    use agg_gui::{current_cursor_icon, reset_cursor_icon, CursorIcon, Event};
+    let mut c = Container::new(&paragraphs(60), 400.0, 200.0);
+    c.draw();
+    assert!(c.editor.max_scroll_from_top() > 0.0, "content overflows");
+    let mut hover = |x: f64, y: f64| {
+        reset_cursor_icon();
+        c.editor.on_event(&Event::MouseMove {
+            pos: Point::new(x, y),
+        });
+        current_cursor_icon()
+    };
+    assert_eq!(hover(40.0, 185.0), CursorIcon::Text, "text");
+    assert_eq!(hover(395.0, 185.0), CursorIcon::Default, "thumb");
+    assert_eq!(hover(395.0, 10.0), CursorIcon::Default, "track");
+}

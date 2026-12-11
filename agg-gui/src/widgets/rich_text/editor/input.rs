@@ -38,7 +38,9 @@ impl RichTextEdit {
                 };
                 let was = self.hovered;
                 self.hovered = self.hit_test_local(*pos);
-                if self.hovered {
+                // The arrow over the scroll bar, the I-beam over the text.
+                let on_bar = self.vbar.hovered_bar || self.vbar.hovered_thumb;
+                if self.hovered && !on_bar {
                     set_cursor_icon(CursorIcon::Text);
                 }
                 if self.selecting_drag {

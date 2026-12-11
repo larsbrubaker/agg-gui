@@ -46,6 +46,13 @@ fn type_char(ta: &mut TextArea, c: char) {
     key(ta, Key::Char(c));
 }
 
+/// Type `c` as an undo step of its own: the run of typing it would extend
+/// (`undo_group.rs`) is ended first, as a caret move or a pause would.
+fn type_step(ta: &mut TextArea, c: char) {
+    ta.break_undo_group();
+    type_char(ta, c);
+}
+
 fn preedit(ta: &mut TextArea, text: &str) {
     ta.on_event(&Event::ImePreedit {
         text: text.to_string(),
@@ -225,7 +232,7 @@ fn typed(history: &TextAreaHistory, steps: usize) -> TextArea {
     let mut ta = area_on(history);
     ta.set_cursor_to_end();
     for _ in 0..steps {
-        type_char(&mut ta, 'k');
+        type_step(&mut ta, 'k');
     }
     ta
 }

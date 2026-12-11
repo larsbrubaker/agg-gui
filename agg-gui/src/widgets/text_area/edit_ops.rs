@@ -4,12 +4,15 @@
 //! These are the low-level funnels the widget's key/mouse handlers call:
 //! `insert_str`/`delete` mutate the buffer (`replace_before_caret_now`, the
 //! on-screen keyboard's word replacement, through `insert_str`) (and fire `on_change` — see
-//! `callbacks.rs` — and record one undo step each — see `undo.rs`), while `move_cursor_to`/`move_char`/`move_line` reposition
-//! the caret without touching the text. They are `pub(super)` so the sibling
+//! `callbacks.rs` — and record an undo step each — see `undo.rs`; typed
+//! characters and single Backspaces / Deletes extend the step of their run,
+//! see `undo_group.rs`), while `move_cursor_to`/`move_char`/`move_line` reposition
+//! the caret without touching the text, ending any such run. They are `pub(super)` so the sibling
 //! `widget_impl` and `scroll` modules can drive them. Every text-changing
 //! funnel returns without a change while the area is read-only
 //! (`read_only.rs`), whatever path reached it.
 
+use super::undo_group::EditKind;
 use super::*;
 
 impl TextArea {
@@ -18,6 +21,19 @@ impl TextArea {
     /// the edit is one undo step (`undo.rs`). The text filter judges it first
     /// and may refuse it or cut it short (`text_filter.rs`).
     pub(super) fn insert_str(&mut self, s: &str) {
+        self.insert_str_as(s, EditKind::Other);
+    }
+
+    /// Insert one typed character at the cursor as [`insert_str`](Self::insert_str)
+    /// does, recorded so that a run of typing shares one undo step
+    /// (`undo_group.rs`).
+    pub(super) fn insert_typed_char(&mut self, c: char) {
+        let mut buf = [0u8; 4];
+        self.insert_str_as(c.encode_utf8(&mut buf), EditKind::Typed(c));
+    }
+
+    /// [`insert_str`](Self::insert_str), recording the edit as `kind`.
+    fn insert_str_as(&mut self, s: &str, kind: EditKind) {
         if self.read_only {
             return;
         }
@@ -36,7 +52,7 @@ impl TextArea {
         st.anchor = st.cursor;
         st.note_text_change();
         drop(st);
-        self.record_edit();
+        self.record_edit_as(kind);
         self.mark_dirty();
         self.notify_change();
     }
@@ -51,6 +67,13 @@ impl TextArea {
         self.begin_undoable_edit();
         let mut st = self.edit.borrow_mut();
         let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+        // A run of single-character deletes at a collapsed caret shares a
+        // step (`undo_group.rs`); a selection delete is a step of its own.
+        let kind = match (lo != hi, dir.signum()) {
+            (false, -1) => EditKind::DeleteBackward,
+            (false, 1) => EditKind::DeleteForward,
+            _ => EditKind::Other,
+        };
         if lo != hi {
             st.text.replace_range(lo..hi, "");
             st.cursor = lo;
@@ -68,7 +91,7 @@ impl TextArea {
         }
         st.note_text_change();
         drop(st);
-        self.record_edit();
+        self.record_edit_as(kind);
         self.mark_dirty();
         self.notify_change();
     }
@@ -330,6 +353,7 @@ impl TextArea {
     /// Set anchor and cursor to a sorted `[start, end)` selection, caret at the
     /// end.
     pub(super) fn set_selection(&mut self, start: usize, end: usize) {
+        self.break_undo_group();
         let mut st = self.edit.borrow_mut();
         let len = st.text.len();
         st.anchor = start.min(len);
@@ -339,6 +363,7 @@ impl TextArea {
     /// Place the caret at `cursor` with the selection anchored at `anchor`
     /// (both clamped to the text length).
     pub(super) fn set_caret_anchor(&mut self, cursor: usize, anchor: usize) {
+        self.break_undo_group();
         let mut st = self.edit.borrow_mut();
         let len = st.text.len();
         st.cursor = cursor.min(len);
@@ -349,6 +374,7 @@ impl TextArea {
     /// collapses anchor with cursor; `true` leaves the anchor alone
     /// so a selection is extended.
     pub(super) fn move_cursor_to(&mut self, pos: usize, with_selection: bool) {
+        self.break_undo_group();
         let mut st = self.edit.borrow_mut();
         let p = pos.min(st.text.len());
         st.cursor = p;
