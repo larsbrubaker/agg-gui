@@ -152,18 +152,6 @@ pub fn byte_at_x(font: &Font, text: &str, font_size: f64, target_x: f64) -> usiz
 // Shared edit state
 // ---------------------------------------------------------------------------
 
-/// The mutable editing state shared between `TextField` and its undo commands.
-///
-/// `epoch` is a monotonically-increasing text-content revision. It lets a
-/// widget that caches something derived from `text` (e.g. `TextArea`'s wrapped
-/// visual lines) detect when the text was mutated *through a different owner of
-/// the same shared handle* — the case where the widget's own internal
-/// invalidation never ran. Bump it via [`note_text_change`](Self::note_text_change)
-/// whenever `text` is modified through a shared reference; cursor/anchor-only
-/// moves must NOT bump it (they don't affect wrapping). A write that skips it
-/// is invisible to everything that watches the epoch: the wrap cache stays
-/// stale, and a `TextArea`'s undo history (`TextAreaHistory`) neither records
-/// it as a step nor notices the text moved under its last step.
 /// Most bytes of room a buffer is given past its text ([`text_buffer_capacity`]).
 const MAX_HEADROOM: usize = 16 << 20;
 
@@ -178,6 +166,18 @@ pub fn text_buffer_capacity(len: usize) -> usize {
     len.saturating_add((len / 8).min(MAX_HEADROOM))
 }
 
+/// The mutable editing state shared between `TextField` and its undo commands.
+///
+/// `epoch` is a monotonically-increasing text-content revision. It lets a
+/// widget that caches something derived from `text` (e.g. `TextArea`'s wrapped
+/// visual lines) detect when the text was mutated *through a different owner of
+/// the same shared handle* — the case where the widget's own internal
+/// invalidation never ran. Bump it via [`note_text_change`](Self::note_text_change)
+/// whenever `text` is modified through a shared reference; cursor/anchor-only
+/// moves must NOT bump it (they don't affect wrapping). A write that skips it
+/// is invisible to everything that watches the epoch: the wrap cache stays
+/// stale, and a `TextArea`'s undo history (`TextAreaHistory`) neither records
+/// it as a step nor notices the text moved under its last step.
 #[derive(Clone, Default)]
 pub struct TextEditState {
     pub text: String,
