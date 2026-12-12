@@ -17,11 +17,14 @@
 //! before it reads their rows for anything it shows or measures: in every
 //! layout, the lines of the rows in view and a margin of a view and a half
 //! above and below it, which covers the over-scan band (`band.rs`) and a
-//! PageUp or PageDown ([`TextArea::resolve_view`]); and before a key reads
-//! the caret's row, and again once the caret has moved, the lines around it
-//! ([`TextArea::resolve_for_caret`]), so ArrowUp and ArrowDown, PageUp and
-//! PageDown, and Home and End on a wrapped row move over real rows wherever
-//! the view is. A line whose estimate was wrong changes the row count: the
+//! PageUp or PageDown ([`TextArea::resolve_view`]), and the lines around the
+//! caret's ([`TextArea::resolve_around_caret`]), so the caret paint, the
+//! input-method area and `insert_bar_position`, which read the caret's row
+//! without resolving it, see its real rows after any layout; and before a
+//! key reads the caret's row, and again once the caret has moved, the lines
+//! around it ([`TextArea::resolve_for_caret`]), so ArrowUp and ArrowDown,
+//! PageUp and PageDown, and Home and End on a wrapped row move over real
+//! rows wherever the view is. A line whose estimate was wrong changes the row count: the
 //! row at the top of the view keeps its line (the scroll offset moves by the
 //! rows gained or lost above it), unless the view was at the end, which it
 //! stays at, so the last row stays at the bottom; and the band is painted
@@ -244,7 +247,10 @@ impl TextArea {
     /// Wrap the lines around the caret's, a view's worth of lines on each
     /// side, that are not wrapped yet: the caret's row and the rows a caret
     /// move or a scroll to it reads are then exact. A move by up to a page
-    /// of rows stays inside them, every line being a row at least.
+    /// of rows stays inside them, every line being a row at least. Every
+    /// layout calls it, after [`resolve_view`](Self::resolve_view), for the
+    /// readers of the caret's row that take `&self` (the module header); a
+    /// range already wrapped costs a walk over its lines' entries.
     pub(super) fn resolve_around_caret(&mut self) {
         let line_h = self.cached_line_h;
         if !self.word_wrap || line_h <= 0.0 {

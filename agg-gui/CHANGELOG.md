@@ -399,6 +399,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- `TextArea::insert_bar_position`, the input-method candidate area and the caret paint right after
+  a text is set with the caret at its end, or after a width change, put the caret on its real row
+  rather than on an estimate of the rows of a line far from the view: every layout now wraps the
+  lines around the caret's for real, as it does those in view.
+
 - `TextArea`: text set over a long unwrapped row whose characters fall elsewhere (a middle pen
   checkpoint inside a character while the last one is not) no longer panics in a click, a vertical
   caret move or a paint before the next layout; every checkpoint is checked against the text.

@@ -5,7 +5,10 @@
 //!   wrapped row land where they land over the text wrapped whole, wherever
 //!   the view is when the key comes: the caret's lines and the lines a move
 //!   reaches are wrapped for real before their rows are read
-//!   ([`TextArea::resolve_for_caret`]).
+//!   ([`TextArea::resolve_for_caret`]). A layout wraps the caret's lines
+//!   itself, so the setups put the caret on a far line through the shared
+//!   `TextEditState` (as an app's own buttons set it), with no layout
+//!   between that and the key: the key finds the caret's lines estimated.
 //! - A view scrolled to the end (by the scroll bar, the wheel or the offset
 //!   set) shows the last row at the bottom once the lines in it are wrapped
 //!   for real: the bottom stays put rather than the top.
@@ -57,25 +60,42 @@ fn press_both(lazy: &mut TextArea, whole: &mut TextArea, width: f64, keys: &[Key
 /// letters an estimate gives too few rows.
 const FAR_LINE: usize = 4_004;
 
-/// The caret `into` bytes into [`FAR_LINE`], the view then scrolled to the
-/// top and the area narrowed by 37 px: every line but those in view is
-/// estimated again, the caret's among them.
+/// Put the caret (and the anchor) at byte `at` through the shared
+/// `TextEditState`, as an app's own buttons do, with no layout after it.
+fn put_caret(ta: &mut TextArea, at: usize) {
+    let mut st = ta.edit.borrow_mut();
+    st.cursor = at;
+    st.anchor = at;
+}
+
+/// The area laid out with the caret at the start and the view at the top,
+/// then the caret put at the end of the text: the lines there are estimated.
+fn caret_put_at_the_end(ta: &mut TextArea) {
+    put_caret(ta, 0);
+    frame_at(ta, W);
+    let end = ta.text().len();
+    put_caret(ta, end);
+}
+
+/// The view scrolled to the top and the area narrowed by 37 px, which
+/// estimates every line again but those in view and the caret's (at the
+/// end), then the caret put `into` bytes into [`FAR_LINE`]: an estimated
+/// line.
 fn caret_far_then_narrowed(into: usize) -> impl Fn(&mut TextArea) {
     move |ta: &mut TextArea| {
-        frame_at(ta, W);
-        let start = ta.wrap_cache.index().line_start(FAR_LINE);
-        ta.move_cursor_to(start + into, false);
         frame_at(ta, W);
         ta.set_scroll_offset(0.0);
         frame_at(ta, W);
         frame_at(ta, W - 37.0);
+        let start = ta.wrap_cache.index().line_start(FAR_LINE);
+        put_caret(ta, start + into);
     }
 }
 
 #[test]
 fn arrow_up_from_a_caret_at_the_end_of_a_text_opened_at_the_top() {
     let text = misjudged(8_000);
-    let (mut lazy, mut whole) = lazy_and_whole(&text, W, |ta| frame_at(ta, W));
+    let (mut lazy, mut whole) = lazy_and_whole(&text, W, caret_put_at_the_end);
     let last = lazy.wrap_cache.index().line_count() - 1;
     assert_eq!(estimated(&lazy, last - 2..last + 1), 3, "setup: estimated");
     let keys = [Key::ArrowUp, Key::ArrowUp];
@@ -96,7 +116,7 @@ fn arrow_down_from_a_far_caret_after_the_width_changed() {
 #[test]
 fn page_up_from_a_caret_at_the_end_of_a_text_opened_at_the_top() {
     let text = misjudged(8_000);
-    let (mut lazy, mut whole) = lazy_and_whole(&text, W, |ta| frame_at(ta, W));
+    let (mut lazy, mut whole) = lazy_and_whole(&text, W, caret_put_at_the_end);
     let keys = [Key::PageUp, Key::PageUp];
     press_both(&mut lazy, &mut whole, W, &keys, "PageUp");
 }

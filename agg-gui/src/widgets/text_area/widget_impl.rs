@@ -231,6 +231,11 @@ impl Widget for TextArea {
         // keeping the line at the top of the view in place (`lazy_wrap.rs`),
         // before the band is planned over their rows.
         self.resolve_view();
+        // And the lines around the caret's, wherever the view is (a text set
+        // with the caret at its end, a new width): the caret paint, the
+        // input-method area and `insert_bar_position` read the caret's row
+        // after this layout without resolving it themselves.
+        self.resolve_around_caret();
 
         // Re-plan the over-scan band now that wrap + offset are settled. This
         // only re-anchors (and thus changes the sig → re-raster) when the offset
