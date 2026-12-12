@@ -517,7 +517,7 @@ fn a_checkpoint_walked_from_one_the_walk_overwrote_is_walked_again() {
     c.sync(&text);
     c.show((0, 40));
     c.show((60, 100));
-    text.insert_str(2, "x");
+    text.insert(2, 'x');
     c.sync(&text);
     c.show((0, 40));
     c.show((130, 170));
