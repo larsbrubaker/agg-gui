@@ -58,7 +58,9 @@ pub trait StatefulHighlighter: 'static {
     ///
     /// The default calls `highlight_line` and drops the spans. A highlighter
     /// that can follow the state without making spans (no keyword lookups,
-    /// colours or allocations) overrides it with that faster scan.
+    /// colours or allocations) overrides it with that faster scan, and a
+    /// highlighter that wraps another one forwards it as it forwards
+    /// `highlight_line`, or the wrapped one's scan goes unused.
     fn next_state(&self, line: &str, state_in: &Self::State) -> Self::State {
         self.highlight_line(line, state_in).1
     }
