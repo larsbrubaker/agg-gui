@@ -313,3 +313,53 @@ fn a_diff_of_parts_is_the_diff_of_the_whole() {
         }
     }
 }
+
+/// [`a_diff_of_parts_is_the_diff_of_the_whole`] over random texts of
+/// multibyte characters, cut into random parts at random char boundaries,
+/// against random edits of them: the parts must give exactly `diff`'s
+/// result, the prefix pulled back to a char boundary before the suffix is
+/// measured.
+#[test]
+fn a_diff_of_random_parts_is_the_diff_of_the_whole() {
+    use super::text_edit::{diff, diff_parts};
+    let alphabet = ["日", "本", "a", "é", "\n", "語", "b"];
+    for seed in 1..3000u64 {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let old: String = (0..next(12))
+            .map(|_| alphabet[next(alphabet.len())])
+            .collect();
+        let mut new = old.clone();
+        for _ in 0..1 + next(3) / 2 {
+            let bounds: Vec<usize> = (0..=new.len())
+                .filter(|&i| new.is_char_boundary(i))
+                .collect();
+            let at = bounds[next(bounds.len())];
+            let end =
+                bounds[(bounds.partition_point(|&b| b <= at) + next(3)).min(bounds.len() - 1)];
+            let insert: String = (0..next(4))
+                .map(|_| alphabet[next(alphabet.len())])
+                .collect();
+            new.replace_range(at..end.max(at), &insert);
+        }
+        let bounds: Vec<usize> = (0..=old.len())
+            .filter(|&i| old.is_char_boundary(i))
+            .collect();
+        let mut cuts: Vec<usize> = (0..next(5)).map(|_| bounds[next(bounds.len())]).collect();
+        cuts.push(0);
+        cuts.push(old.len());
+        cuts.sort_unstable();
+        let parts: Vec<&str> = cuts.windows(2).map(|w| &old[w[0]..w[1]]).collect();
+        let want = diff(&old, &new).map(|e| (e.at, e.removed.len(), e.inserted.len()));
+        assert_eq!(
+            diff_parts(&parts, &new),
+            want,
+            "seed {seed}: {old:?} as {parts:?} -> {new:?}"
+        );
+    }
+}

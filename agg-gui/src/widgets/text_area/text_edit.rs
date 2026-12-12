@@ -60,17 +60,6 @@ pub(super) fn diff_parts(old: &[&str], new: &str) -> Option<(usize, usize, usize
     if p == ol && p == nl {
         return None;
     }
-    let max = ol.min(nl) - p;
-    let mut s = 0;
-    for part in old.iter().rev() {
-        let b = part.as_bytes();
-        let rest = nb.get(..nl - s).unwrap_or(&[]);
-        let n = common_suffix(b, rest, (max - s).min(b.len()));
-        s += n;
-        if n < b.len() || s == max {
-            break;
-        }
-    }
     // The old text's byte at `i`, for its char boundaries.
     let old_byte = |mut i: usize| {
         for part in old {
@@ -82,8 +71,22 @@ pub(super) fn diff_parts(old: &[&str], new: &str) -> Option<(usize, usize, usize
         None
     };
     let old_boundary = |i: usize| old_byte(i).is_none_or(|b| b & 0xC0 != 0x80);
+    // The prefix is pulled back to a char boundary before the suffix is
+    // measured, as `diff` does, so the suffix may reach as far as it does
+    // there.
     while !(old_boundary(p) && new.is_char_boundary(p)) {
         p -= 1;
+    }
+    let max = ol.min(nl) - p;
+    let mut s = 0;
+    for part in old.iter().rev() {
+        let b = part.as_bytes();
+        let rest = nb.get(..nl - s).unwrap_or(&[]);
+        let n = common_suffix(b, rest, (max - s).min(b.len()));
+        s += n;
+        if n < b.len() || s == max {
+            break;
+        }
     }
     while !(old_boundary(ol - s) && new.is_char_boundary(nl - s)) {
         s -= 1;
