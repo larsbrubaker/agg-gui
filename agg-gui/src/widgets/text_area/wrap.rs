@@ -126,7 +126,7 @@ pub(super) fn line_rows(para: &str, rows: Vec<Row>) -> Option<Box<LineRows>> {
         [row] => row.start == 0 && row.end == para.len() && para.trim_end().len() < LONG_ROW,
         _ => false,
     };
-    (!plain).then(|| Box::new(LineRows(rows, None, 0)))
+    (!plain).then(|| Box::new(LineRows(rows, None, 0, None)))
 }
 
 /// Wrap one paragraph `para` (a source line without its `'\n'`), appending

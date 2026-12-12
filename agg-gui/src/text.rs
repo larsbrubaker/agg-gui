@@ -51,6 +51,8 @@ pub use shape_cache::{
     measure_advance_with, measure_text_metrics_with, shape_cache_len, shape_glyphs,
     shape_glyphs_with, with_shaped_glyphs, with_shaped_glyphs_with,
 };
+#[cfg(test)]
+pub(crate) use shape_hints::hint_scan_bytes;
 pub use shape_hints::{TextDirection, TextScript, TextShapeHints};
 // The text-area word wrap measures each source line from one shaping.
 #[cfg(test)]

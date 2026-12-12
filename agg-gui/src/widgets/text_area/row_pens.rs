@@ -84,7 +84,7 @@ pub(super) struct RowPens {
     /// The row's shaping hints ([`TextShapeHints::of_text`]) and the byte of
     /// the character that decided them, once asked: every window is shaped
     /// with them. Marks are made only after them.
-    hints: Option<(TextShapeHints, Option<usize>)>,
+    hints: Option<DecidedHints>,
     /// The windows shaped last ([`RowPens::pens_near`]), newest last: the
     /// caret, a click and the paint of a row in view ask about the same
     /// one or two again and again.
@@ -102,6 +102,31 @@ struct NearWindow {
 
 /// Windows a [`RowPens`] keeps.
 const KEPT_WINDOWS: usize = 2;
+
+/// A text's shaping hints and the byte of the character that decided them
+/// ([`TextShapeHints::of_text_decided`]), `None` when it has none.
+pub(super) type DecidedHints = (TextShapeHints, Option<usize>);
+
+/// The hints of `text` after an edit (old bytes `edit.0..edit.1` became
+/// `edit.0..edit.2` of `text`) from `old`, those before it: they stand when
+/// the character that decided them is before the edit, or when there was
+/// none and the edit put none in, so the text is not read for them again;
+/// otherwise they are worked out again.
+pub(super) fn hints_after_edit(
+    old: DecidedHints,
+    text: &str,
+    edit: (usize, usize, usize),
+) -> DecidedHints {
+    let (start, _, new_end) = edit;
+    let inserted = text.get(start.min(text.len())..new_end.min(text.len()));
+    match old {
+        (h, Some(at)) if at < start => (h, Some(at)),
+        (h, None) if inserted.is_some_and(|t| TextShapeHints::of_text_decided(t).1.is_none()) => {
+            (h, None)
+        }
+        _ => TextShapeHints::of_text_decided(text),
+    }
+}
 
 /// Whether shaping windows of `text` gives what one shaping of all of it
 /// gives, so its rows may be measured through checkpoints, painted a cut at a
@@ -573,17 +598,7 @@ impl RowPens {
                 .get(start.min(text.len())..new_end.min(text.len()))
                 .is_some_and(shapes_by_window))
         .then_some(true);
-        let inserted = text.get(start.min(text.len())..new_end.min(text.len()));
-        let hints = match self.hints {
-            None => None,
-            Some((h, Some(at))) if at < start => Some((h, Some(at))),
-            Some((h, None))
-                if inserted.is_some_and(|t| TextShapeHints::of_text_decided(t).1.is_none()) =>
-            {
-                Some((h, None))
-            }
-            Some(_) => Some(TextShapeHints::of_text_decided(text)),
-        };
+        let hints = self.hints.map(|old| hints_after_edit(old, text, edit));
         if let (Some((old, _)), Some((new, _))) = (self.hints, hints) {
             if old != new {
                 return RowPens {

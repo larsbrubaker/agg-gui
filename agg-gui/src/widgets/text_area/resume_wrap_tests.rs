@@ -11,6 +11,7 @@ use super::wrap_cache::WrapUpdate;
 use super::wrap_harness::TestWrap;
 use super::wrap_resume::LONG_PARAGRAPH;
 use super::*;
+use crate::text::{hint_scan_bytes, record_pen_hints, TextScript, TextShapeHints};
 use crate::widgets::text_field_core::floor_char_boundary;
 
 fn rows(lines: &[WrappedLine]) -> Vec<(usize, usize, String, bool)> {
@@ -250,4 +251,54 @@ fn a_keystroke_in_a_long_line_remakes_a_few_rows() {
             "{name}"
         );
     }
+}
+
+/// A keystroke in a long line with no letter (digits, box drawing) keeps the
+/// line's shaping hints rather than looking for a letter through the whole
+/// line again; a letter typed into it gives the line that letter's script,
+/// and the rows stay those of a whole wrap.
+#[test]
+fn a_keystroke_in_a_long_letterless_line_does_not_scan_it_for_its_script() {
+    let font = fonts().remove(0).1;
+    let mut text: String = (0..40_000).map(|i| format!("{} ", i % 1000)).collect();
+    let mut cache = TestWrap::default();
+    cache.update(&font, &text, 14.0, 300.0);
+    assert!(text.len() >= LONG_PARAGRAPH, "setup");
+    let type_at = |cache: &mut TestWrap, text: &mut String, piece: &str| {
+        let at = floor_char_boundary(text, text.len() / 2);
+        text.insert_str(at, piece);
+        let (before, resumed) = (hint_scan_bytes(), cache.rows_resumed);
+        let ((), shaped) = record_pen_hints(|| {
+            cache.update(&font, text, 14.0, 300.0);
+        });
+        assert!(
+            cache.rows_resumed > resumed,
+            "{piece}: re-wrapped from the edit"
+        );
+        (hint_scan_bytes() - before, shaped)
+    };
+    // The first keystroke may look; the next ones read what they put in.
+    type_at(&mut cache, &mut text, "7");
+    for piece in ["8", "9 ", "\u{2500}\u{2502}"] {
+        let (scanned, _) = type_at(&mut cache, &mut text, piece);
+        assert!(scanned < 64, "{piece}: {scanned} bytes scanned");
+    }
+    let (_, shaped) = type_at(&mut cache, &mut text, "\u{416}");
+    let cyrillic = TextShapeHints::of_text(&text);
+    assert_eq!(cyrillic.script, Some(TextScript::CYRILLIC));
+    assert!(!shaped.is_empty(), "windows shaped");
+    for (piece, hints) in &shaped {
+        assert_eq!(*hints, cyrillic, "{:?}..", &piece[..piece.len().min(12)]);
+    }
+    assert_eq!(
+        rows(&cache.rows()),
+        rows(&wrap_text_indexed(&font, &text, 14.0, 300.0))
+    );
+    // Its letter decides the line now: an edit after it keeps the hints.
+    let letter = text.find('\u{416}').expect("the letter");
+    text.insert(letter + 100, '5');
+    let before = hint_scan_bytes();
+    cache.update(&font, &text, 14.0, 300.0);
+    let scanned = hint_scan_bytes() - before;
+    assert!(scanned < 64, "{scanned} bytes scanned after the letter");
 }

@@ -32,7 +32,7 @@
 
 use std::ops::Range;
 
-use super::row_pens::PensSlot;
+use super::row_pens::{DecidedHints, PensSlot};
 
 /// Lines a chunk holds at most before it is cut up.
 const CHUNK_MAX: usize = 512;
@@ -84,21 +84,25 @@ pub(super) struct Row {
 /// whether the line's text shapes the same a window at a time
 /// ([`shapes_by_window`](super::row_pens::shapes_by_window)), once known
 /// (the word wrap asks it of an edited long line on every keystroke,
-/// `wrap_cache.rs`, and the whole line need not be read each time), and, for
+/// `wrap_cache.rs`, and the whole line need not be read each time), for
 /// a line not wrapped yet, the rows it is estimated to make (`0` once its
-/// rows are made; see the module header).
+/// rows are made; see the module header), and the line's shaping hints with
+/// the byte of the character that decided them, once a re-wrap from an edit
+/// has worked them out (`wrap_resume.rs`: a keystroke in a long line with
+/// no letter would otherwise look for one through the whole line).
 #[derive(Clone, Debug, Default)]
 pub(super) struct LineRows(
     pub(super) Vec<Row>,
     pub(super) Option<bool>,
     pub(super) usize,
+    pub(super) Option<DecidedHints>,
 );
 
 impl LineRows {
     /// The rows of a line not wrapped yet, estimated at `rows`, as a wrap
     /// hands them to the index (`line_index.rs`).
     pub(super) fn estimate(rows: usize) -> Box<Self> {
-        Box::new(Self(Vec::new(), None, rows.max(1)))
+        Box::new(Self(Vec::new(), None, rows.max(1), None))
     }
 }
 

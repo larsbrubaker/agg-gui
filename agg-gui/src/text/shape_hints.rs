@@ -92,6 +92,28 @@ pub struct TextShapeHints {
 /// one with a script of its own ([`first_strong`]).
 const SCAN_CHUNK: usize = 64;
 
+#[cfg(test)]
+thread_local! {
+    /// Bytes [`first_strong`] read on this thread (tests: a keystroke in a
+    /// long line with no letter does not look for one through the line).
+    static SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Bytes the search for a text's deciding character read on this thread
+/// (tests only).
+#[cfg(test)]
+pub(crate) fn hint_scan_bytes() -> u64 {
+    SCANNED.with(std::cell::Cell::get)
+}
+
+/// Note `n` bytes read by [`first_strong`] (tests only).
+fn note_scanned(n: usize) {
+    #[cfg(test)]
+    SCANNED.with(|c| c.set(c.get() + n as u64));
+    #[cfg(not(test))]
+    let _ = n;
+}
+
 impl TextShapeHints {
     /// Hints of `script` and `direction`.
     pub const fn new(script: Option<TextScript>, direction: Option<TextDirection>) -> Self {
@@ -157,12 +179,14 @@ fn first_strong(text: &str) -> Option<(usize, Script)> {
     while let Some(&(at, c)) = chars.peek() {
         if c.is_ascii() {
             chars.next();
+            note_scanned(1);
             if c.is_ascii_alphabetic() {
                 return Some((at, rustybuzz::script::LATIN));
             }
             continue;
         }
         let chunk: Vec<(usize, char)> = chars.by_ref().take(SCAN_CHUNK).collect();
+        note_scanned(chunk.iter().map(|(_, c)| c.len_utf8()).sum());
         buffer.clear();
         for &(_, c) in &chunk {
             buffer.add(c, 0);

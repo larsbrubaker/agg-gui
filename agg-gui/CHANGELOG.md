@@ -434,6 +434,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   long row's click, key and paint shape a window of it, and keep the last two windows shaped, so
   they cost less than before; a short row is shaped once per text, not per frame.
 
+- `TextArea`: a keystroke in a long wrapped line no longer looks through the line for the letter
+  that decides its script and direction when the line has none (a line of digits or box drawing):
+  the line keeps its shaping hints and the byte of that letter across edits, and works them out
+  again only for an edit before that letter, or one that puts a letter into a line with none. A
+  keystroke in a 1.4 MB line of box drawing took 20 ms and takes 8 ms.
+
 - `TextArea::insert_bar_position`, the input-method candidate area and the caret paint right after
   a text is set with the caret at its end, or after a width change, put the caret on its real row
   rather than on an estimate of the rows of a line far from the view: every layout now wraps the

@@ -38,12 +38,16 @@
 //! rustybuzz takes a shaping's script and direction from the first strong
 //! character of what it is given, so every window is shaped under the
 //! paragraph's ([`TextShapeHints::of_text`]), as a whole-line wrap shapes it.
+//! They are kept with the paragraph's rows and carried over the next edit
+//! (`row_pens.rs`, `hints_after_edit`), so a keystroke does not look for the
+//! deciding letter again through a long line that has none.
 //! Only a paragraph whose text shapes the same a window at a time is
 //! re-wrapped this way ([`shapes_by_window`](super::row_pens::shapes_by_window)):
 //! one holding right-to-left or complex-script text is wrapped whole
 //! (`wrap_cache.rs`).
 
 use super::line_tree::Row;
+use super::row_pens::{hints_after_edit, DecidedHints};
 use super::wrap::{next_row, ParagraphPens};
 use crate::text::{PenRun, PenShaper, TextShapeHints};
 use crate::widgets::text_field_core::floor_char_boundary;
@@ -71,19 +75,23 @@ const WINDOW: usize = 16 * 1024;
 /// What [`rewrap_from_edit`] made: old rows `first..old_end` of the
 /// paragraph are replaced by `rows`; the old rows from `old_end` on are the
 /// new rows after them, moved by the edit's length change. Rows are in
-/// bytes of the paragraph, as a line keeps them (`line_tree.rs`).
+/// bytes of the paragraph, as a line keeps them (`line_tree.rs`). `hints`
+/// are the paragraph's, kept with its rows for the next edit.
 pub(super) struct Resumed {
     pub(super) first: usize,
     pub(super) old_end: usize,
     pub(super) rows: Vec<Row>,
+    pub(super) hints: DecidedHints,
 }
 
 /// An edited paragraph: its new text and the bytes the edit changed, in
 /// paragraph offsets: old bytes `edit.0..edit.1` became new bytes
-/// `edit.0..edit.2`.
+/// `edit.0..edit.2`; and its shaping hints before the edit, when known
+/// (`line_tree.rs`, `LineRows`).
 pub(super) struct EditedParagraph<'a> {
     pub(super) para: &'a str,
     pub(super) edit: (usize, usize, usize),
+    pub(super) hints: Option<DecidedHints>,
 }
 
 /// Pens of the paragraph from one shaping of `para[start..end]`. Only bytes
@@ -145,7 +153,14 @@ pub(super) fn rewrap_from_edit(
     let para = p.para;
     let (_, old_edit_end, new_edit_end) = p.edit;
     let delta = new_edit_end as isize - old_edit_end as isize;
-    let hints = TextShapeHints::of_text(para);
+    // The paragraph's hints, carried over the edit when they were known
+    // ([`hints_after_edit`]): a line with no letter is not read through
+    // for one on every keystroke.
+    let decided = match p.hints {
+        Some(old) => hints_after_edit(old, para, p.edit),
+        None => TextShapeHints::of_text_decided(para),
+    };
+    let hints = decided.0;
     let first = resume_row(p, max_width, (shaper, &hints), old_rows);
     let mut cursor = old_rows.get(first).map_or(0, |r| r.start);
     // Rows past this byte are decided by unchanged text.
@@ -192,6 +207,7 @@ pub(super) fn rewrap_from_edit(
         first,
         old_end,
         rows,
+        hints: decided,
     }
 }
 

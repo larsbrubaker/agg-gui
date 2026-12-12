@@ -380,7 +380,11 @@ fn splice_edit(
                 && old.0.len() >= 2
                 && by_window;
             if resumable {
-                let edited = EditedParagraph { para, edit: rel };
+                let edited = EditedParagraph {
+                    para,
+                    edit: rel,
+                    hints: old.3,
+                };
                 let r = rewrap_from_edit(&edited, max_width, shaper, scratch, &old.0);
                 resumed_rows = r.rows.len();
                 resumed = Some(Resumed {
@@ -401,6 +405,7 @@ fn splice_edit(
                 rows.splice(r.first..r.old_end, r.rows);
                 return line_rows(para, rows).map(|mut rows| {
                     rows.1 = Some(by_window);
+                    rows.3 = Some(r.hints);
                     rows
                 });
             }
