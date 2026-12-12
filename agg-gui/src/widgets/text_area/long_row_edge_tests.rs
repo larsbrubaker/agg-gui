@@ -234,3 +234,36 @@ fn hangul_is_not_shaped_by_windows() {
         assert_eq!(shapes_by_window(text), text == "a->b", "{text:?}");
     }
 }
+
+/// A caret asked for on a long row older than the text, whose text differs
+/// from the row's well before the caret but within the window the caret's
+/// pen is shaped from (the bytes from the checkpoint's window start): the
+/// caret is measured as the text it is, not placed by the row's pens.
+#[test]
+fn a_stale_long_row_differing_inside_the_carets_window_is_measured_as_the_text() {
+    let font = ui();
+    let text = "AV To Wa fi word ".repeat(3 * LONG_ROW / 17);
+    let line = super::wrap::WrappedLine {
+        start: 0,
+        end: text.len(),
+        text: text.clone(),
+        hard_break: false,
+        pens: Default::default(),
+    };
+    let ta = TextArea::new(Arc::clone(&font)).with_font_size(14.0);
+    // Checkpoints sit every 2 KB, each shaped from 256 bytes before it
+    // (`row_pens.rs`): byte 6000 is in the window of the one before 7144,
+    // and more than 256 bytes before it.
+    let (col, changed) = (7144, 6000);
+    let mut now = text.clone().into_bytes();
+    now[changed] = if now[changed] == b'W' { b'i' } else { b'W' };
+    let now = String::from_utf8(now).expect("ascii");
+    let seg = &now[..col];
+    let want = measure_advance(&font, seg, 14.0);
+    assert!(
+        (want - measure_advance(&font, &text[..col], 14.0)).abs() > 0.5,
+        "setup: the change moves the caret"
+    );
+    let got = ta.row_caret_x(&line.as_row(), seg);
+    assert!((got - want).abs() < 1e-6, "{got} against {want}");
+}

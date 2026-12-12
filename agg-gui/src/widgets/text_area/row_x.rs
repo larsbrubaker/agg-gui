@@ -32,7 +32,6 @@ pub(super) use run_cache::with_short_run;
 
 use super::long_row::long_pens;
 use super::rows::RowRef;
-use super::wrap_resume::SHAPE_CONTEXT;
 use super::*;
 use crate::text::{with_pen_shaper, PenRun};
 
@@ -89,16 +88,13 @@ impl TextArea {
         }
         match long_pens(line) {
             Some(pens) => {
-                // A `seg` that is not the row's text about the boundary (a
-                // row older than the text, asked before the next layout) is
-                // measured as the text it is.
-                let near = col.saturating_sub(SHAPE_CONTEXT)..col;
-                if seg.as_bytes().get(near.clone()) != text.as_bytes().get(near) {
-                    return self.row_prefix_x(line, seg);
-                }
-                with_pen_shaper(&self.font, self.font_size, |s| {
-                    pens.with(|p| p.pen_x(text, col, s))
-                })
+                // A `seg` that is not the row's text through the window its
+                // pen is shaped from (a row older than the text, asked
+                // before the next layout) is measured as the text it is.
+                let pen = with_pen_shaper(&self.font, self.font_size, |s| {
+                    pens.with(|p| p.pen_x_of(text, seg, s))
+                });
+                pen.unwrap_or_else(|| self.row_prefix_x(line, seg))
             }
             None if text.as_bytes().get(..col) != Some(seg.as_bytes()) => {
                 self.row_prefix_x(line, seg)

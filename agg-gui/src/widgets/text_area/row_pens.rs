@@ -363,6 +363,34 @@ impl RowPens {
             .unwrap_or_default()
     }
 
+    /// [`pen_x`](Self::pen_x) of `seg.len()`, for `seg` the row's text up
+    /// to it; `None` when `seg` is not the row's `text` from the start of the
+    /// window that pen is shaped from (a row older than the text, asked
+    /// before the next layout re-wraps it), which is then measured as the
+    /// text it is.
+    pub(super) fn pen_x_of(
+        &mut self,
+        text: &str,
+        seg: &str,
+        shaper: &mut PenShaper,
+    ) -> Option<f64> {
+        let col = seg.len();
+        if col > text.len() {
+            return None;
+        }
+        // The mark `pens_at` shapes `col`'s window from.
+        self.extend_while(text, shaper, |m| m.byte <= col);
+        let k = self
+            .marks
+            .partition_point(|m| m.byte <= col)
+            .saturating_sub(1);
+        let near = self.marks.get(k).map_or(0, |m| m.window)..col;
+        if seg.as_bytes().get(near.clone()) != text.as_bytes().get(near) {
+            return None;
+        }
+        Some(self.pen_x(text, col, shaper))
+    }
+
     /// [`pen_x`](Self::pen_x) of each of `bytes` (char boundaries of
     /// `text`, ascending), shaping the window of each mark they fall after
     /// once.
