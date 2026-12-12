@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::*;
 use crate::event::Event;
 use crate::tests::paint_recorder::PaintRecorder;
+use crate::text::record_pen_hints;
 use crate::widget::Widget;
 
 fn liberation() -> Arc<Font> {
@@ -97,4 +98,47 @@ fn a_selection_across_two_long_right_to_left_lines_shapes_each_once() {
     let before = shapings();
     frames(&mut ta, 3);
     assert_eq!(shapings() - before, 0, "steady frames shape nothing");
+}
+
+/// A long left-to-right line measured through its checkpoints, with the
+/// selection's start off screen: steady frames place the caret, both
+/// selection edges and the paint from the windows kept, shaping none.
+#[test]
+fn steady_frames_with_an_off_screen_selection_start_shape_no_window() {
+    let latin: String = "let total = a_b(42) -> AV To; ".repeat(256 * 1024 / 30);
+    let mut ta = selected(&latin, 10, latin.len() / 2);
+    frames(&mut ta, 1);
+    let (_, shaped) = record_pen_hints(|| frames(&mut ta, 3));
+    let bytes: usize = shaped.iter().map(|(t, _)| t.len()).sum();
+    assert!(
+        shaped.is_empty(),
+        "{} windows ({bytes} bytes) shaped",
+        shaped.len()
+    );
+}
+
+/// The same line scrolled sideways away from both selection edges, with a
+/// checkpoint in view near either edge of it (so the paint meets the windows
+/// on both sides of it): steady frames shape no window.
+#[test]
+fn steady_frames_scrolled_away_from_the_selection_shape_no_window() {
+    let latin: String = "let total = a_b(42) -> AV To; ".repeat(256 * 1024 / 30);
+    let mut ta = selected(&latin, 10, latin.len() / 2);
+    let x_of = |ta: &TextArea, b: usize| ta.pos_for_cursor(b).x + ta.h_offset;
+    // Checkpoints are every 2 KB of the row (`row_pens.rs`).
+    let mark = 20 * 2048;
+    for left in [5.0, 50.0, 200.0, 350.0, 395.0] {
+        ta.h_offset = x_of(&ta, mark) - left;
+        frames(&mut ta, 1);
+        let (_, shaped) = record_pen_hints(|| frames(&mut ta, 2));
+        assert!(
+            shaped.is_empty(),
+            "checkpoint {left} px into the view: {} windows shaped",
+            shaped.len()
+        );
+        assert!(
+            (ta.pos_for_cursor(mark).x - left).abs() < 1.0,
+            "the view stays scrolled"
+        );
+    }
 }

@@ -86,8 +86,8 @@ pub(super) struct RowPens {
     /// with them. Marks are made only after them.
     hints: Option<DecidedHints>,
     /// The windows shaped last ([`RowPens::pens_near`]), newest last: the
-    /// caret, a click and the paint of a row in view ask about the same
-    /// one or two again and again.
+    /// caret, the selection's other edge and the paint of a row in view
+    /// ask about the same few again and again ([`KEPT_WINDOWS`]).
     windows: Vec<NearWindow>,
 }
 
@@ -100,8 +100,12 @@ struct NearWindow {
     cluster_start: Vec<bool>,
 }
 
-/// Windows a [`RowPens`] keeps.
-const KEPT_WINDOWS: usize = 2;
+/// Windows a [`RowPens`] keeps: enough that a steady frame shapes none.
+/// A frame asks about the caret's window, the selection anchor's, and the
+/// one or two the paint of the view meets (a view is far narrower than a
+/// window, but its cut reaches back past the mark it starts after), so it
+/// meets four at most when all of them are apart.
+const KEPT_WINDOWS: usize = 4;
 
 /// A text's shaping hints and the byte of the character that decided them
 /// ([`TextShapeHints::of_text_decided`]), `None` when it has none.
