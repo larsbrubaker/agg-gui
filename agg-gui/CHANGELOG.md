@@ -165,6 +165,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   background, which cannot paint over band rows that must not show (a frameless `TextArea`'s
   padding). Nothing changes for a widget that does not override it.
 
+- `TextAreaHistory::revision()`: a number naming the buffer's text at its place in the undo
+  history. Undo and redo bring back the revision the text had there; every other change of the
+  text (an edit, typing that grows the newest step, an outside change once recorded, text set
+  without a step, `clear`) makes a new one that no history has handed out before. Caret moves keep
+  it. `None` while the buffer holds a write from outside the area not yet recorded, or an input
+  method's composition. An app keeps the revision of the text it saved, and knows the text is that
+  text again whenever the revision is (undoing back to the save) without a copy of the text to
+  compare against.
+
+- `text_buffer_capacity(len)`: the capacity a `TextArea` gives a buffer of `len` bytes (an eighth
+  more, at most 16 MB of room), for an app that reads a file straight into a buffer of that size,
+  so `reserve_text_headroom` finds the room there already.
+
 - `TextAreaHistory::line_count()` and `TextAreaHistory::caret_line_col()`: how many source lines
   the buffer has, and the caret's line and column (from 0; the column counts `char`s). They read
   the line index the area on the handle already keeps for its word wrap, by binary search, and

@@ -137,3 +137,24 @@ fn a_buffer_made_with_headroom_has_room_for_edits() {
     crate::reserve_text_headroom(&mut own);
     assert!(own.capacity() >= text.len() + text.len() / 8);
 }
+
+#[test]
+fn a_buffer_sized_before_its_text_needs_no_more_room() {
+    // An app reading a file straight into a buffer sizes it from the file's
+    // length; the area then finds the room it keeps already there.
+    let text = large(1 << 20);
+    assert_eq!(
+        crate::text_buffer_capacity(text.len()),
+        text.len() + text.len() / 8
+    );
+    assert_eq!(
+        crate::text_buffer_capacity(1 << 30),
+        (1 << 30) + (16 << 20),
+        "at most 16 MB of room"
+    );
+    let mut own = String::with_capacity(crate::text_buffer_capacity(text.len()));
+    own.push_str(&text);
+    let capacity = own.capacity();
+    crate::reserve_text_headroom(&mut own);
+    assert_eq!(own.capacity(), capacity, "no second allocation");
+}

@@ -1,5 +1,6 @@
 //! Internal helpers for `TextField`: UTF-8 navigation, word boundaries,
-//! hit-test geometry, shared edit state, and the undo command type.
+//! hit-test geometry, shared edit state (and the room a text area's buffer
+//! keeps for edits, [`text_buffer_capacity`]), and the undo command type.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -163,6 +164,20 @@ pub fn byte_at_x(font: &Font, text: &str, font_size: f64, target_x: f64) -> usiz
 /// is invisible to everything that watches the epoch: the wrap cache stays
 /// stale, and a `TextArea`'s undo history (`TextAreaHistory`) neither records
 /// it as a step nor notices the text moved under its last step.
+/// Most bytes of room a buffer is given past its text ([`text_buffer_capacity`]).
+const MAX_HEADROOM: usize = 16 << 20;
+
+/// The capacity a text area's buffer of `len` bytes is given: an eighth
+/// more, at most 16 MB. A `String` that is exactly full doubles on its first
+/// insert (another 100 MB for a 100 MB file, and a copy of it); with room,
+/// typing grows it in place until the room runs out. Public for an app that
+/// fills a buffer itself (reading a file straight into it) and so sizes it
+/// before it knows the text; `reserve_text_headroom` and `text_with_headroom`
+/// give a buffer this capacity from a text in hand.
+pub fn text_buffer_capacity(len: usize) -> usize {
+    len.saturating_add((len / 8).min(MAX_HEADROOM))
+}
+
 #[derive(Clone, Default)]
 pub struct TextEditState {
     pub text: String,

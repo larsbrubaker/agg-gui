@@ -193,7 +193,7 @@ pub use text_area::{
 };
 pub use text_context_menu::{TextContextMenu, TextMenuAction};
 pub use text_field::{TextField, TextFieldTheme};
-pub use text_field_core::TextEditState;
+pub use text_field_core::{text_buffer_capacity, TextEditState};
 pub use text_suggestion::{
     TextSuggestion, TextSuggestionController, TextSuggestionList, TextSuggestionProvider,
 };

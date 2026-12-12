@@ -165,6 +165,28 @@ impl TextAreaHistory {
         self.0.borrow().undo.redo_step_count()
     }
 
+    /// A number naming the buffer's text at its place in the history: undo
+    /// and redo bring back the revision the text had there, and every other
+    /// change of the text (an edit, typing that grows the newest step, an
+    /// outside change once recorded, text set without a step, a
+    /// [`clear`](Self::clear)) makes a new one, never handed out before by
+    /// any history. Caret and selection moves keep it. `None` while the
+    /// buffer holds a change the history has not caught up with: a write
+    /// from outside the area not yet recorded (see
+    /// [`record_outside_change`](Self::record_outside_change)), or an input
+    /// method's composition.
+    ///
+    /// For an app's "unsaved changes" mark: keep the revision of the text
+    /// saved, and the text is that text whenever the revision is that one
+    /// again, as after undoing back to the save, without comparing the
+    /// texts. A different revision does not prove the text differs: a letter
+    /// typed and deleted again is a new revision of the same text.
+    pub fn revision(&self) -> Option<u64> {
+        let inner = self.0.borrow();
+        let st = inner.edit.borrow();
+        inner.undo.revision(&st)
+    }
+
     /// Make a change written into the buffer from outside the area since the
     /// last step an undo step now, rather than at the area's next edit, undo
     /// or redo; nothing happens when there is none. For an app command that

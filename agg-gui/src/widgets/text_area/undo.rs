@@ -43,16 +43,10 @@ use super::text_edit::Edit;
 use super::undo_group::EditKind;
 use super::*;
 
-/// Most bytes of room a buffer is given past its text ([`buffer_capacity`]).
-const MAX_HEADROOM: usize = 16 << 20;
-
-/// The capacity a text area's buffer of `len` bytes is given: an eighth
-/// more, at most [`MAX_HEADROOM`]. A `String` that is exactly full doubles
-/// on its first insert (another 100 MB for a 100 MB file, and a copy of it);
-/// with room, typing grows it in place until the room runs out.
-pub(super) fn buffer_capacity(len: usize) -> usize {
-    len.saturating_add((len / 8).min(MAX_HEADROOM))
-}
+/// The capacity a text area's buffer of `len` bytes is given
+/// ([`text_buffer_capacity`](crate::widgets::text_field_core::text_buffer_capacity),
+/// beside the buffer's type so an app can size a buffer it fills itself).
+pub(super) use crate::widgets::text_field_core::text_buffer_capacity as buffer_capacity;
 
 /// Give `text` the room a text area's buffer keeps for edits (an eighth of
 /// its length, at most 16 MB), when it has less: for a buffer an app builds

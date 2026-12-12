@@ -3,8 +3,10 @@
 //! handle continues its undo stack, an edit made outside the area is a step
 //! of its own, two handles never share a step, a read-only area built on a
 //! handle still refuses edits, the builder order does not matter, the steps
-//! share their text snapshots, and an area
-//! built without a handle keeps its own history as before. The scroll half
+//! share their text snapshots, an area
+//! built without a handle keeps its own history as before, and the
+//! handle's revision comes back with undo and redo and moves with every
+//! other change. The scroll half
 //! is tested in `history_scroll_tests.rs`, the byte budget and the edge
 //! cases in `history_edge_tests.rs`.
 
@@ -327,4 +329,101 @@ fn steps_hold_their_edits_not_the_text() {
     // Each step holds the one byte it typed; a copy of the text per step
     // would be about 10 000.
     assert_eq!(history.memory_bytes(), 10);
+}
+
+// ---- revision ------------------------------------------------------------------------
+
+#[test]
+fn undo_and_redo_come_back_to_the_same_revision() {
+    let history = TextAreaHistory::new(state("ab"));
+    let mut ta = area_on(&history);
+    let start = history.revision();
+    assert!(
+        start.is_some(),
+        "the history knows the text it started from"
+    );
+    type_step(&mut ta, 'c');
+    let one = history.revision();
+    assert_ne!(one, start);
+    type_step(&mut ta, 'd');
+    let two = history.revision();
+    assert_ne!(two, one);
+    ta.undo();
+    assert_eq!(
+        history.revision(),
+        one,
+        "undo comes back to the step's text"
+    );
+    ta.undo();
+    assert_eq!(history.revision(), start);
+    ta.redo();
+    assert_eq!(history.revision(), one, "so does redo");
+    ta.redo();
+    assert_eq!(history.revision(), two);
+}
+
+#[test]
+fn a_run_of_typing_moves_the_revision_on_every_key() {
+    let history = TextAreaHistory::new(state(""));
+    let mut ta = area_on(&history);
+    type_char(&mut ta, 'a');
+    let a = history.revision();
+    type_char(&mut ta, 'b');
+    assert_eq!(history.step_count(), 1, "one run, one step");
+    let ab = history.revision();
+    assert_ne!(ab, a, "the step grew, so its text is new");
+    ta.undo();
+    assert_eq!(ta.text(), "");
+    ta.redo();
+    assert_eq!(history.revision(), ab);
+}
+
+#[test]
+fn caret_moves_keep_the_revision_and_other_changes_move_it() {
+    let edit = state("one two");
+    let history = TextAreaHistory::new(Rc::clone(&edit));
+    let mut ta = area_on(&history);
+    let start = history.revision();
+    ta.on_event(&Event::KeyDown {
+        key: Key::ArrowLeft,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(history.revision(), start, "a caret move is no new text");
+
+    // Typed and deleted again: the same text, but a new revision.
+    type_step(&mut ta, 'x');
+    ta.on_event(&Event::KeyDown {
+        key: Key::Backspace,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(ta.text(), "one two");
+    assert_ne!(history.revision(), start);
+
+    // A write from outside the area is unknown until the history records it.
+    let before = history.revision();
+    {
+        let mut st = edit.borrow_mut();
+        st.text = "outside".to_string();
+        st.note_text_change();
+    }
+    assert_eq!(history.revision(), None);
+    history.record_outside_change();
+    let outside = history.revision();
+    assert!(outside.is_some() && outside != before);
+    ta.undo();
+    assert_eq!(
+        history.revision(),
+        before,
+        "undo takes the outside change back"
+    );
+
+    history.clear();
+    assert!(history.revision().is_some() && history.revision() != before);
+}
+
+#[test]
+fn two_histories_never_share_a_revision() {
+    let one = TextAreaHistory::new(state("same"));
+    let two = TextAreaHistory::new(state("same"));
+    assert_ne!(one.revision(), two.revision());
 }

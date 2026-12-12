@@ -39,8 +39,19 @@
 //! that moves the baseline any other way (accept, an outside change, undo,
 //! redo, clear) ends the run.
 //!
+//! Every text the history moves to has a revision: a number naming that
+//! text at its place in the history. A step keeps the revisions of the text
+//! before and after it, so undo and redo bring the revision back with the
+//! text; everything else that changes the baseline's text (a new or grown
+//! step, text set without a step, a clear) takes a new one. Revisions come
+//! from one counter for every history, so two never share one. An app keeps
+//! the revision of the text it saved and knows the text is that text again
+//! whenever the revision is (see [`TextAreaHistory::revision`](super::TextAreaHistory::revision)).
+//!
 //! The TextArea-facing half (the edit funnels, `undo`, `redo`, baselines)
 //! lives in `undo.rs`.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::edit_journal::{EditJournal, Span};
 use super::text_edit::Edit;
@@ -61,6 +72,14 @@ pub const MIN_UNDO_STEPS: usize = 10;
 /// for large pastes and replacements; [`MIN_UNDO_STEPS`] of those are kept
 /// whatever their size.
 pub const DEFAULT_UNDO_BYTE_BUDGET: usize = 8 * 1024 * 1024;
+
+/// The next revision handed out, by every history (see the module header).
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// A revision no history has handed out before.
+fn fresh_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A caret and selection anchor, as one step restores them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +111,10 @@ struct Step {
     edits: Vec<Edit>,
     before: Caret,
     after: Caret,
+    /// The revision of the text the step starts from (its lead applied).
+    before_revision: u64,
+    /// The revision of the text the step leaves.
+    after_revision: u64,
 }
 
 impl Step {
@@ -131,6 +154,8 @@ pub(super) struct TextAreaUndoHistory {
     /// The run the newest step belongs to, while the next edit may extend
     /// it (`undo_group.rs`).
     open_group: Option<OpenGroup>,
+    /// The revision of the baseline's text (see the module header).
+    revision: u64,
 }
 
 impl TextAreaUndoHistory {
@@ -143,7 +168,15 @@ impl TextAreaUndoHistory {
             gap_from_redo: false,
             byte_budget: DEFAULT_UNDO_BYTE_BUDGET,
             open_group: None,
+            revision: fresh_revision(),
         }
+    }
+
+    /// The revision of the text in `st`: the baseline's, when `st` is at the
+    /// baseline's epoch; `None` when the buffer changed since and the
+    /// history has not caught up (see the module header).
+    pub(super) fn revision(&self, st: &TextEditState) -> Option<u64> {
+        (st.epoch == self.baseline.epoch).then_some(self.revision)
     }
 
     /// Whether the buffer holds text changed outside the area that is not a
@@ -167,6 +200,7 @@ impl TextAreaUndoHistory {
             }
         }
         self.baseline.reset(st);
+        self.revision = fresh_revision();
         self.enforce_limits();
     }
 
@@ -213,6 +247,8 @@ impl TextAreaUndoHistory {
             anchor: self.baseline.anchor,
         };
         self.baseline.follow_applied(&edits, st);
+        let before_revision = self.revision;
+        self.revision = fresh_revision();
         let at = crate::clock::now();
         let extended = self.open_group.and_then(|g| g.extend(kind, at));
         let can_merge = self.redo.is_empty() && self.gap.is_empty();
@@ -225,6 +261,7 @@ impl TextAreaUndoHistory {
                     }
                 }
                 step.after = Caret::of(st);
+                step.after_revision = self.revision;
                 self.open_group = Some(group);
                 // The step's text grew or shrank in place: re-check the
                 // budget (a new step is checked as it is pushed).
@@ -238,6 +275,8 @@ impl TextAreaUndoHistory {
                     edits,
                     before,
                     after: Caret::of(st),
+                    before_revision,
+                    after_revision: self.revision,
                 });
                 self.open_group = OpenGroup::start(kind, at);
                 self.enforce_limits();
@@ -289,7 +328,12 @@ impl TextAreaUndoHistory {
             }
         }
         ops.extend(step.edits.iter().rev().map(|e| (e, Way::Revert)));
-        run(st, &mut self.baseline, &ops, step.before);
+        let ran = run(st, &mut self.baseline, &ops, step.before);
+        self.revision = if ran {
+            step.before_revision
+        } else {
+            fresh_revision()
+        };
         self.gap.clear();
         self.gap_from_redo = true;
         self.redo.push(step);
@@ -307,7 +351,12 @@ impl TextAreaUndoHistory {
             ops.extend(step.lead.iter().map(|e| (e, Way::Apply)));
         }
         ops.extend(step.edits.iter().map(|e| (e, Way::Apply)));
-        run(st, &mut self.baseline, &ops, step.after);
+        let ran = run(st, &mut self.baseline, &ops, step.after);
+        self.revision = if ran {
+            step.after_revision
+        } else {
+            fresh_revision()
+        };
         self.gap.clear();
         self.gap_from_redo = false;
         self.undo.push(step);
@@ -322,6 +371,7 @@ impl TextAreaUndoHistory {
         self.gap_from_redo = false;
         self.open_group = None;
         self.baseline.reset(st);
+        self.revision = fresh_revision();
     }
 
     /// The edits the baseline moved along, by content epoch, for the line
@@ -433,8 +483,15 @@ impl TextAreaUndoHistory {
 /// caret at `caret`, and make the result the baseline. Should the buffer not
 /// hold the text an edit expects (it was written without announcing it,
 /// see `history.rs`), the baseline's text is put back first (the write is
-/// lost, as the step's own text wins), and the edits run on that.
-fn run(st: &mut TextEditState, baseline: &mut Baseline, ops: &[(&Edit, Way)], caret: Caret) {
+/// lost, as the step's own text wins), and the edits run on that. `false`
+/// when the edits did not fit even then, and the text is left as the
+/// baseline had it rather than as the steps describe.
+fn run(
+    st: &mut TextEditState,
+    baseline: &mut Baseline,
+    ops: &[(&Edit, Way)],
+    caret: Caret,
+) -> bool {
     let ran = run_all(&mut st.text, ops) || {
         st.text = baseline.text();
         run_all(&mut st.text, ops)
@@ -461,6 +518,7 @@ fn run(st: &mut TextEditState, baseline: &mut Baseline, ops: &[(&Edit, Way)], ca
     } else {
         baseline.reset(st);
     }
+    ran
 }
 
 /// Run every op over `text` in order; `false` at the first that does not
