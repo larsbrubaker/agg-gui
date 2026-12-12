@@ -266,3 +266,31 @@ fn installing_one_highlighter_replaces_the_other() {
     let ta = ta.with_highlighter(|_| vec![]);
     assert!(ta.highlighter.is_some() && ta.stateful.is_none());
 }
+
+/// Scrolled to the end of a large text, the area's highlighter keeps spans
+/// for the painted lines only and a state every few dozen lines, not every
+/// line's spans; scrolled back to the top, the lines there are coloured as
+/// highlighting from scratch colours them.
+#[test]
+fn the_end_of_a_large_text_keeps_spans_for_the_painted_lines_only() {
+    let calls = Rc::new(Cell::new(0));
+    let text = format!("/* open\n{}\nclose */ after", doc(50_000));
+    let mut ta = area(text, &calls);
+    let mut fb = Framebuffer::new(400, 300);
+    layout_and_paint(&mut ta, &mut fb);
+    ta.set_scroll_offset(ta.content_height());
+    layout_and_paint(&mut ta, &mut fb);
+    let (kept, checkpoints) = ta.stateful.as_ref().map_or((0, 0), |e| e.kept());
+    let rows_shown = (300.0 / ta.cached_line_h).ceil() as usize;
+    assert!(
+        kept <= rows_shown * 3 + 16,
+        "{kept} lines keep spans for {rows_shown} shown rows"
+    );
+    assert!(checkpoints <= 50_000 / 64 + 4, "{checkpoints} checkpoints");
+    let last = ta.row_count() - 1;
+    assert!(!row_is_comment(&ta, last), "after the closer: plain");
+    assert!(row_is_comment(&ta, last - 3), "inside the comment");
+    ta.set_scroll_offset(0.0);
+    layout_and_paint(&mut ta, &mut fb);
+    assert!(row_is_comment(&ta, 2), "inside the comment at the top");
+}

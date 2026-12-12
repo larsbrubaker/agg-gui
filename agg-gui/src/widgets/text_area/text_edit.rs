@@ -183,7 +183,10 @@ pub(super) fn replace_recorded(text: &mut String, range: Range<usize>, with: &st
 
 /// The one replacement that turns `old` into `new`: everything between
 /// their common prefix and common suffix, both pulled back to char
-/// boundaries. `None` when the texts are the same.
+/// boundaries. `None` when the texts are the same. The history compares a
+/// text kept in parts with [`diff_parts`] (`undo_baseline.rs`); the tests
+/// compare whole texts with this.
+#[cfg(test)]
 pub(super) fn diff(old: &str, new: &str) -> Option<Edit> {
     let (ob, nb) = (old.as_bytes(), new.as_bytes());
     if ob == nb {

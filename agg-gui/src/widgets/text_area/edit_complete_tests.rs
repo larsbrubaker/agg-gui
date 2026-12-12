@@ -114,3 +114,37 @@ fn edit_complete_compares_against_latest_focus_snapshot() {
     ta.on_event(&Event::FocusLost);
     assert_eq!(*log.borrow(), vec!["a".to_string(), "ab".to_string()]);
 }
+
+/// Focus on an area with no edit-complete callback keeps no copy of the
+/// text (a copy of a 100 MB file per focus), and leaving reads none.
+#[test]
+fn focus_without_a_callback_keeps_no_copy_of_the_text() {
+    let font = Arc::new(Font::from_slice(FONT_BYTES).expect("font"));
+    let mut ta = TextArea::new(font).with_text("x".repeat(10_000));
+    ta.layout(Size::new(200.0, 80.0));
+    ta.on_event(&Event::FocusGained);
+    key(&mut ta, Key::Char('a'));
+    assert_eq!(ta.focus_copy_bytes(), 0, "no copy taken on focus");
+    ta.on_event(&Event::FocusLost);
+    assert_eq!(ta.focus_copy_bytes(), 0, "none taken on leaving");
+}
+
+/// An edit undone with Ctrl+Z before leaving is no change: the callback's
+/// comparison sees through the moved content epoch.
+#[test]
+fn edit_complete_silent_after_an_edit_undone() {
+    let (mut ta, log) = area_with_log("hello");
+    ta.on_event(&Event::FocusGained);
+    key(&mut ta, Key::Char('a'));
+    key_with(
+        &mut ta,
+        Key::Char('z'),
+        Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        },
+    );
+    assert_eq!(ta.text(), "hello");
+    ta.on_event(&Event::FocusLost);
+    assert!(log.borrow().is_empty(), "undone back to the same text");
+}

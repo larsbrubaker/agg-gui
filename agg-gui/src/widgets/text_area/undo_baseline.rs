@@ -4,16 +4,25 @@
 //! The history needs that text for one thing only: to find what a change made
 //! outside the area replaced ([`diff`](super::text_edit::diff) against it),
 //! and whether such a change changed anything. It must not cost a copy of the
-//! buffer per keystroke, so it is kept as a copy taken once (`base`) plus one
-//! window of it that later edits replaced: the text is `base[..lo]`, then
-//! `window`, then `base[hi..]`. Each edit the history records widens the
-//! window over the bytes it touched and copies only the window, out of the
-//! buffer just edited (which holds the same text). Edits far apart make a wide
-//! window; past [`WINDOW_LIMIT`] bytes the copy is taken afresh from the
-//! buffer instead, so the window stays small and a keystroke copies little.
+//! buffer per keystroke, so it is kept as a copy taken once (`base`) plus the
+//! windows of it that later edits replaced: the text is `base` with each
+//! window's bytes `lo..hi` of the copy replaced by the window's text. Each
+//! edit the history records widens the window it falls in (or makes one, or
+//! merges the windows it spans) and copies only that window, out of the
+//! buffer just edited (which holds the same text). So editing in one place,
+//! jumping a hundred megabytes and editing there makes a second window rather
+//! than a window across everything between: a keystroke after a jump copies
+//! a few bytes, not the file. Past [`WINDOW_LIMIT`] bytes of windows, or
+//! [`MAX_WINDOWS`] of them, the copy is taken afresh from the buffer instead,
+//! so the windows stay small and few.
 //!
-//! The text is put together whole only for an outside change (or a read that
-//! must compare it), and the whole text then becomes the new copy.
+//! The text is compared part by part ([`Baseline::text_is`],
+//! [`Baseline::diff_to`]) without being put together; it is put together
+//! whole only where the history must have it as one string (an undo that
+//! finds the buffer written without notice, `undo_stack.rs`).
+//!
+//! A copy is given room past its text ([`buffer_capacity`]), so one taken
+//! afresh after a few typed characters is not doubled.
 //!
 //! Every move of the baseline from the text at one content epoch to the text
 //! at another along edits it knows (or with the text unchanged) is written
@@ -23,16 +32,20 @@
 //! breaks there.
 
 use super::edit_journal::{EditJournal, Span};
-use super::text_edit::{diff, diff_parts, Edit};
+use super::text_edit::{diff_parts, Edit};
+use super::undo::buffer_capacity;
 use crate::widgets::text_field_core::TextEditState;
 
-/// The widest the window of changed bytes grows before the baseline takes a
-/// fresh copy of the buffer.
+/// The most bytes the windows of changed text hold before the baseline takes
+/// a fresh copy of the buffer.
 const WINDOW_LIMIT: usize = 1 << 20;
 
-/// The bytes edits replaced since the copy was taken (see the module header).
+/// The most windows the baseline keeps before it takes a fresh copy.
+const MAX_WINDOWS: usize = 64;
+
+/// Bytes edits replaced since the copy was taken (see the module header).
 struct Window {
-    /// Where the window starts, in the copy and in the text alike.
+    /// Where the window starts in the copy.
     lo: usize,
     /// Where the window ends in the copy.
     hi: usize,
@@ -40,10 +53,28 @@ struct Window {
     text: String,
 }
 
+/// A window's place while edits are followed: `lo..hi` of the copy, the
+/// length of its text, and whether its text must be copied again.
+#[derive(Clone, Copy)]
+struct Extent {
+    lo: usize,
+    hi: usize,
+    len: usize,
+    dirty: bool,
+}
+
+impl Extent {
+    /// How much longer the window's text is than the bytes it replaces.
+    fn growth(&self) -> isize {
+        self.len as isize - (self.hi - self.lo) as isize
+    }
+}
+
 /// Where the next undo step starts (see the module header).
 pub(super) struct Baseline {
     base: String,
-    window: Option<Window>,
+    /// The windows, in order of the copy and apart.
+    windows: Vec<Window>,
     pub(super) cursor: usize,
     pub(super) anchor: usize,
     /// The buffer's content epoch when the baseline last matched it.
@@ -58,12 +89,77 @@ pub(super) struct Baseline {
     outside: Option<(u64, Option<Edit>)>,
 }
 
+/// Make `extents` follow one edit of the text they describe: at text byte
+/// `at`, `removed` bytes became `inserted` bytes. The windows the edit
+/// touches merge into one, marked to be copied again.
+fn follow_edit(extents: &mut Vec<Extent>, (at, removed, inserted): Span) {
+    let end = at + removed;
+    // Text start of each window: its copy start moved by the windows before.
+    let mut shift: isize = 0;
+    let mut first: Option<(usize, isize)> = None;
+    let mut last: Option<(usize, isize)> = None;
+    let mut insert_at = extents.len();
+    for (i, e) in extents.iter().enumerate() {
+        let ts = (e.lo as isize + shift) as usize;
+        let te = ts + e.len;
+        if te >= at && ts <= end {
+            first.get_or_insert((i, shift));
+            last = Some((i, shift + e.growth()));
+        } else if ts > end && insert_at == extents.len() {
+            insert_at = i;
+        }
+        shift += e.growth();
+    }
+    let merged = match (first, last) {
+        (Some((k, before)), Some((m, after))) => {
+            let (fk, lm) = (extents[k], extents[m]);
+            let ts = (fk.lo as isize + before) as usize;
+            let te = (lm.hi as isize + after) as usize;
+            let lo = if at < ts {
+                (at as isize - before) as usize
+            } else {
+                fk.lo
+            };
+            let hi = if end > te {
+                (end as isize - after) as usize
+            } else {
+                lm.hi
+            };
+            let (s, e) = (at.min(ts), end.max(te));
+            let len = e - s - removed + inserted;
+            extents.splice(
+                k..=m,
+                [Extent {
+                    lo,
+                    hi,
+                    len,
+                    dirty: true,
+                }],
+            );
+            return;
+        }
+        _ => {
+            let before: isize = extents[..insert_at].iter().map(Extent::growth).sum();
+            let lo = (at as isize - before) as usize;
+            Extent {
+                lo,
+                hi: lo + removed,
+                len: inserted,
+                dirty: true,
+            }
+        }
+    };
+    extents.insert(insert_at, merged);
+}
+
 impl Baseline {
     /// A baseline of `st` as it is now.
     pub(super) fn new(st: &TextEditState) -> Self {
+        let mut base = String::with_capacity(buffer_capacity(st.text.len()));
+        base.push_str(&st.text);
         Self {
-            base: st.text.clone(),
-            window: None,
+            base,
+            windows: Vec::new(),
             cursor: st.cursor,
             anchor: st.anchor,
             epoch: st.epoch,
@@ -75,9 +171,15 @@ impl Baseline {
     /// Become `st` as it is now: its text (copied again), caret and epoch.
     /// The journal gets no entry: the edits to this text are not known.
     pub(super) fn reset(&mut self, st: &TextEditState) {
+        if self.base.capacity() < st.text.len() {
+            // Room past the text, so the next copy after a little typing
+            // fits (a `push_str` past the capacity would double it).
+            self.base = String::new();
+            self.base.reserve_exact(buffer_capacity(st.text.len()));
+        }
         self.base.clear();
         self.base.push_str(&st.text);
-        self.window = None;
+        self.windows.clear();
         self.outside = None;
         self.set_caret_and_epoch(st);
     }
@@ -96,9 +198,10 @@ impl Baseline {
     }
 
     /// Follow `edits`, applied in order to the baseline's text, which made
-    /// `st` (whose caret and epoch are taken too). The window widens over
-    /// every byte they touched; it is copied from `st.text`.
-    /// `removed` is the text a lone edit took out, for the journal.
+    /// `st` (whose caret and epoch are taken too). The windows widen over
+    /// every byte they touched, and those that changed are copied from
+    /// `st.text`. `removed` is the text a lone edit took out, for the
+    /// journal.
     pub(super) fn follow(
         &mut self,
         edits: impl IntoIterator<Item = (usize, usize, usize)>,
@@ -110,38 +213,57 @@ impl Baseline {
             .push(self.epoch, st.epoch, edits.clone(), removed);
         self.outside = None;
         self.epoch = st.epoch;
-        // (lo, hi in the copy, length in the text now) of the window.
-        let mut span = self.window.as_ref().map(|w| (w.lo, w.hi, w.text.len()));
-        for (at, removed, inserted) in edits {
-            span = Some(match span {
-                None => (at, at + removed, inserted),
-                Some((lo, hi, len)) => {
-                    let new_lo = lo.min(at);
-                    let end = (lo + len).max(at + removed);
-                    let new_hi = hi + (end - (lo + len));
-                    (new_lo, new_hi, end - new_lo - removed + inserted)
+        let mut extents: Vec<Extent> = self
+            .windows
+            .iter()
+            .map(|w| Extent {
+                lo: w.lo,
+                hi: w.hi,
+                len: w.text.len(),
+                dirty: false,
+            })
+            .collect();
+        for edit in edits {
+            follow_edit(&mut extents, edit);
+        }
+        let bytes: usize = extents.iter().map(|e| e.len).sum();
+        if bytes > WINDOW_LIMIT || extents.len() > MAX_WINDOWS {
+            self.reset(st);
+            return;
+        }
+        // Copy the windows that changed out of the buffer, keep the rest.
+        let mut old = std::mem::take(&mut self.windows).into_iter();
+        let mut kept = Vec::with_capacity(extents.len());
+        let mut shift: isize = 0;
+        for e in extents {
+            let ts = (e.lo as isize + shift) as usize;
+            shift += e.growth();
+            let text = if e.dirty {
+                match st.text.get(ts..ts + e.len) {
+                    Some(t) => t.to_string(),
+                    None => {
+                        self.reset(st);
+                        return;
+                    }
                 }
+            } else {
+                // An untouched window is the next old one at its place.
+                match old.find(|w| w.lo == e.lo && w.hi == e.hi) {
+                    Some(w) => w.text,
+                    None => {
+                        self.reset(st);
+                        return;
+                    }
+                }
+            };
+            kept.push(Window {
+                lo: e.lo,
+                hi: e.hi,
+                text,
             });
         }
-        match span {
-            Some((lo, hi, len)) if len <= WINDOW_LIMIT => match st.text.get(lo..lo + len) {
-                Some(text) => {
-                    let window = self.window.get_or_insert_with(|| Window {
-                        lo,
-                        hi,
-                        text: String::new(),
-                    });
-                    window.lo = lo;
-                    window.hi = hi;
-                    window.text.clear();
-                    window.text.push_str(text);
-                    self.set_caret_and_epoch(st);
-                }
-                None => self.reset(st),
-            },
-            Some(_) => self.reset(st),
-            None => self.set_caret_and_epoch(st),
-        }
+        self.windows = kept;
+        self.set_caret_and_epoch(st);
     }
 
     /// [`follow`](Self::follow) for edits applied in order.
@@ -179,16 +301,13 @@ impl Baseline {
         if st.epoch == self.epoch || self.journal.chain(self.epoch, st.epoch).is_some() {
             return;
         }
-        let edit = match &self.window {
-            None => diff(&self.base, &st.text),
-            Some(_) => diff(&self.text(), &st.text),
-        };
+        let edit = self.diff_to(&st.text);
         match self.outside.take() {
             Some((from, before)) if from != st.epoch => {
                 let parts = self.parts();
                 let parts = match &before {
                     Some(e) => splice_parts(&parts, e),
-                    None => parts.to_vec(),
+                    None => parts,
                 };
                 let spans: Vec<Span> = diff_parts(&parts, &st.text).into_iter().collect();
                 self.journal.push(from, st.epoch, spans, None);
@@ -206,16 +325,17 @@ impl Baseline {
         self.outside = Some((st.epoch, edit));
     }
 
-    /// The three parts the text is made of, in order.
-    fn parts(&self) -> [&str; 3] {
-        match &self.window {
-            None => [self.base.as_str(), "", ""],
-            Some(w) => [
-                self.base.get(..w.lo).unwrap_or(""),
-                w.text.as_str(),
-                self.base.get(w.hi..).unwrap_or(""),
-            ],
+    /// The parts the text is made of, in order.
+    fn parts(&self) -> Vec<&str> {
+        let mut out = Vec::with_capacity(self.windows.len() * 2 + 1);
+        let mut at = 0;
+        for w in &self.windows {
+            out.push(self.base.get(at..w.lo).unwrap_or(""));
+            out.push(w.text.as_str());
+            at = w.hi;
         }
+        out.push(self.base.get(at..).unwrap_or(""));
+        out
     }
 
     /// The baseline's text, put together.
@@ -226,6 +346,37 @@ impl Baseline {
             out.push_str(part);
         }
         out
+    }
+
+    /// The one replacement that turns the baseline's text into `new`
+    /// ([`diff`](super::text_edit::diff)'s), found part by part without
+    /// putting the text together.
+    pub(super) fn diff_to(&self, new: &str) -> Option<Edit> {
+        let parts = self.parts();
+        let (at, removed, inserted) = diff_parts(&parts, new)?;
+        let mut taken = String::with_capacity(removed);
+        let mut pos = 0;
+        for part in &parts {
+            let (a, b) = (at.max(pos), (at + removed).min(pos + part.len()));
+            if a < b {
+                taken.push_str(part.get(a - pos..b - pos).unwrap_or(""));
+            }
+            pos += part.len();
+        }
+        Some(Edit {
+            at,
+            removed: taken,
+            inserted: new.get(at..at + inserted).unwrap_or("").to_string(),
+        })
+    }
+
+    /// Bytes the baseline holds: its copy's capacity and its windows' (tests).
+    #[cfg(test)]
+    pub(super) fn held_bytes(&self) -> (usize, usize) {
+        (
+            self.base.capacity(),
+            self.windows.iter().map(|w| w.text.len()).sum(),
+        )
     }
 
     /// Whether `text` is the baseline's text, compared part by part (no

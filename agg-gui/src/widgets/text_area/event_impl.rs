@@ -126,7 +126,7 @@ impl TextArea {
             Event::FocusGained => {
                 self.focused = true;
                 self.focus_time = Some(crate::clock::now());
-                self.text_on_focus = self.text();
+                self.note_text_on_focus();
                 crate::animation::request_draw();
                 EventResult::Ignored
             }

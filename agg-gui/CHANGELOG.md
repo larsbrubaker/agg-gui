@@ -10,6 +10,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `reserve_text_headroom(&mut String)`: give a buffer an app builds itself the room a `TextArea`
+  keeps past its text for edits (an eighth of its length, at most 16 MB), so the first insert into
+  a large file does not double it. Text set through the area (`with_text`, `set_text`,
+  `set_text_as_undo_baseline`) and the undo history's copy of it get that room already.
+
 - `Widget::text_input_revision()` (default `None`) and `TextRevision`: a cheap stand-in for a text
   widget's committed text, the shared `TextEditState` and its content epoch. `App` remembers the
   focused widget's text after every key, text input, press, release and drag (so a rebuilt widget
@@ -141,6 +146,23 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   area's next layout, they count newlines instead.
 
 ### Changed
+
+- `TextArea`'s stateful highlighter keeps far less of a large file: the state a line is entered
+  with every 64 lines (or 32 KB), and spans only for the painted lines, each with its entry and exit
+  state, instead of every walked line's spans and states (about 450 MB once a 100 MB file was
+  scrolled to its end). A line shown again is highlighted again from the checkpoint before it; a
+  walk that reaches a checkpoint below an edit with the state it holds passes over the unchanged
+  lines after it, so jumping to the end after an edit near the top walks a few dozen lines, not the
+  file. A visuals change keeps the states and recolours the shown lines. An edit no longer moves a
+  per-line array the size of the file.
+- `TextArea` takes no copy of its text on focus unless an `on_edit_complete` callback is installed,
+  and reads none on focus loss unless the content epoch moved; the callback still fires only when
+  the text really changed (an edit undone back to the same text does not fire it).
+- The undo history's baseline keeps several windows of edited text over its copy of the buffer, so
+  the first key after a jump of more than a megabyte copies a few bytes instead of the whole text
+  again; it is compared and diffed part by part, never put together for an outside change.
+- `TextArea::with_text` keeps a text without `'\r'` as it is instead of copying it a character at
+  a time, and `normalize_line_endings` copies such text whole.
 
 - **Breaking:** `TextAreaScrollInfo::source_line_rows` (a `Vec<usize>` field rebuilt or spliced on
   every re-wrap) is gone. A scroll watch now answers row queries from the area's line index, in

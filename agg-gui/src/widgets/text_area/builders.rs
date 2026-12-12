@@ -12,7 +12,7 @@ impl TextArea {
     /// Start with `text` (line ends normalised to `'\n'`), the caret at its
     /// end. The initial text is where undo stops.
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        let (t, _) = normalize_line_endings(&text.into(), 0);
+        let t = super::undo::normalize_owned(text.into());
         let cursor = t.len();
         let epoch = self.edit.borrow().epoch.wrapping_add(1);
         *self.edit.borrow_mut() = TextEditState {

@@ -199,9 +199,13 @@ pub struct TextArea {
     /// Fired when focus leaves after the text changed. Mirrors TextField's
     /// `on_edit_complete`; builder + dispatcher live in `text_area/callbacks.rs`.
     on_edit_complete: Option<TextCallback>,
-    /// Text snapshot taken on `FocusGained`; `FocusLost` compares against it
-    /// to decide whether `on_edit_complete` fires.
-    text_on_focus: String,
+    /// Text snapshot taken on `FocusGained` while `on_edit_complete` is
+    /// installed; `FocusLost` compares against it to decide whether the
+    /// callback fires (`callbacks.rs`).
+    text_on_focus: Option<String>,
+    /// The content epoch at `FocusGained` (or the last `FocusLost`): an
+    /// unmoved epoch means no change, without reading the text.
+    epoch_on_focus: u64,
 
     /// Live edit state.  Shared with future undo / clipboard wiring, and with
     /// external callers via [`with_edit_state`](Self::with_edit_state).
@@ -376,7 +380,8 @@ impl TextArea {
             muted: None,
             on_change: None,
             on_edit_complete: None,
-            text_on_focus: String::new(),
+            text_on_focus: None,
+            epoch_on_focus: 0,
             history: TextAreaHistory::new(Rc::clone(&edit)),
             restore_scroll: false,
             text_from_builder: false,
@@ -633,7 +638,7 @@ impl TextArea {
 pub use history::TextAreaHistory;
 pub use scroll::TextAreaScrollInfo;
 pub use stateful_highlight::{HighlightSpan, StatefulHighlighter};
-pub use undo::normalize_line_endings;
+pub use undo::{normalize_line_endings, reserve_text_headroom};
 pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS};
 
 mod band;
@@ -649,6 +654,7 @@ mod frame;
 mod geometry;
 mod highlight;
 mod highlight_cache;
+mod highlight_store;
 mod history;
 mod ime;
 mod keyboard_hints;
@@ -688,6 +694,8 @@ mod async_state_tests;
 mod band_end_tests;
 #[cfg(test)]
 mod band_tests;
+#[cfg(test)]
+mod baseline_tests;
 #[cfg(test)]
 mod caret_api_tests;
 #[cfg(test)]

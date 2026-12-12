@@ -43,11 +43,66 @@ use super::text_edit::Edit;
 use super::undo_group::EditKind;
 use super::*;
 
+/// Most bytes of room a buffer is given past its text ([`buffer_capacity`]).
+const MAX_HEADROOM: usize = 16 << 20;
+
+/// The capacity a text area's buffer of `len` bytes is given: an eighth
+/// more, at most [`MAX_HEADROOM`]. A `String` that is exactly full doubles
+/// on its first insert (another 100 MB for a 100 MB file, and a copy of it);
+/// with room, typing grows it in place until the room runs out.
+pub(super) fn buffer_capacity(len: usize) -> usize {
+    len.saturating_add((len / 8).min(MAX_HEADROOM))
+}
+
+/// Give `text` the room a text area's buffer keeps for edits (an eighth of
+/// its length, at most 16 MB), when it has less: for a buffer an app builds
+/// itself and hands to a [`TextEditState`](crate::widgets::text_field_core::TextEditState),
+/// so its first insert does not double it. Text set through the area
+/// (`with_text`, `set_text`, `set_text_as_undo_baseline`) gets it already.
+pub fn reserve_text_headroom(text: &mut String) {
+    let want = buffer_capacity(text.len());
+    if text.capacity() < want {
+        text.reserve_exact(want - text.len());
+    }
+}
+
+/// `text` as a buffer: line ends normalised (see [`normalize_line_endings`]),
+/// with the room [`buffer_capacity`] gives. Text without a `'\r'` is kept
+/// as it is, not copied.
+pub(super) fn normalize_owned(text: String) -> String {
+    if !text.as_bytes().contains(&b'\r') {
+        let mut text = text;
+        reserve_text_headroom(&mut text);
+        return text;
+    }
+    normalize_with_capacity(&text, 0, buffer_capacity(text.len())).0
+}
+
 /// C#'s `TextLineEndings.Normalize(text, charIndex, out normalizedCharIndex)`:
 /// `"\r\n"` and a lone `'\r'` become `'\n'`, and `char_index` (a character
 /// index into `text`) moves to the same character in the result.
 pub fn normalize_line_endings(text: &str, char_index: usize) -> (String, usize) {
-    let mut out = String::with_capacity(text.len());
+    normalize_with_capacity(text, char_index, text.len())
+}
+
+/// [`normalize_line_endings`] into a string of `capacity` bytes. Text
+/// without a `'\r'` is copied whole rather than a character at a time.
+pub(super) fn normalize_with_capacity(
+    text: &str,
+    char_index: usize,
+    capacity: usize,
+) -> (String, usize) {
+    if !text.as_bytes().contains(&b'\r') {
+        let mut out = String::with_capacity(capacity.max(text.len()));
+        out.push_str(text);
+        let index = if char_index == 0 {
+            0
+        } else {
+            text.chars().take(char_index).count()
+        };
+        return (out, index);
+    }
+    let mut out = String::with_capacity(capacity.max(text.len()));
     let mut normalized_index = 0usize;
     let mut chars = text.chars().enumerate().peekable();
     while let Some((i, c)) = chars.next() {
@@ -196,7 +251,7 @@ impl TextArea {
     /// character. Fires [`on_change`](Self::on_change) as C#'s
     /// `OnTextChanged` does.
     pub fn set_text_as_undo_baseline(&mut self, text: &str, char_index: usize) {
-        let (text, index) = normalize_line_endings(text, char_index);
+        let (text, index) = normalize_with_capacity(text, char_index, buffer_capacity(text.len()));
         {
             let mut st = self.edit.borrow_mut();
             let byte = byte_of_char(&text, index);
@@ -216,7 +271,7 @@ impl TextArea {
     /// selected. It is not an undo step, but the next edit's undo returns to
     /// it. Setting the text the area already holds changes nothing.
     pub fn set_text(&mut self, text: &str) {
-        let (text, _) = normalize_line_endings(text, 0);
+        let (text, _) = normalize_with_capacity(text, 0, buffer_capacity(text.len()));
         if self.edit.borrow().text == text {
             return;
         }

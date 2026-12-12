@@ -43,7 +43,7 @@
 //! lives in `undo.rs`.
 
 use super::edit_journal::{EditJournal, Span};
-use super::text_edit::{diff, Edit};
+use super::text_edit::Edit;
 use super::undo_baseline::Baseline;
 use super::undo_group::{EditKind, OpenGroup};
 use crate::widgets::text_field_core::TextEditState;
@@ -162,7 +162,7 @@ impl TextAreaUndoHistory {
             return;
         }
         if !(self.undo.is_empty() && self.redo.is_empty()) {
-            if let Some(edit) = diff(&self.baseline.text(), &st.text) {
+            if let Some(edit) = self.baseline.diff_to(&st.text) {
                 self.gap.push(edit);
             }
         }
@@ -194,7 +194,7 @@ impl TextAreaUndoHistory {
             self.baseline.take_caret(st);
             return;
         }
-        let edits = diff(&self.baseline.text(), &st.text).into_iter().collect();
+        let edits = self.baseline.diff_to(&st.text).into_iter().collect();
         self.record_edits(st, kind, edits);
     }
 
@@ -328,6 +328,12 @@ impl TextAreaUndoHistory {
     /// index and word wrap to follow (`edit_journal.rs`).
     pub(super) fn journal(&self) -> &EditJournal {
         &self.baseline.journal
+    }
+
+    /// Bytes the baseline holds: its copy's capacity and its windows' (tests).
+    #[cfg(test)]
+    pub(super) fn baseline_bytes(&self) -> (usize, usize) {
+        self.baseline.held_bytes()
     }
 
     /// Journal an outside change to `st` the history has not recorded yet

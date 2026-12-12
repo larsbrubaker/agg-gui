@@ -298,7 +298,7 @@ pub use widgets::{
     color_wheel_picker_dialog_with_on_close, current_scroll_style, current_scroll_visibility,
     decode_image_bytes, default_remote_image_loader, heading_slug, paint_sparkline,
     remote_image_loader_on_this_thread, remote_images_in_flight,
-    remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
+    remote_images_in_flight_on_this_thread, reserve_text_headroom, set_default_remote_image_loader,
     set_remote_image_loader_on_this_thread, set_scroll_style, set_scroll_visibility,
     set_tooltip_timings, shared_frame_history, shared_run_mode, single_font_resolver,
     tooltip_timings, Align, Align2, AnchorChoice, AnchorPicker, AnchorSide, BarTab, BarTabResponse,

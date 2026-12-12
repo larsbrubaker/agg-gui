@@ -51,18 +51,41 @@ impl TextArea {
         self
     }
 
+    /// Called on `FocusGained`: note where the text is, to tell at
+    /// `FocusLost` whether it changed. The content epoch says whether
+    /// anything was written since; a copy of the text, taken only while an
+    /// edit-complete callback is installed, says whether a write changed it
+    /// (an edit undone back to the same text did not).
+    pub(crate) fn note_text_on_focus(&mut self) {
+        self.epoch_on_focus = self.edit.borrow().epoch;
+        self.text_on_focus = self.on_edit_complete.as_ref().map(|_| self.text());
+    }
+
     /// Called on `FocusLost`: fire `on_edit_complete` when the text differs
     /// from the `FocusGained` snapshot, then re-snapshot so a repeated
-    /// `FocusLost` without a new edit does not fire again.
+    /// `FocusLost` without a new edit does not fire again. Nothing is read
+    /// while the content epoch has not moved, or without a callback.
     pub(crate) fn notify_edit_complete_if_changed(&mut self) {
-        let t = self.text();
-        if t == self.text_on_focus {
+        let epoch = self.edit.borrow().epoch;
+        if self.on_edit_complete.is_none() || epoch == self.epoch_on_focus {
+            self.epoch_on_focus = epoch;
             return;
         }
-        self.text_on_focus = t.clone();
+        self.epoch_on_focus = epoch;
+        let t = self.text();
+        if self.text_on_focus.as_deref().unwrap_or("") == t {
+            return;
+        }
+        self.text_on_focus = Some(t.clone());
         if let Some(mut cb) = self.on_edit_complete.take() {
             cb(&t);
             self.on_edit_complete = Some(cb);
         }
+    }
+
+    /// Bytes of the text kept for the edit-complete comparison (tests).
+    #[cfg(test)]
+    pub(crate) fn focus_copy_bytes(&self) -> usize {
+        self.text_on_focus.as_ref().map_or(0, String::capacity)
     }
 }

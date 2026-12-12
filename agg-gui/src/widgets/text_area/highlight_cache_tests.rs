@@ -2,7 +2,9 @@
 //! (`highlight_cache.rs`): the line index follows edits exactly as a fresh
 //! index would, block comments carry across lines, an edit stops
 //! re-highlighting where the state settles, and the cached result always
-//! equals highlighting the whole text from scratch. The widget-level tests
+//! equals highlighting the whole text from scratch; spans are kept only for
+//! the lines shown, states at checkpoints, and a jump past lines an edit
+//! left unchanged passes over them. The widget-level tests
 //! (laziness, repaint coverage) are `stateful_highlight_tests.rs`.
 
 use std::cell::Cell;
@@ -109,8 +111,15 @@ impl Indexed {
         }
         self.text = text.to_string();
     }
+    /// Highlight through line `upto`, keeping the spans of every line.
     fn highlight_through(&mut self, upto: usize) -> Option<(usize, usize)> {
-        self.cache.highlight_through(&self.index, &self.text, upto)
+        self.cache
+            .highlight_through(&self.index, &self.text, (0, upto))
+    }
+    /// Highlight through line `view.1`, keeping the spans of the lines in
+    /// `view` only, as the widget shows them.
+    fn show(&mut self, view: (usize, usize)) -> Option<(usize, usize)> {
+        self.cache.highlight_through(&self.index, &self.text, view)
     }
     fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
         self.cache.spans(i)
@@ -346,6 +355,148 @@ fn the_cache_always_matches_highlighting_from_scratch() {
                 cached_spans(&c),
                 reference_spans(&text),
                 "after edit {epoch}"
+            );
+        }
+    }
+}
+
+/// The spans of lines `view.0..=view.1` as the cache has them.
+fn shown_spans(cache: &Indexed, view: (usize, usize)) -> Vec<Vec<HighlightSpan>> {
+    (view.0..=view.1)
+        .map(|i| cache.spans(i).expect("shown").to_vec())
+        .collect()
+}
+
+/// `lines` lines of code with a block comment opened and closed now and then.
+fn commented(lines: usize) -> String {
+    (0..lines)
+        .map(|i| match i % 41 {
+            3 => format!("a {i} /* opens\n"),
+            9 => format!("closes */ {i}\n"),
+            _ => format!("line {i}\n"),
+        })
+        .collect()
+}
+
+#[test]
+fn spans_are_kept_for_the_shown_lines_only() {
+    let calls = Rc::new(Cell::new(0));
+    let mut c = cache(&calls);
+    let text = commented(100_000);
+    c.sync(&text);
+    let n = c.index().line_count();
+    let view = (n - 40, n - 1);
+    c.show(view);
+    let (kept, checkpoints) = c.cache.kept();
+    assert_eq!(kept, 40, "only the shown lines keep spans");
+    assert!(
+        checkpoints <= n / 64 + 2,
+        "a state every few dozen lines: {checkpoints} for {n} lines"
+    );
+    assert_eq!(
+        shown_spans(&c, view),
+        reference_spans(&text)[view.0..=view.1].to_vec()
+    );
+    assert!(c.spans(10).is_none(), "a line walked past keeps no spans");
+}
+
+#[test]
+fn lines_shown_again_are_highlighted_from_the_checkpoint_before_them() {
+    let calls = Rc::new(Cell::new(0));
+    let mut c = cache(&calls);
+    let text = commented(50_000);
+    c.sync(&text);
+    let n = c.index().line_count();
+    c.show((n - 30, n - 1));
+    calls.set(0);
+    let view = (20_000, 20_030);
+    assert_eq!(
+        c.show(view),
+        None,
+        "nothing recoloured: the lines are known"
+    );
+    assert!(
+        calls.get() <= 64 + 31,
+        "the walk starts at the checkpoint before the view: {} calls",
+        calls.get()
+    );
+    assert_eq!(
+        shown_spans(&c, view),
+        reference_spans(&text)[view.0..=view.1].to_vec()
+    );
+}
+
+#[test]
+fn a_jump_past_lines_an_edit_left_unchanged_passes_over_them() {
+    let calls = Rc::new(Cell::new(0));
+    let mut c = cache(&calls);
+    let mut text = commented(100_000);
+    c.sync(&text);
+    let n = c.index().line_count();
+    c.show((n - 30, n - 1));
+    // An edit near the top that keeps the state, shown, then a jump to the
+    // end: the walk re-highlights the edited line and the lines up to the
+    // next checkpoint, then passes over the unchanged ones.
+    let at = text.find("line 20\n").expect("line 20") + 5;
+    text.insert_str(at, "zz");
+    c.sync(&text);
+    c.show((0, 40));
+    calls.set(0);
+    c.show((n - 30, n - 1));
+    assert!(
+        calls.get() <= 2 * 64 + 30,
+        "not the {n} lines: {} calls",
+        calls.get()
+    );
+    let reference = reference_spans(&text);
+    assert_eq!(
+        shown_spans(&c, (n - 30, n - 1)),
+        reference[n - 30..].to_vec()
+    );
+    // An opener at the top changes every state below: the jump walks.
+    text.insert_str(0, "/*");
+    c.sync(&text);
+    c.show((0, 40));
+    c.show((n - 30, n - 1));
+    assert_eq!(
+        shown_spans(&c, (n - 30, n - 1)),
+        reference_spans(&text)[n - 30..].to_vec()
+    );
+}
+
+#[test]
+fn a_moving_view_always_shows_what_highlighting_from_scratch_gives() {
+    // Random edits, each followed by views at random places, the shown spans
+    // compared with highlighting the whole text from the top.
+    let calls = Rc::new(Cell::new(0));
+    let mut c = cache(&calls);
+    let mut text = commented(3_000);
+    let pieces = ["/*", "*/", "\n", "k", "\n\n/*\n", " "];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for round in 0..300 {
+        let at = next(text.len() + 1);
+        if next(3) == 0 && at < text.len() {
+            let end = (at + 1 + next(40)).min(text.len());
+            text.replace_range(at..end, "");
+        } else {
+            text.insert_str(at, pieces[next(pieces.len())]);
+        }
+        c.sync(&text);
+        for _ in 0..2 {
+            let n = c.index().line_count();
+            let first = next(n);
+            let view = (first, (first + next(30)).min(n - 1));
+            c.show(view);
+            assert_eq!(
+                shown_spans(&c, view),
+                reference_spans(&text)[view.0..=view.1].to_vec(),
+                "round {round}, view {view:?}"
             );
         }
     }

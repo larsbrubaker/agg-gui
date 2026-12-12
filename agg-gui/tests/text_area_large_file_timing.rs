@@ -21,8 +21,10 @@
 //! `code,json,log`: source of about 60-byte lines, a few minified JSON lines
 //! of 2 MB each, a server log), wrap on and off (`TA_BENCH_WRAP=on|off` for
 //! one). Each case reports open, the first frame, a keystroke and its frame
-//! at the top, the middle and the end split into event, layout and paint,
-//! Ctrl+End, PageUp, select all and copy, a click placing the caret, and the
+//! split into event, layout and paint at the caret `with_text` leaves (the
+//! end of the text; "key top" in reports before the start case was added),
+//! at the start after Ctrl+Home, the middle and the end, PageDown from the
+//! start, Ctrl+End, PageUp, select all and copy, a click placing the caret, and the
 //! process's working set after opening and after 50 keystrokes (run one case
 //! per process to read the peak). Notewell's `large_file_timing.rs` times the
 //! same file sizes through the whole app, from disk. Choose the cases with
@@ -512,7 +514,21 @@ fn run_sized(kind: &str, megabytes: usize, wrap: bool) {
     } else {
         5
     };
-    let top = type_split(&mut area, &mut fb, reps);
+    // `with_text` leaves the caret at the end of the text, so these keys type
+    // there; the name says so (it was "key top" before the true start case).
+    let open_caret = type_split(&mut area, &mut fb, reps);
+    // The true start of the file: Ctrl+Home, then keys there, then pages down
+    // from it (into rows no frame has shown yet).
+    key_mods(&mut area, Key::Home, ctrl());
+    frame(&mut area, &mut fb);
+    let start = type_split(&mut area, &mut fb, reps);
+    let mut pages_down = Vec::new();
+    for _ in 0..reps {
+        let t = Instant::now();
+        key(&mut area, Key::PageDown);
+        frame(&mut area, &mut fb);
+        pages_down.push(t.elapsed());
+    }
     caret_to_line_of(&mut area, &mut fb, len / 2);
     let mid = type_split(&mut area, &mut fb, reps);
     let t = Instant::now();
@@ -527,7 +543,7 @@ fn run_sized(kind: &str, megabytes: usize, wrap: bool) {
         frame(&mut area, &mut fb);
         pages.push(t.elapsed());
     }
-    let typed = 1 + 3 * reps;
+    let typed = 1 + 4 * reps;
     type_split(&mut area, &mut fb, 50usize.saturating_sub(typed));
     let mem_typed = memory_text();
     let t = Instant::now();
@@ -551,15 +567,17 @@ fn run_sized(kind: &str, megabytes: usize, wrap: bool) {
     println!(
         "{kind} {megabytes} MB ({len} bytes, {lines} lines) wrap {wrap}\n\
          \x20 open {:.0} ms, first layout {:.0} ms, first paint {:.1} ms, memory after open {mem_open}\n\
-         \x20 key top {}\n  key mid {}\n  key end {}\n\
-         \x20 Ctrl+End {:.1} ms, PageUp {:.1} ms, select all {:.1} ms, copy {:.1} ms, \
-         click {:.1} ms, memory after 50 keys {mem_typed}",
+         \x20 key at open caret (end) {}\n  key start {}\n  key mid {}\n  key end {}\n\
+         \x20 PageDown from start {:.1} ms, Ctrl+End {:.1} ms, PageUp {:.1} ms, select all {:.1} ms, \
+         copy {:.1} ms, click {:.1} ms, memory after 50 keys {mem_typed}",
         ms(open),
         ms(first_layout),
         ms(first_paint),
-        split_text(top),
+        split_text(open_caret),
+        split_text(start),
         split_text(mid),
         split_text(end),
+        stats(&pages_down).0,
         ms(ctrl_end),
         stats(&pages).0,
         ms(select_all),

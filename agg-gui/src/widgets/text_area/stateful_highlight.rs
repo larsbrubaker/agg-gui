@@ -3,10 +3,10 @@
 //! triple-quoted strings, fenced code) colour every line they cover.
 //!
 //! [`StatefulHighlighter`] is the public trait; [`TextArea::with_stateful_highlighter`]
-//! installs one. The widget keeps each source line's spans and entry/exit
-//! state in a cache (`highlight_cache.rs`) and, at each `layout`, brings it up
-//! to the text through the last row the band paints
-//! ([`TextArea::refresh_highlight`]). The source lines it re-highlighted become
+//! installs one. The widget keeps the entry state of a line every few dozen
+//! lines, and the spans of the painted lines, in a cache (`highlight_cache.rs`)
+//! and, at each `layout`, brings it up to the text through the last row the
+//! band paints ([`TextArea::refresh_highlight`]). The source lines it re-highlighted become
 //! a visual-row range (`highlight_change`) that `plan_dirty_strip` (`band.rs`)
 //! folds into the strip it repaints, so a `/*` typed above recolours the rows
 //! below it in the same frame. Painting reads the cached spans and cuts them to
@@ -86,30 +86,33 @@ impl TextArea {
         self
     }
 
-    /// Index of the last wrapped row the next raster paints: the bottom of the
-    /// band (or of the inner rect without one), clamped to the text.
-    fn last_painted_row(&self) -> usize {
+    /// The first and last wrapped rows the next raster paints: the band (or
+    /// the inner rect without one), clamped to the text.
+    fn painted_rows(&self) -> (usize, usize) {
         let n = self.row_count();
         if n == 0 || self.cached_line_h <= 0.0 {
-            return 0;
+            return (0, 0);
         }
-        let (clip_lo, _) = self.band_clip_y();
+        let (clip_lo, clip_hi) = self.band_clip_y();
         let offset = if self.band.active {
             self.band.anchor
         } else {
             self.vbar.offset
         };
         let top = self.bounds.height - self.padding - self.v_align_shift() + offset;
-        let rows = ((top - clip_lo) / self.cached_line_h).ceil().max(0.0) as usize;
-        rows.min(n - 1)
+        let last = ((top - clip_lo) / self.cached_line_h).ceil().max(0.0) as usize;
+        let first = ((top - clip_hi) / self.cached_line_h).floor().max(0.0) as usize;
+        let last = last.min(n - 1);
+        (first.min(last), last)
     }
 
     /// Bring the stateful highlighter's cache up to the text through the last
-    /// painted row, and record the rows it recoloured in `highlight_change`.
-    /// Called from `layout` once the wrap, scroll and band are settled.
+    /// painted row, keeping spans for the painted lines only, and record the
+    /// rows it recoloured in `highlight_change`. Called from `layout` once
+    /// the wrap, scroll and band are settled.
     pub(super) fn refresh_highlight(&mut self) {
         self.highlight_change = None;
-        let last_row = self.last_painted_row();
+        let (first_row, last_row) = self.painted_rows();
         let Some(engine) = self.stateful.as_mut() else {
             return;
         };
@@ -121,9 +124,10 @@ impl TextArea {
             engine.reset(index.line_count());
         }
         engine.check_made_under();
+        let first = index.line_of_row(first_row);
         let upto = index.line_of_row(last_row) + LOOKAHEAD_LINES;
         let st = self.edit.borrow();
-        let changed = engine.highlight_through(&index, &st.text, upto);
+        let changed = engine.highlight_through(&index, &st.text, (first, upto));
         drop(st);
         self.highlight_change = changed.map(|(a, b)| self.rows_of_source_lines(a, b));
     }
