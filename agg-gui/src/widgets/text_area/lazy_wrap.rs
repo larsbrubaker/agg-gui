@@ -17,11 +17,15 @@
 //! before it reads their rows for anything it shows or measures: in every
 //! layout, the lines of the rows in view and a margin of a view and a half
 //! above and below it, which covers the over-scan band (`band.rs`) and a
-//! PageUp or PageDown ([`TextArea::resolve_view`]); and when the caret moves,
-//! the lines around it ([`TextArea::resolve_around_caret`]). A line whose
-//! estimate was wrong changes the row count: the row at the top of the view
-//! keeps its line (the scroll offset moves by the rows gained or lost above
-//! it), and the band is painted afresh.
+//! PageUp or PageDown ([`TextArea::resolve_view`]); and before a key reads
+//! the caret's row, and again once the caret has moved, the lines around it
+//! ([`TextArea::resolve_for_caret`]), so ArrowUp and ArrowDown, PageUp and
+//! PageDown, and Home and End on a wrapped row move over real rows wherever
+//! the view is. A line whose estimate was wrong changes the row count: the
+//! row at the top of the view keeps its line (the scroll offset moves by the
+//! rows gained or lost above it), unless the view was at the end, which it
+//! stays at, so the last row stays at the bottom; and the band is painted
+//! afresh.
 //!
 //! Which answers are estimates: the row count, the content height and the
 //! scroll bar, and the row of a line (or the line of a row) past lines not
@@ -139,11 +143,15 @@ impl WrapCache {
 
 impl TextArea {
     /// Wrap the lines in `lines` that are not wrapped yet, keeping the line
-    /// at the top of the view where it is (see the module header). Returns
-    /// whether any line was wrapped.
+    /// at the top of the view where it is, or the view at the end when it
+    /// was there (see the module header). Returns whether any line was
+    /// wrapped.
     fn resolve_lines_anchored(&mut self, lines: Range<usize>) -> bool {
         let line_h = self.cached_line_h;
         let offset = self.vbar.offset;
+        // Within the half pixel the offset is rounded by, as the scroll
+        // bar's `at_end` allows.
+        let at_end = offset >= self.max_scroll_y() - 0.5;
         let top_row = (offset / line_h).floor().max(0.0) as usize;
         let (anchor_line, in_line) = {
             let index = self.wrap_cache.index();
@@ -163,11 +171,17 @@ impl TextArea {
                 let rows = index.first_row_of_line(anchor_line + 1) - first;
                 first + in_line.min(rows.saturating_sub(1))
             };
-            // The offset lands on a whole pixel (`sync_scroll` rounds it),
-            // inside the anchored row, so the row at the top stays.
-            let lo = (top as f64 * line_h).ceil();
-            let hi = ((top + 1) as f64 * line_h).ceil() - 1.0;
-            self.vbar.offset = (top as f64 * line_h + frac).round().clamp(lo, hi.max(lo));
+            self.vbar.offset = if at_end {
+                // Scrolled to the end, it stays there: the last row at the
+                // bottom, whatever the rows above it came to.
+                self.settled_offset(self.max_scroll_y())
+            } else {
+                // The offset lands on a whole pixel (`sync_scroll` rounds
+                // it), inside the anchored row, so the row at the top stays.
+                let lo = (top as f64 * line_h).ceil();
+                let hi = ((top + 1) as f64 * line_h).ceil() - 1.0;
+                (top as f64 * line_h + frac).round().clamp(lo, hi.max(lo))
+            };
             // The rows moved under the band: paint it afresh, planned anew.
             self.pending_repaint = PendingRepaint::Full;
             self.band.active = false;
@@ -211,9 +225,26 @@ impl TextArea {
             .resolve_lines(&self.font, &st.text, st.epoch, 0..usize::MAX);
     }
 
+    /// Bring the rows a caret query reads up to date: the wrap made for the
+    /// current text and width, and the lines around the caret's wrapped for
+    /// real ([`resolve_around_caret`](Self::resolve_around_caret)). Every
+    /// query that maps the caret to a row and moves it by rows calls this
+    /// first (`move_lines`, the visual line's start and end in
+    /// `edit_ops.rs`), as does the scroll to the caret after it moved
+    /// ([`ensure_cursor_visible`](Self::ensure_cursor_visible)): a line the
+    /// caret is on may be estimated while the view is elsewhere (a text
+    /// opened with the caret at its end, a width change), and its estimated
+    /// rows are not the ones the move would land on.
+    pub(super) fn resolve_for_caret(&mut self) {
+        let inner_w = self.inner_width();
+        self.refresh_wrap(inner_w);
+        self.resolve_around_caret();
+    }
+
     /// Wrap the lines around the caret's, a view's worth of lines on each
     /// side, that are not wrapped yet: the caret's row and the rows a caret
-    /// move or a scroll to it reads are then exact.
+    /// move or a scroll to it reads are then exact. A move by up to a page
+    /// of rows stays inside them, every line being a row at least.
     pub(super) fn resolve_around_caret(&mut self) {
         let line_h = self.cached_line_h;
         if !self.word_wrap || line_h <= 0.0 {

@@ -13,11 +13,11 @@ use super::*;
 use crate::event::{Event, Key, Modifiers};
 use crate::widget::{paint_subtree, Widget};
 
-const W: f64 = 300.0;
-const H: f64 = 200.0;
+pub(super) const W: f64 = 300.0;
+pub(super) const H: f64 = 200.0;
 
 /// A proportional font: an average advance misjudges its lines' widths.
-fn ui_font() -> Arc<Font> {
+pub(super) fn ui_font() -> Arc<Font> {
     Arc::new(crate::fonts::standard_ui_font())
 }
 
@@ -27,7 +27,7 @@ fn code_font() -> Arc<Font> {
     )
 }
 
-fn area(font: Arc<Font>, text: String) -> TextArea {
+pub(super) fn area(font: Arc<Font>, text: String) -> TextArea {
     TextArea::new(font).with_font_size(14.0).with_text(text)
 }
 
@@ -38,7 +38,7 @@ fn frame(ta: &mut TextArea) {
     paint_subtree(ta, &mut ctx);
 }
 
-fn key(ta: &mut TextArea, k: Key, ctrl: bool) {
+pub(super) fn key(ta: &mut TextArea, k: Key, ctrl: bool) {
     ta.on_event(&Event::KeyDown {
         key: k,
         modifiers: Modifiers {
@@ -63,14 +63,14 @@ fn misjudged_line(i: usize) -> String {
     }
 }
 
-fn misjudged(lines: usize) -> String {
+pub(super) fn misjudged(lines: usize) -> String {
     (0..lines)
         .map(misjudged_line)
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn estimated(ta: &TextArea, lines: std::ops::Range<usize>) -> usize {
+pub(super) fn estimated(ta: &TextArea, lines: std::ops::Range<usize>) -> usize {
     ta.wrap_cache.index().estimated_lines(lines).len()
 }
 
@@ -80,7 +80,7 @@ fn line_of_byte(text: &str, b: usize) -> usize {
 }
 
 /// The rows in view: from the row at the top to the last one shown.
-fn rows_in_view(ta: &TextArea) -> std::ops::Range<usize> {
+pub(super) fn rows_in_view(ta: &TextArea) -> std::ops::Range<usize> {
     let h = ta.cached_line_h;
     let top = (ta.scroll_offset() / h).floor() as usize;
     let bottom = ((ta.scroll_offset() + ta.inner_height()) / h).ceil() as usize;

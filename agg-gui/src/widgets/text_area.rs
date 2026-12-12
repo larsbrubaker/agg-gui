@@ -728,6 +728,8 @@ mod incremental_wrap_tests;
 #[cfg(test)]
 mod lazy_wrap_tests;
 #[cfg(test)]
+mod lazy_wrap_view_tests;
+#[cfg(test)]
 mod line_index_tests;
 #[cfg(test)]
 mod line_query_tests;

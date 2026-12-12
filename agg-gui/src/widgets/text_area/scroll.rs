@@ -249,11 +249,9 @@ impl TextArea {
     /// cache may be dirty after an edit) so the line index and content height
     /// are current. Called after every cursor-affecting key.
     pub(crate) fn ensure_cursor_visible(&mut self) {
-        let inner_w = self.inner_width();
-        self.refresh_wrap(inner_w);
         // The caret's line and those around it, wrapped for real, so its row
         // is exact (`lazy_wrap.rs`).
-        self.resolve_around_caret();
+        self.resolve_for_caret();
         let line_h = self.cached_line_h;
         if line_h <= 0.0 {
             return;

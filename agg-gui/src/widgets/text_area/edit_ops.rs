@@ -150,16 +150,20 @@ impl TextArea {
     }
 
     /// The start of the visual (wrapped) line holding the caret: where Home
-    /// and the Mac Command+Left go.
-    pub(super) fn visual_line_start_at_cursor(&self) -> usize {
+    /// and the Mac Command+Left go. The caret's line is wrapped for real
+    /// first (`lazy_wrap.rs`).
+    pub(super) fn visual_line_start_at_cursor(&mut self) -> usize {
+        self.resolve_for_caret();
         let cur = self.edit.borrow().cursor;
         let rows = self.rows();
         rows.get(rows.row_for_byte(cur)).map_or(0, |row| row.start)
     }
 
     /// The end of the visual (wrapped) line holding the caret: where End and
-    /// the Mac Command+Right go.
-    pub(super) fn visual_line_end_at_cursor(&self) -> usize {
+    /// the Mac Command+Right go. The caret's line is wrapped for real first
+    /// (`lazy_wrap.rs`).
+    pub(super) fn visual_line_end_at_cursor(&mut self) -> usize {
+        self.resolve_for_caret();
         let cursor = self.edit.borrow().cursor;
         let rows = self.rows();
         rows.get(rows.row_for_byte(cursor))
@@ -406,8 +410,11 @@ impl TextArea {
 
     /// Cursor `delta` visual lines up (negative) or down (positive), preserving
     /// the pixel column. Clamps to the first/last visual line. Shared by arrow
-    /// navigation ([`move_line`](Self::move_line)) and PageUp/PageDown.
+    /// navigation ([`move_line`](Self::move_line)) and PageUp/PageDown. The
+    /// caret's line and the lines the move reaches are wrapped for real
+    /// before their rows are read (`lazy_wrap.rs`).
     pub(super) fn move_lines(&mut self, delta: isize, with_selection: bool) {
+        self.resolve_for_caret();
         let row_count = self.row_count();
         if row_count == 0 {
             return;

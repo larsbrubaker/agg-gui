@@ -154,11 +154,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   one-advance fast path measures it: ASCII in a monospaced code font); every other line, which
   would be shaped, gets an estimate of its rows from its length and is wrapped when it comes near
   the view (the rows in view and a view and a half above and below) or the caret. The line at the
-  top of the view stays put when estimates above it or in it are corrected. The row count, the
-  content height, the scroll bar and `TextAreaScrollInfo`'s row queries past lines not wrapped yet
-  are estimates until those lines are shown; they stay consistent with the scroll offset, so the
-  rows in view (and a gutter's numbers for them), Ctrl+End, PageDown, Go to Line and a scroll to a
-  line's first row are exact.
+  top of the view stays put when estimates above it or in it are corrected, and a view scrolled to
+  the end stays at the end, its last row at the bottom. The row count, the content height, the
+  scroll bar and `TextAreaScrollInfo`'s row queries past lines not wrapped yet are estimates until
+  those lines are shown; they stay consistent with the scroll offset, so the rows in view (and a
+  gutter's numbers for them), Ctrl+End, PageDown, Go to Line and a scroll to a line's first row are
+  exact. A key that moves the caret by rows (ArrowUp and ArrowDown, PageUp and PageDown, Home and
+  End on a wrapped row) wraps the caret's lines first, so it moves over real rows wherever the view
+  is.
 
 - `TextArea`'s stateful highlighter keeps far less of a large file: the state a line is entered
   with every 64 lines (or 32 KB), and spans only for the painted lines, each with its entry and exit
