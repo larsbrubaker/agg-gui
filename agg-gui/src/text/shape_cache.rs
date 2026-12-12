@@ -7,12 +7,18 @@
 //! fill) read the same cache through [`with_shaped_glyphs`], which lends the
 //! cached glyphs instead of cloning them. Fonts are identified by
 //! [`Font::shape_id`] (`text/font_id.rs`), never by a pointer.
+//!
+//! The hinted entry points ([`with_shaped_glyphs_with`],
+//! [`measure_advance_with`], [`measure_text_metrics_with`]) shape under the
+//! script and direction of [`TextShapeHints`] (`text/shape_hints.rs`); the
+//! cache keys on the hints too, so a piece shaped with them never serves
+//! the same text shaped without.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Font, ShapedGlyph};
+use super::{Font, ShapedGlyph, TextMetrics, TextShapeHints};
 
 // ---------------------------------------------------------------------------
 // Global shape/measurement cache — survives across Label instance recreation
@@ -40,9 +46,10 @@ use super::{Font, ShapedGlyph};
 /// cache holds the app's own text, so HashDoS resistance buys nothing here.
 type FastHash = foldhash::fast::FixedState;
 
-/// Outer `SHAPE_CACHE` key: font shaping identity, size bits and the
-/// tabular-digits flag, which picks different digit glyphs from the same face.
-type FaceKey = (u64, u64, bool);
+/// Outer `SHAPE_CACHE` key: font shaping identity, size bits, the
+/// tabular-digits flag, which picks different digit glyphs from the same face,
+/// and the shaping hints.
+type FaceKey = (u64, u64, bool, TextShapeHints);
 
 /// Most shaped texts the cache holds before it evicts. A MatterCAD-like
 /// column of 200 rows (`examples/text_measure_bench.rs`) keeps 200 entries
@@ -157,7 +164,30 @@ pub fn with_shaped_glyphs<R>(
     size: f64,
     f: impl FnOnce(&[ShapedGlyph]) -> R,
 ) -> R {
-    let face_key = (font.shape_id(), size.to_bits(), font.tabular_digits);
+    with_shaped_glyphs_with(font, text, size, &TextShapeHints::default(), f)
+}
+
+/// [`shape_glyphs`] shaped under the script and direction of `hints`
+/// ([`TextShapeHints`]), for a piece of a longer text.
+pub fn shape_glyphs_with(
+    font: &Font,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+) -> Vec<ShapedGlyph> {
+    with_shaped_glyphs_with(font, text, size, hints, <[ShapedGlyph]>::to_vec)
+}
+
+/// [`with_shaped_glyphs`] shaped under the script and direction of `hints`
+/// ([`TextShapeHints`]); default hints are [`with_shaped_glyphs`] itself.
+pub fn with_shaped_glyphs_with<R>(
+    font: &Font,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+    f: impl FnOnce(&[ShapedGlyph]) -> R,
+) -> R {
+    let face_key = (font.shape_id(), size.to_bits(), font.tabular_digits, *hints);
     SHAPE_CACHE.with(|cell| {
         {
             let cache = cell.borrow();
@@ -166,7 +196,7 @@ pub fn with_shaped_glyphs<R>(
                 return f(&entry.glyphs);
             }
         }
-        let glyphs = shape_uncached(font, text, size);
+        let glyphs = shape_uncached(font, text, size, hints);
         let r = f(&glyphs);
         cell.borrow_mut().insert(face_key, text, glyphs);
         r
@@ -175,7 +205,12 @@ pub fn with_shaped_glyphs<R>(
 
 #[cfg(test)]
 pub(super) fn is_cached(font: &Font, text: &str, size: f64) -> bool {
-    let face_key = (font.shape_id(), size.to_bits(), font.tabular_digits);
+    let face_key = (
+        font.shape_id(),
+        size.to_bits(),
+        font.tabular_digits,
+        TextShapeHints::default(),
+    );
     SHAPE_CACHE.with(|c| {
         c.borrow()
             .faces
@@ -191,8 +226,13 @@ pub(super) const TEST_KEEP: usize = KEEP;
 
 /// Shape `text` with rustybuzz, resolving missing glyphs through the font's
 /// fallback chain. The uncached half of [`with_shaped_glyphs`].
-pub(super) fn shape_uncached(font: &Font, text: &str, size: f64) -> Vec<ShapedGlyph> {
-    shape_clustered(font, text, size)
+pub(super) fn shape_uncached(
+    font: &Font,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+) -> Vec<ShapedGlyph> {
+    shape_clustered(font, text, size, hints)
         .into_iter()
         .map(|(_, glyph)| glyph)
         .collect()
@@ -212,8 +252,13 @@ pub(crate) fn shaping_count() -> u64 {
 }
 
 /// [`shape_uncached`] with each glyph's cluster (its first source byte).
-fn shape_clustered(font: &Font, text: &str, size: f64) -> Vec<(usize, ShapedGlyph)> {
-    font.with_rb_face(|face| shape_clustered_on(font, face, text, size))
+fn shape_clustered(
+    font: &Font,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+) -> Vec<(usize, ShapedGlyph)> {
+    font.with_rb_face(|face| shape_clustered_on(font, face, text, size, hints))
 }
 
 /// [`shape_clustered`] on a face the caller already parsed.
@@ -222,9 +267,11 @@ fn shape_clustered_on(
     face: &rustybuzz::Face<'_>,
     text: &str,
     size: f64,
+    hints: &TextShapeHints,
 ) -> Vec<(usize, ShapedGlyph)> {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
+    hints.apply(&mut buffer);
     let output = rustybuzz::shape(face, shaping_features(font), buffer);
     clustered_glyphs(font, text, size, &output)
 }
@@ -316,5 +363,40 @@ pub(super) fn clustered_glyphs(
                 )
             })
             .collect::<Vec<_>>()
+    }
+}
+
+/// [`measure_advance`](super::measure_advance) shaped under the script and
+/// direction of `hints` ([`TextShapeHints`]): the width a piece of a longer
+/// text has where it sits in the whole, for a piece drawn with
+/// [`DrawCtx::fill_text_with`](crate::DrawCtx::fill_text_with). Default
+/// hints measure exactly as `measure_advance` does.
+pub fn measure_advance_with(font: &Font, text: &str, size: f64, hints: &TextShapeHints) -> f64 {
+    // Empty text shapes to no glyphs. Callers that want only the vertical
+    // metrics (`measure_text_metrics(font, "", size)`, e.g. every label's
+    // ink overhang each paint) skip the cache lookup; summing an empty run
+    // keeps the exact value (and sign of zero) the shaped path returns.
+    if text.is_empty() {
+        return std::iter::empty::<f64>().sum();
+    }
+    let interval_px = crate::font_settings::current_interval() * size;
+    with_shaped_glyphs_with(font, text, size, hints, |shaped| {
+        shaped.iter().map(|g| g.x_advance + interval_px).sum()
+    })
+}
+
+/// [`measure_text_metrics`](super::measure_text_metrics) with the width
+/// measured under `hints` ([`measure_advance_with`]).
+pub fn measure_text_metrics_with(
+    font: &Font,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+) -> TextMetrics {
+    TextMetrics {
+        width: measure_advance_with(font, text, size, hints),
+        ascent: font.ascender_px(size),
+        descent: font.descender_px(size),
+        line_height: font.line_height_px(size),
     }
 }

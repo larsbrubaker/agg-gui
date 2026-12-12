@@ -261,7 +261,7 @@ pub use svg::{
 pub use system_theme::{detect_system_theme, system_theme_cached, SYSTEM_THEME_REFRESH};
 pub use text::{
     elide_text, elide_to_width, ellipsize_to_width, ellipsize_with, measure_text_metrics,
-    EllipsisMode, Font, TextMetrics,
+    EllipsisMode, Font, TextDirection, TextMetrics, TextScript, TextShapeHints,
 };
 pub use theme::{
     current_thread_visuals_epoch, current_visuals, current_visuals_epoch, set_visuals, AccentColor,

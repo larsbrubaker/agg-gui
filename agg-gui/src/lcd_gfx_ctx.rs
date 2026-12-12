@@ -45,8 +45,8 @@ use agg_rust::trans_affine::TransAffine;
 
 use crate::color::Color;
 use crate::draw_ctx::{DrawCtx, FillRule, LinearGradientPaint, PatternPaint, RadialGradientPaint};
-use crate::lcd_coverage::{rasterize_text_lcd_cached, LcdBuffer, LcdMask};
-use crate::text::{measure_text_metrics, Font, TextMetrics};
+use crate::lcd_coverage::{rasterize_text_lcd_cached_with, LcdBuffer, LcdMask};
+use crate::text::{measure_text_metrics_with, Font, TextMetrics, TextShapeHints};
 
 mod fill;
 mod gradient;
@@ -451,6 +451,10 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
 
     // ── Text ──────────────────────────────────────────────────────────────
     fn fill_text(&mut self, text: &str, x: f64, y: f64) {
+        self.fill_text_with(text, x, y, &TextShapeHints::default());
+    }
+
+    fn fill_text_with(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
         let font = match self.state.font.clone() {
             Some(f) => f,
             None => return,
@@ -461,7 +465,7 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
         // A mask is an axis-aligned bitmap: rotated or sheared text is drawn
         // as grayscale outlines instead (`text_outline.rs`).
         if crate::text::ctm_needs_outline_text(&self.state.transform) {
-            text_outline::fill_text_outline(self, &font, text, x, y, color);
+            text_outline::fill_text_outline(self, &font, text, (x, y), color, hints);
             return;
         }
 
@@ -472,7 +476,7 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
         let t = &self.state.transform;
         let ctm_scale = (t.sx * t.sx + t.shy * t.shy).sqrt().max(1e-6);
         let phys_size = self.state.font_size * ctm_scale;
-        let cached = rasterize_text_lcd_cached(&font, text, phys_size);
+        let cached = rasterize_text_lcd_cached_with(&font, text, phys_size, hints);
         // Match the legacy CPU LCD compositor: apply CTM to the destination
         // origin, then snap to integer pixels.  Sub-pixel placement of an
         // LCD mask smears the per-channel phase pattern across pixel
@@ -523,8 +527,17 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
     }
 
     fn measure_text(&self, text: &str) -> Option<TextMetrics> {
+        self.measure_text_with(text, &TextShapeHints::default())
+    }
+
+    fn measure_text_with(&self, text: &str, hints: &TextShapeHints) -> Option<TextMetrics> {
         let font = self.state.font.as_ref()?;
-        Some(measure_text_metrics(font, text, self.state.font_size))
+        Some(measure_text_metrics_with(
+            font,
+            text,
+            self.state.font_size,
+            hints,
+        ))
     }
 
     // ── Transform ─────────────────────────────────────────────────────────

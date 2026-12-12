@@ -23,13 +23,14 @@ use std::sync::Arc;
 
 use agg_gui::color::Color;
 use agg_gui::draw_ctx::DrawCtx;
-use agg_gui::text::with_shaped_glyphs;
+use agg_gui::text::{with_shaped_glyphs_with, TextShapeHints};
 
 use crate::lcd_tiles::{upload_lcd_tiles, write_lcd_tiles, LcdTile};
 use crate::{DrawCommand, LcdArcTextureEntry, WgpuGfxCtx};
 
 impl WgpuGfxCtx {
-    /// Implementation of `DrawCtx::fill_text`.
+    /// Implementation of `DrawCtx::fill_text` and `DrawCtx::fill_text_with`:
+    /// the text is shaped under `hints` on every path.
     ///
     /// Two paths, mirroring `demo-gl/src/text_render.rs::fill_text_impl`:
     /// - **Coverage mask** when `has_lcd_mask_composite` returns true *and*
@@ -42,7 +43,7 @@ impl WgpuGfxCtx {
     ///   an axis-aligned bitmap blitted at the transformed origin, so it
     ///   cannot follow a rotation or shear; the outline path runs every vertex
     ///   through the CTM, as the software `GfxCtx` does.
-    pub(crate) fn fill_text_impl(&mut self, text: &str, x: f64, y: f64) {
+    pub(crate) fn fill_text_impl(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
         let Some(font) = self.font.clone() else {
             return;
         };
@@ -73,18 +74,21 @@ impl WgpuGfxCtx {
             let use_lcd = self.lcd_mode && self.text_dst_is_opaque();
             let draw_mask = |ctx: &mut Self, color: Color, lcd: bool| {
                 let cached = if lcd {
-                    agg_gui::lcd_coverage::rasterize_text_lcd_cached(&font, text, phys_size)
+                    agg_gui::lcd_coverage::rasterize_text_lcd_cached_with(
+                        &font, text, phys_size, hints,
+                    )
                 } else {
                     // The composite lands on whole device pixels, so the
                     // baseline's sub-pixel x goes into the mask itself, as
                     // the software outline fill would place it.
                     let (mut px, mut py) = (x, y);
                     ctx.ctm().transform(&mut px, &mut py);
-                    agg_gui::lcd_coverage::rasterize_text_gray_cached_at_phase(
+                    agg_gui::lcd_coverage::rasterize_text_gray_cached_at_phase_with(
                         &font,
                         text,
                         phys_size,
                         px - px.floor(),
+                        hints,
                     )
                 };
                 let mut col = color;
@@ -115,7 +119,7 @@ impl WgpuGfxCtx {
         // Grayscale outline path. Honours the blend mode like the grayscale
         // mask above.
         self.draw_with_blend_mode(self.fill_color, |ctx, color| {
-            ctx.fill_text_outline_colored(&font, text, x, y, color)
+            ctx.fill_text_outline_colored(&font, text, (x, y), color, hints)
         });
     }
 
@@ -131,18 +135,19 @@ impl WgpuGfxCtx {
         x: f64,
         y: f64,
     ) {
-        self.fill_text_outline_colored(font, text, x, y, self.fill_color);
+        let hints = TextShapeHints::default();
+        self.fill_text_outline_colored(font, text, (x, y), self.fill_color, &hints);
     }
 
     /// [`Self::fill_text_outline`] in `color`, the colour a blend-mode draw
-    /// hands its closure.
+    /// hands its closure, shaped under `hints`.
     pub(crate) fn fill_text_outline_colored(
         &mut self,
         font: &Arc<agg_gui::text::Font>,
         text: &str,
-        x: f64,
-        y: f64,
+        (x, y): (f64, f64),
         color: Color,
+        hints: &TextShapeHints,
     ) {
         let ctm = *self.ctm();
         let ctm_scale = (ctm.sx * ctm.sx + ctm.shy * ctm.shy).sqrt().max(1e-6);
@@ -162,7 +167,7 @@ impl WgpuGfxCtx {
         // Borrow the cached glyphs rather than cloning them; the loop only
         // tessellates glyph outlines, it never shapes text (which would
         // re-enter the shape cache).
-        with_shaped_glyphs(font, text, font_size, |shaped| {
+        with_shaped_glyphs_with(font, text, font_size, hints, |shaped| {
             for glyph in shaped {
                 let gx = pen_x + glyph.x_offset;
                 let gy_raw = y + glyph.y_offset;

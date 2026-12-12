@@ -354,6 +354,16 @@ impl crate::draw_ctx::DrawCtx for GfxCtx<'_> {
     fn measure_text(&self, t: &str) -> Option<crate::text::TextMetrics> {
         self.measure_text(t)
     }
+    fn fill_text_with(&mut self, t: &str, x: f64, y: f64, h: &crate::text::TextShapeHints) {
+        self.fill_text_with(t, x, y, h)
+    }
+    fn measure_text_with(
+        &self,
+        t: &str,
+        h: &crate::text::TextShapeHints,
+    ) -> Option<crate::text::TextMetrics> {
+        self.measure_text_with(t, h)
+    }
     fn transform(&self) -> agg_rust::trans_affine::TransAffine {
         self.transform()
     }

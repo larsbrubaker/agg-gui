@@ -20,7 +20,7 @@ use agg_rust::trans_affine::TransAffine;
 use crate::color::Color;
 use crate::draw_ctx::{DrawCtx, FillRule, GlPaint, LinearGradientPaint, RadialGradientPaint};
 use crate::geometry::Rect;
-use crate::text::{Font, TextMetrics};
+use crate::text::{Font, TextMetrics, TextShapeHints};
 
 /// The last path primitive appended before a `fill()` / `stroke()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,9 @@ pub(crate) struct PaintRecorder {
     pub path_ops: Vec<PathOp>,
     /// Every `fill_text` call: the text and its baseline origin.
     pub texts: Vec<(String, f64, f64)>,
+    /// The shaping hints of every `fill_text_with` call (also in `texts`),
+    /// with its text.
+    pub text_hints: Vec<(String, TextShapeHints)>,
     /// Every `fill_text` call: the text, its baseline origin in device
     /// space, and the device clip in force as it painted.
     pub text_clips: Vec<(String, (f64, f64), Option<DeviceRect>)>,
@@ -108,6 +111,7 @@ impl PaintRecorder {
             strokes: Vec::new(),
             path_ops: Vec::new(),
             texts: Vec::new(),
+            text_hints: Vec::new(),
             text_clips: Vec::new(),
             image_clips: Vec::new(),
             real_fonts: false,
@@ -301,6 +305,10 @@ impl DrawCtx for PaintRecorder {
         self.transform.transform(&mut dx, &mut dy);
         self.text_clips
             .push((text.to_string(), (dx, dy), self.clip));
+    }
+    fn fill_text_with(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
+        self.fill_text(text, x, y);
+        self.text_hints.push((text.to_string(), *hints));
     }
     fn fill_text_gsv(&mut self, _text: &str, _x: f64, _y: f64, _size: f64) {}
     fn measure_text(&self, text: &str) -> Option<TextMetrics> {

@@ -80,7 +80,7 @@ fn a_new_font_never_serves_a_dropped_fonts_shapes() {
         let bytes = if i % 2 == 0 { CASCADIA } else { NOTO };
         let font = Font::from_slice(bytes).expect("font");
         assert!(seen.insert(font.shape_id()), "shape id reused");
-        let fresh = shape_uncached(&font, "Hello 0123", 14.0);
+        let fresh = shape_uncached(&font, "Hello 0123", 14.0, &TextShapeHints::default());
         let cached = shape_glyphs(&font, "Hello 0123", 14.0);
         assert_eq!(cached.len(), fresh.len());
         for (c, f) in cached.iter().zip(&fresh) {

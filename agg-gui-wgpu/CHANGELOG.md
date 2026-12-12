@@ -8,6 +8,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `WgpuGfxCtx` implements agg-gui's `DrawCtx::fill_text_with` and `DrawCtx::measure_text_with`:
+  text is shaped under the given `TextShapeHints` on the coverage-mask and the outline paths
+  alike. Needs the agg-gui release that adds them.
+
 ## [0.10.1]
 
 ### Fixed

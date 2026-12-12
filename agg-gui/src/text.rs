@@ -36,6 +36,9 @@ mod pen_shaper_tests;
 mod shape_cache;
 #[cfg(test)]
 mod shape_cache_tests;
+mod shape_hints;
+#[cfg(test)]
+mod shape_hints_tests;
 mod vertical_metrics;
 pub use bezier_flat::{shape_and_flatten_text, shape_and_flatten_text_via_agg};
 pub use elide::{elide_text, elide_to_width, EllipsisMode, ELLIPSIS};
@@ -44,8 +47,14 @@ pub(crate) use elide::cluster_bounds;
 pub use ellipsis::{ellipsize_to_width, ellipsize_with};
 pub use faux_style::{FAUX_BOLD_WEIGHT, FAUX_ITALIC_SHEAR};
 pub use line_box::{snapped_line_box, snapped_text_width, SnappedLineBox};
-pub use shape_cache::{shape_cache_len, shape_glyphs, with_shaped_glyphs};
+pub use shape_cache::{
+    measure_advance_with, measure_text_metrics_with, shape_cache_len, shape_glyphs,
+    shape_glyphs_with, with_shaped_glyphs, with_shaped_glyphs_with,
+};
+pub use shape_hints::{TextDirection, TextScript, TextShapeHints};
 // The text-area word wrap measures each source line from one shaping.
+#[cfg(test)]
+pub(crate) use pen_shaper::record_pen_hints;
 pub(crate) use pen_shaper::{with_pen_shaper, PenRun, PenShaper};
 #[cfg(test)]
 pub(crate) use shape_cache::shaping_count;
@@ -536,7 +545,8 @@ pub(crate) fn shape_text(
     x: f64,
     y: f64,
 ) -> (Vec<PathStorage>, f64) {
-    shape_text_snapped(font, text, size, x, y, |gy| (gy + 0.5).floor())
+    let hints = TextShapeHints::default();
+    shape_text_snapped(font, text, size, x, y, &hints, |gy| (gy + 0.5).floor())
 }
 
 /// Whether `t` turns or shears text, so only an outline fill can draw it.
@@ -566,14 +576,15 @@ pub fn device_baseline_snap(t: &TransAffine, y: f64) -> f64 {
     ((y * t.sy + t.ty + 0.5).floor() - t.ty) / t.sy
 }
 
-/// [`shape_text`] with the glyph baseline snapped by `snap` (given the
-/// unsnapped baseline) when Y hinting is on.
+/// [`shape_text`] shaped under `hints`, with the glyph baseline snapped by
+/// `snap` (given the unsnapped baseline) when Y hinting is on.
 pub(crate) fn shape_text_snapped(
     font: &Font,
     text: &str,
     size: f64,
     x: f64,
     y: f64,
+    hints: &TextShapeHints,
     snap: impl Fn(f64) -> f64,
 ) -> (Vec<PathStorage>, f64) {
     // Pull the current typography-style globals ONCE per call.  The
@@ -612,7 +623,7 @@ pub(crate) fn shape_text_snapped(
 
     // Borrow the cached glyphs rather than cloning them; the loop only
     // outlines glyphs, it never shapes text (which would re-enter the cache).
-    with_shaped_glyphs(font, text, size, |shaped| {
+    with_shaped_glyphs_with(font, text, size, hints, |shaped| {
         for g in shaped {
             let gx = pen_x + g.x_offset;
             let gy_unsnapped = y + g.y_offset;
@@ -752,12 +763,7 @@ pub fn flatten_glyph_at_origin(
 /// Useful for external rendering backends (e.g. `GlGfxCtx`) that need
 /// text metrics without the `GfxCtx` wrapper.
 pub fn measure_text_metrics(font: &Font, text: &str, size: f64) -> TextMetrics {
-    TextMetrics {
-        width: measure_advance(font, text, size),
-        ascent: font.ascender_px(size),
-        descent: font.descender_px(size),
-        line_height: font.line_height_px(size),
-    }
+    measure_text_metrics_with(font, text, size, &TextShapeHints::default())
 }
 
 /// Measure text advance width without rasterizing.
@@ -773,17 +779,7 @@ pub fn measure_text_metrics(font: &Font, text: &str, size: f64) -> TextMetrics {
 /// not advances, and italic shears the outline which doesn't change the
 /// horizontal extent of the pen walk.
 pub fn measure_advance(font: &Font, text: &str, size: f64) -> f64 {
-    // Empty text shapes to no glyphs. Callers that want only the vertical
-    // metrics (`measure_text_metrics(font, "", size)`, e.g. every label's
-    // ink overhang each paint) skip the cache lookup; summing an empty run
-    // keeps the exact value (and sign of zero) the shaped path returns.
-    if text.is_empty() {
-        return std::iter::empty::<f64>().sum();
-    }
-    let interval_px = crate::font_settings::current_interval() * size;
-    with_shaped_glyphs(font, text, size, |shaped| {
-        shaped.iter().map(|g| g.x_advance + interval_px).sum()
-    })
+    measure_advance_with(font, text, size, &TextShapeHints::default())
 }
 
 #[cfg(test)]

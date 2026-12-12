@@ -15,24 +15,25 @@ use agg_rust::path_storage::PathStorage;
 use super::LcdGfxCtx;
 use crate::color::Color;
 use crate::lcd_coverage::{build_bounded_gray_mask, rect_to_pixel_clip};
-use crate::text::{device_baseline_snap, shape_text_snapped, Font};
+use crate::text::{device_baseline_snap, shape_text_snapped, Font, TextShapeHints};
 
-/// Draw `text` (baseline-left at `(x, y)`) as grayscale outlines in `color`,
-/// which already carries the global alpha.
+/// Draw `text` (baseline-left at `(x, y)`), shaped under `hints`, as
+/// grayscale outlines in `color`, which already carries the global alpha.
 pub(super) fn fill_text_outline(
     ctx: &mut LcdGfxCtx<'_>,
     font: &Arc<Font>,
     text: &str,
-    x: f64,
-    y: f64,
+    (x, y): (f64, f64),
     color: Color,
+    hints: &TextShapeHints,
 ) {
     let transform = ctx.state.transform;
     let clip = ctx.state.clip;
     let fill_rule = ctx.state.fill_rule;
     // The baseline snap `GfxCtx` uses, so both contexts place a rotated run
     // on the same baseline.
-    let (glyph_paths, _) = shape_text_snapped(font, text, ctx.state.font_size, x, y, |gy| {
+    let size = ctx.state.font_size;
+    let (glyph_paths, _) = shape_text_snapped(font, text, size, x, y, hints, |gy| {
         device_baseline_snap(&transform, gy)
     });
     // One mask for the whole run: concatenate the glyphs into a single path.

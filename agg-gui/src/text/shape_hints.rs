@@ -1,0 +1,185 @@
+//! [`TextShapeHints`]: the script and direction a shaping takes, for text
+//! drawn or measured a piece at a time.
+//!
+//! rustybuzz (like HarfBuzz) takes a shaping's script from the first
+//! character of its text whose script is not Common, Inherited or Unknown,
+//! and its direction from that script. A piece of a longer text (a window of
+//! a long `TextArea` row measured on its own, the cut of it that is drawn) can
+//! start in another script than the whole: it is then shaped under that
+//! script's shaper and language system, and can lose or gain contextual
+//! forms (a code font's `->` ligature), change width where those forms do,
+//! and, starting in right-to-left text, run the other way. Shaping every
+//! piece with the hints of the whole ([`TextShapeHints::of_text`]) shapes it
+//! as the whole is.
+//!
+//! The hints reach the shaper through the hinted entry points:
+//! [`DrawCtx::fill_text_with`](crate::DrawCtx::fill_text_with) and
+//! [`DrawCtx::measure_text_with`](crate::DrawCtx::measure_text_with),
+//! [`measure_advance_with`](super::measure_advance_with),
+//! [`with_shaped_glyphs_with`](super::with_shaped_glyphs_with) (the shape
+//! cache keys on them, `shape_cache.rs`) and the crate's `PenShaper`. Default
+//! hints leave both to the text, exactly as the unhinted entry points do.
+
+use rustybuzz::{Direction, Script, UnicodeBuffer};
+
+/// The writing direction a shaping runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextDirection {
+    /// Left to right (Latin, Greek, Cyrillic, CJK, ...).
+    LeftToRight,
+    /// Right to left (Hebrew, Arabic, ...): the glyphs come out in visual
+    /// order, last character first.
+    RightToLeft,
+}
+
+/// A script, by its four-letter ISO 15924 tag (`*b"Latn"`, `*b"Grek"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextScript([u8; 4]);
+
+impl TextScript {
+    /// Latin (`Latn`).
+    pub const LATIN: Self = Self(*b"Latn");
+    /// Greek (`Grek`).
+    pub const GREEK: Self = Self(*b"Grek");
+    /// Cyrillic (`Cyrl`).
+    pub const CYRILLIC: Self = Self(*b"Cyrl");
+    /// Han, the CJK ideographs (`Hani`).
+    pub const HAN: Self = Self(*b"Hani");
+    /// Hangul (`Hang`).
+    pub const HANGUL: Self = Self(*b"Hang");
+    /// Hebrew (`Hebr`).
+    pub const HEBREW: Self = Self(*b"Hebr");
+    /// Arabic (`Arab`).
+    pub const ARABIC: Self = Self(*b"Arab");
+
+    /// The script with ISO 15924 tag `tag`, such as `*b"Cyrl"`. The case is
+    /// not significant; a tag the shaper does not know shapes as an unknown
+    /// script.
+    pub const fn from_iso15924(tag: [u8; 4]) -> Self {
+        Self(tag)
+    }
+
+    /// This script's ISO 15924 tag, as it was given.
+    pub const fn iso15924(self) -> [u8; 4] {
+        self.0
+    }
+
+    /// The shaper's script, `None` for an all-zero tag.
+    fn to_rustybuzz(self) -> Option<Script> {
+        Script::from_iso15924_tag(ttf_parser::Tag::from_bytes(&self.0))
+    }
+
+    /// The script of rustybuzz's `script`.
+    fn from_rustybuzz(script: Script) -> Self {
+        Self(script.tag().to_bytes())
+    }
+}
+
+/// How to shape a piece of text: the script and direction to shape it under
+/// instead of those the piece would take from its own characters (see the
+/// module docs). A `None` field is left to the text; the default hints leave
+/// both, shaping exactly as the unhinted calls do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct TextShapeHints {
+    /// The script to shape under; `None` takes it from the text.
+    pub script: Option<TextScript>,
+    /// The direction to shape in; `None` takes it from the script.
+    pub direction: Option<TextDirection>,
+}
+
+/// Characters looked at per shaping buffer while searching for the first
+/// one with a script of its own ([`first_strong`]).
+const SCAN_CHUNK: usize = 64;
+
+impl TextShapeHints {
+    /// Hints of `script` and `direction`.
+    pub const fn new(script: Option<TextScript>, direction: Option<TextDirection>) -> Self {
+        Self { script, direction }
+    }
+
+    /// The script and direction a shaping of all of `text` takes for
+    /// itself: the script of its first character that has one of its own
+    /// (not Common, Inherited or Unknown), and that script's direction; with
+    /// no such character no script and left to right. Shaping any piece of
+    /// `text` with these hints shapes it under the script and direction of
+    /// the whole. Reads `text` up to that character.
+    pub fn of_text(text: &str) -> Self {
+        Self::of_text_decided(text).0
+    }
+
+    /// [`of_text`](Self::of_text) and the byte of the character that decided
+    /// it (`None` when `text` has none): hints of a text an edit leaves alone
+    /// up to that byte stand.
+    pub(crate) fn of_text_decided(text: &str) -> (Self, Option<usize>) {
+        match first_strong(text) {
+            Some((at, script)) => {
+                let mut buffer = UnicodeBuffer::new();
+                buffer.set_script(script);
+                buffer.guess_segment_properties();
+                let direction = match buffer.direction() {
+                    Direction::RightToLeft => TextDirection::RightToLeft,
+                    _ => TextDirection::LeftToRight,
+                };
+                let hints = Self::new(Some(TextScript::from_rustybuzz(script)), Some(direction));
+                (hints, Some(at))
+            }
+            None => (Self::new(None, Some(TextDirection::LeftToRight)), None),
+        }
+    }
+
+    /// Whether these hints leave both script and direction to the text.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Set the hinted script and direction on `buffer`, before shaping it.
+    pub(crate) fn apply(&self, buffer: &mut UnicodeBuffer) {
+        if let Some(script) = self.script.and_then(TextScript::to_rustybuzz) {
+            buffer.set_script(script);
+        }
+        match self.direction {
+            Some(TextDirection::LeftToRight) => buffer.set_direction(Direction::LeftToRight),
+            Some(TextDirection::RightToLeft) => buffer.set_direction(Direction::RightToLeft),
+            None => {}
+        }
+    }
+}
+
+/// The byte and script of the first character of `text` whose script is
+/// not Common, Inherited or Unknown: the one rustybuzz takes a shaping's
+/// script from. ASCII is decided here (letters are Latin, everything else
+/// Common); other characters a chunk at a time through rustybuzz's own
+/// guess, then one at a time within the chunk that has one.
+fn first_strong(text: &str) -> Option<(usize, Script)> {
+    let mut buffer = UnicodeBuffer::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some(&(at, c)) = chars.peek() {
+        if c.is_ascii() {
+            chars.next();
+            if c.is_ascii_alphabetic() {
+                return Some((at, rustybuzz::script::LATIN));
+            }
+            continue;
+        }
+        let chunk: Vec<(usize, char)> = chars.by_ref().take(SCAN_CHUNK).collect();
+        buffer.clear();
+        for &(_, c) in &chunk {
+            buffer.add(c, 0);
+        }
+        buffer.guess_segment_properties();
+        if buffer.script() == rustybuzz::script::UNKNOWN {
+            continue;
+        }
+        for (at, c) in chunk {
+            buffer.clear();
+            buffer.add(c, 0);
+            buffer.guess_segment_properties();
+            let script = buffer.script();
+            if script != rustybuzz::script::UNKNOWN {
+                return Some((at, script));
+            }
+        }
+    }
+    None
+}

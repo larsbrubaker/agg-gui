@@ -30,6 +30,13 @@
 //! same numbers, added in the same order, so the same bits. Cascadia Code is
 //! such a font (its ligatures are contextual alternates of the same width), so
 //! a megabyte line of minified JSON wraps and measures without being shaped.
+//!
+//! [`PenShaper::advance_with`] and [`PenShaper::pen_positions_with`] shape
+//! under the script and direction of [`TextShapeHints`] (`shape_hints.rs`),
+//! for a window of a longer text measured as the whole shapes it. The
+//! one-advance sum serves them too: the reach it is proven over follows
+//! substitutions in every script, and only a right-to-left hint, whose
+//! features (`rtla`, `rtlm`) it does not look at, is shaped.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -39,7 +46,7 @@ use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};
 use ttf_parser::GlyphId;
 
 use super::shape_cache::{clustered_glyphs, shaping_features};
-use super::Font;
+use super::{Font, TextDirection, TextShapeHints};
 
 /// Measures texts from one parsed face; made by [`with_pen_shaper`].
 pub(crate) struct PenShaper<'a> {
@@ -91,6 +98,34 @@ thread_local! {
 thread_local! {
     /// How many fonts [`cached_ascii_bound`] has scanned (tests).
     pub(super) static BOUND_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The text and hints of every measure a [`PenShaper`] took while
+    /// [`record_pen_hints`] runs (tests).
+    static PEN_HINTS: RefCell<Option<Vec<(String, TextShapeHints)>>> = const { RefCell::new(None) };
+}
+
+/// Run `f`, returning with its result every text a [`PenShaper`] measured
+/// on this thread meanwhile, with its hints, in order (tests: which script
+/// and direction the windows of a row were shaped under).
+#[cfg(test)]
+pub(crate) fn record_pen_hints<R>(f: impl FnOnce() -> R) -> (R, Vec<(String, TextShapeHints)>) {
+    PEN_HINTS.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    let r = f();
+    let got = PEN_HINTS
+        .with(|h| h.borrow_mut().take())
+        .unwrap_or_default();
+    (r, got)
+}
+
+/// Note `text` and `hints` for [`record_pen_hints`] (tests only).
+fn note_hints(text: &str, hints: &TextShapeHints) {
+    #[cfg(test)]
+    PEN_HINTS.with(|h| {
+        if let Some(got) = h.borrow_mut().as_mut() {
+            got.push((text.to_owned(), *hints));
+        }
+    });
+    #[cfg(not(test))]
+    let _ = (text, hints);
 }
 
 /// [`ascii_bound_of`] `face`, the primary face of `font`, cached.
@@ -454,6 +489,15 @@ impl PenShaper<'_> {
         mapped.then_some(units as f64 * scale + self.interval_px)
     }
 
+    /// [`uniform_step`](Self::uniform_step) for a shaping under `hints`:
+    /// none for a right-to-left one (see the module header).
+    fn uniform_step_with(&self, text: &str, hints: &TextShapeHints) -> Option<f64> {
+        if hints.direction == Some(TextDirection::RightToLeft) {
+            return None;
+        }
+        self.uniform_step(text)
+    }
+
     /// The advance of `text`, the same number [`measure_advance`](super::measure_advance)
     /// gives for it to the last bit (the same glyphs, each with the
     /// letter-spacing interval, summed in the same order), without putting
@@ -461,14 +505,22 @@ impl PenShaper<'_> {
     /// the colour runs of a long line scrolled out of view
     /// (`TextArea::paint_highlighted_line`), which would evict the UI's labels.
     pub(crate) fn advance(&mut self, text: &str) -> f64 {
+        self.advance_with(text, &TextShapeHints::default())
+    }
+
+    /// [`advance`](Self::advance) shaped under `hints`: the same number
+    /// [`measure_advance_with`](super::measure_advance_with) gives.
+    pub(crate) fn advance_with(&mut self, text: &str, hints: &TextShapeHints) -> f64 {
+        note_hints(text, hints);
         if text.is_empty() {
             return std::iter::empty::<f64>().sum();
         }
-        if let Some(step) = self.uniform_step(text) {
+        if let Some(step) = self.uniform_step_with(text, hints) {
             return std::iter::repeat_n(step, text.len()).sum();
         }
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
+        hints.apply(&mut buffer);
         let output = rustybuzz::shape(self.face, shaping_features(self.font), buffer);
         clustered_glyphs(self.font, text, self.size, &output)
             .iter()
@@ -490,11 +542,23 @@ impl PenShaper<'_> {
     /// which is what the text looks like where it sits in the line. `run` is
     /// reused as the output buffer.
     pub(crate) fn pen_positions(&mut self, text: &str, run: &mut PenRun) {
+        self.pen_positions_with(text, &TextShapeHints::default(), run);
+    }
+
+    /// [`pen_positions`](Self::pen_positions) from one shaping of `text`
+    /// under `hints`.
+    pub(crate) fn pen_positions_with(
+        &mut self,
+        text: &str,
+        hints: &TextShapeHints,
+        run: &mut PenRun,
+    ) {
+        note_hints(text, hints);
         let PenRun { x, cluster_start } = run;
         x.clear();
         x.resize(text.len() + 1, 0.0);
         cluster_start.clear();
-        if let Some(step) = self.uniform_step(text) {
+        if let Some(step) = self.uniform_step_with(text, hints) {
             // One glyph per byte (see the module header): each byte starts a
             // cluster, and the pen moves by the same sum the shaped path adds.
             cluster_start.resize(text.len() + 1, true);
@@ -507,6 +571,7 @@ impl PenShaper<'_> {
         cluster_start[text.len()] = true;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
+        hints.apply(&mut buffer);
         let output = rustybuzz::shape(self.face, shaping_features(self.font), buffer);
         let glyphs = clustered_glyphs(self.font, text, self.size, &output);
         for (cluster, glyph) in glyphs {

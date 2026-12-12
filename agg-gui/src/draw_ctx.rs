@@ -20,7 +20,7 @@ pub mod defaults;
 
 use crate::color::Color;
 use crate::geometry::Rect;
-use crate::text::{Font, TextMetrics};
+use crate::text::{Font, TextMetrics, TextShapeHints};
 use crate::theme::Visuals;
 use agg_rust::comp_op::CompOp;
 use agg_rust::math_stroke::{LineCap, LineJoin};
@@ -200,6 +200,21 @@ pub trait DrawCtx {
 
     /// Measure `text` with the current font and font-size settings.
     fn measure_text(&self, text: &str) -> Option<TextMetrics>;
+
+    #[doc = include_str!("draw_ctx/docs/fill_text_with.md")]
+    fn fill_text_with(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
+        let _ = hints;
+        self.fill_text(text, x, y);
+    }
+
+    /// [`measure_text`](Self::measure_text) shaped under the script and
+    /// direction of `hints`, the measure of a piece drawn with
+    /// [`fill_text_with`](Self::fill_text_with). The default measures as
+    /// `measure_text` does, as the default `fill_text_with` draws.
+    fn measure_text_with(&self, text: &str, hints: &TextShapeHints) -> Option<TextMetrics> {
+        let _ = hints;
+        self.measure_text(text)
+    }
 
     // ── Transform ─────────────────────────────────────────────────────────────
 

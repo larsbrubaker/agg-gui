@@ -1,7 +1,8 @@
 //! LCD coverage masks: the text-mask cache, the full-buffer and bounded
 //! mask entry points, and the per-channel composite onto an RGBA buffer.
 //! The rasterization stage itself is [`super::mask_builder`]; the filter
-//! stage is [`super::filter`].
+//! stage is [`super::filter`]. The `_with` entry points shape the text under
+//! [`TextShapeHints`] (`text/shape_hints.rs`), which the cache keys on.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -15,7 +16,9 @@ use agg_rust::trans_affine::TransAffine;
 use super::mask_builder::LcdMaskBuilder;
 use crate::color::Color;
 use crate::draw_ctx::FillRule;
-use crate::text::{measure_text_metrics, shape_text, Font};
+use crate::text::{
+    measure_text_metrics_with, shape_text, shape_text_snapped, Font, TextShapeHints,
+};
 
 /// Identity transform — exposed so call sites that don't otherwise
 /// depend on `agg_rust::trans_affine::TransAffine` can pass one.
@@ -144,6 +147,8 @@ struct LcdMaskKey {
     /// Sub-pixel x phase of the baseline in sixteenths of a pixel (always
     /// 0 for LCD masks, whose composite places them on whole pixels).
     phase_x_16: u8,
+    /// The script and direction the text is shaped under.
+    hints: TextShapeHints,
 }
 
 struct LcdMaskEntry {
@@ -167,7 +172,18 @@ const MASK_CACHE_MAX: usize = 1024;
 /// caching the result so subsequent calls with the same `(text, font, size)`
 /// return the shared `Arc` without re-running AGG.
 pub fn rasterize_text_lcd_cached(font: &Arc<Font>, text: &str, size: f64) -> CachedLcdText {
-    rasterize_text_mask_cached(font, text, size, false, 0)
+    rasterize_text_lcd_cached_with(font, text, size, &TextShapeHints::default())
+}
+
+/// [`rasterize_text_lcd_cached`] with the text shaped under the script and
+/// direction of `hints`, for [`DrawCtx::fill_text_with`](crate::DrawCtx::fill_text_with).
+pub fn rasterize_text_lcd_cached_with(
+    font: &Arc<Font>,
+    text: &str,
+    size: f64,
+    hints: &TextShapeHints,
+) -> CachedLcdText {
+    rasterize_text_mask_cached(font, text, size, false, 0, hints)
 }
 
 /// Grayscale (whole-pixel coverage) sibling of [`rasterize_text_lcd_cached`].
@@ -181,7 +197,7 @@ pub fn rasterize_text_lcd_cached(font: &Arc<Font>, text: &str, size: f64) -> Cac
 /// hi-DPI / touch displays where LCD subpixel order is unknown or the
 /// per-logical-pixel fringe would be visible (e.g. scaled desktops).
 pub fn rasterize_text_gray_cached(font: &Arc<Font>, text: &str, size: f64) -> CachedLcdText {
-    rasterize_text_mask_cached(font, text, size, true, 0)
+    rasterize_text_mask_cached(font, text, size, true, 0, &TextShapeHints::default())
 }
 
 /// [`rasterize_text_gray_cached`] with the baseline `phase_x` (`0.0..1.0`)
@@ -197,10 +213,22 @@ pub fn rasterize_text_gray_cached_at_phase(
     size: f64,
     phase_x: f64,
 ) -> CachedLcdText {
+    rasterize_text_gray_cached_at_phase_with(font, text, size, phase_x, &TextShapeHints::default())
+}
+
+/// [`rasterize_text_gray_cached_at_phase`] with the text shaped under the
+/// script and direction of `hints`.
+pub fn rasterize_text_gray_cached_at_phase_with(
+    font: &Arc<Font>,
+    text: &str,
+    size: f64,
+    phase_x: f64,
+    hints: &TextShapeHints,
+) -> CachedLcdText {
     // `as` saturates, and the `min` keeps a phase just under 1 from
     // rounding up to a whole pixel.
     let phase_16 = ((phase_x * 16.0).round().max(0.0) as u8).min(15);
-    rasterize_text_mask_cached(font, text, size, true, phase_16)
+    rasterize_text_mask_cached(font, text, size, true, phase_16, hints)
 }
 
 fn rasterize_text_mask_cached(
@@ -209,6 +237,7 @@ fn rasterize_text_mask_cached(
     size: f64,
     gray: bool,
     phase_x_16: u8,
+    hints: &TextShapeHints,
 ) -> CachedLcdText {
     // Snapshot the current typography style once so the same values
     // used for the cache key are also used to size the mask below.
@@ -234,6 +263,7 @@ fn rasterize_text_mask_cached(
         gamma_bits: gamma_now.to_bits(),
         gray,
         phase_x_16,
+        hints: *hints,
     };
     // Cache hit path — bump LRU, return shared Arc.
     let hit = MASK_CACHE.with(|m| {
@@ -259,7 +289,7 @@ fn rasterize_text_mask_cached(
 
     // Cache miss — run the rasteriser.
     crate::paint_work::record_text_mask_raster();
-    let m = measure_text_metrics(font, text, size);
+    let m = measure_text_metrics_with(font, text, size, hints);
     // Extra horizontal slack when Width != 1.0 (last glyph outline is
     // scaled beyond its advance) or Faux Italic != 0 (shear lifts the
     // top-right of each glyph past the advance column).  Without this
@@ -287,10 +317,22 @@ fn rasterize_text_mask_cached(
     // requirement, not something we can paper over without forcing a
     // permanent snap that the user explicitly rejected).
     let (bh, by) = text_mask_rows(ink_ascent, ink_descent, hint_y_now);
+    let mut builder = LcdMaskBuilder::new(bw, bh);
+    builder.with_paths(&TransAffine::new(), |add| {
+        if !text.is_empty() {
+            // The snap `shape_text` applies.
+            let snap = |gy: f64| (gy + 0.5).floor();
+            let (mut paths, _) = shape_text_snapped(font, text, size, bx, by, hints, snap);
+            for path in paths.iter_mut() {
+                add(path);
+            }
+        }
+    });
+    // The finalize `rasterize_gray_mask` and `rasterize_lcd_mask` apply.
     let mask = if gray {
-        rasterize_gray_mask(font, text, size, bx, by, bw, bh, &TransAffine::new())
+        builder.finalize_gray()
     } else {
-        rasterize_lcd_mask(font, text, size, bx, by, bw, bh, &TransAffine::new())
+        builder.finalize()
     };
     let pixels = Arc::new(mask.data);
     let entry = LcdMaskEntry {

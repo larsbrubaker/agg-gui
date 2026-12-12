@@ -12,7 +12,7 @@
 
 use super::*;
 use agg_gui::draw_ctx::{DrawCtx, PaintNesting};
-use agg_gui::text::{measure_text_metrics, TextMetrics};
+use agg_gui::text::{measure_text_metrics_with, TextMetrics, TextShapeHints};
 use agg_gui::CompOp;
 use agg_rust::basics::PATH_FLAGS_NONE;
 use agg_rust::rounded_rect::RoundedRect;
@@ -268,7 +268,11 @@ impl DrawCtx for WgpuGfxCtx {
     // ── Text ──────────────────────────────────────────────────────────────────
 
     fn fill_text(&mut self, text: &str, x: f64, y: f64) {
-        self.fill_text_impl(text, x, y);
+        self.fill_text_impl(text, x, y, &TextShapeHints::default());
+    }
+
+    fn fill_text_with(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
+        self.fill_text_impl(text, x, y, hints);
     }
 
     fn fill_text_gsv(&mut self, _text: &str, _x: f64, _y: f64, _size: f64) {
@@ -278,7 +282,17 @@ impl DrawCtx for WgpuGfxCtx {
 
     fn measure_text(&self, text: &str) -> Option<TextMetrics> {
         let font = self.font.as_ref()?;
-        Some(measure_text_metrics(font, text, self.font_size))
+        Some(measure_text_metrics_with(
+            font,
+            text,
+            self.font_size,
+            &TextShapeHints::default(),
+        ))
+    }
+
+    fn measure_text_with(&self, text: &str, hints: &TextShapeHints) -> Option<TextMetrics> {
+        let font = self.font.as_ref()?;
+        Some(measure_text_metrics_with(font, text, self.font_size, hints))
     }
 
     // ── Image blitting ────────────────────────────────────────────────────────

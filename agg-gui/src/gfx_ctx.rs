@@ -34,7 +34,9 @@ use crate::color::Color;
 use crate::curve_flattening::curve_approximation_scale;
 use crate::draw_ctx::{FillRule, LinearGradientPaint, PatternPaint, RadialGradientPaint};
 use crate::framebuffer::Framebuffer;
-use crate::text::{measure_advance, shape_text_snapped, Font, TextMetrics};
+use crate::text::{
+    measure_text_metrics_with, shape_text_snapped, Font, TextMetrics, TextShapeHints,
+};
 
 // ---------------------------------------------------------------------------
 // Layer stack entry
@@ -512,6 +514,12 @@ impl<'a> GfxCtx<'a> {
     /// Requires a font to be set via [`set_font`](Self::set_font). Does nothing
     /// if no font has been set.
     pub fn fill_text(&mut self, text: &str, x: f64, y: f64) {
+        self.fill_text_with(text, x, y, &TextShapeHints::default());
+    }
+
+    /// [`fill_text`](Self::fill_text) shaped under the script and direction
+    /// of `hints` ([`DrawCtx::fill_text_with`](crate::DrawCtx::fill_text_with)).
+    pub fn fill_text_with(&mut self, text: &str, x: f64, y: f64, hints: &TextShapeHints) {
         let font = match self.state.font.clone() {
             Some(f) => f,
             None => return,
@@ -554,7 +562,8 @@ impl<'a> GfxCtx<'a> {
             let t = &self.state.transform;
             let ctm_scale = (t.sx * t.sx + t.shy * t.shy).sqrt().max(1e-6);
             let phys_size = font_size * ctm_scale;
-            let cached = crate::lcd_coverage::rasterize_text_lcd_cached(&font, text, phys_size);
+            let cached =
+                crate::lcd_coverage::rasterize_text_lcd_cached_with(&font, text, phys_size, hints);
             // `baseline_*_in_mask` is in physical mask pixels; divide by
             // `ctm_scale` so the offset stays in logical units that the
             // CTM then multiplies back to physical at blit time.
@@ -581,7 +590,7 @@ impl<'a> GfxCtx<'a> {
         // The baseline snaps to a device pixel row, not a logical one: under a
         // scale the two differ, and a buffered label must land on the row a
         // direct coverage-mask composite does.
-        let (glyph_paths, _) = shape_text_snapped(&font, text, font_size, x, y, |gy| {
+        let (glyph_paths, _) = shape_text_snapped(&font, text, font_size, x, y, hints, |gy| {
             crate::text::device_baseline_snap(&transform, gy)
         });
         let fb = active_fb(self.base_fb, &mut self.layer_stack);
@@ -603,14 +612,19 @@ impl<'a> GfxCtx<'a> {
     ///
     /// Returns `None` if no font has been set.
     pub fn measure_text(&self, text: &str) -> Option<TextMetrics> {
+        self.measure_text_with(text, &TextShapeHints::default())
+    }
+
+    /// [`measure_text`](Self::measure_text) shaped under `hints`
+    /// ([`DrawCtx::measure_text_with`](crate::DrawCtx::measure_text_with)).
+    pub fn measure_text_with(&self, text: &str, hints: &TextShapeHints) -> Option<TextMetrics> {
         let font = self.state.font.as_ref()?;
-        let size = self.state.font_size;
-        Some(TextMetrics {
-            width: measure_advance(font, text, size),
-            ascent: font.ascender_px(size),
-            descent: font.descender_px(size),
-            line_height: font.line_height_px(size),
-        })
+        Some(measure_text_metrics_with(
+            font,
+            text,
+            self.state.font_size,
+            hints,
+        ))
     }
 
     // -------------------------------------------------------------------------

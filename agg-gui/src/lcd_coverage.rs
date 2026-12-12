@@ -729,7 +729,8 @@ pub(crate) use mask::text_mask_reach_px;
 pub use mask::{
     build_bounded_gray_mask, build_bounded_mask, composite_lcd_mask, identity_xform,
     rasterize_gray_mask, rasterize_lcd_mask, rasterize_lcd_mask_multi, rasterize_text_gray_cached,
-    rasterize_text_gray_cached_at_phase, rasterize_text_lcd_cached, rect_to_pixel_clip,
-    CachedLcdText, LcdMask,
+    rasterize_text_gray_cached_at_phase, rasterize_text_gray_cached_at_phase_with,
+    rasterize_text_lcd_cached, rasterize_text_lcd_cached_with, rect_to_pixel_clip, CachedLcdText,
+    LcdMask,
 };
 pub use mask_builder::LcdMaskBuilder;
