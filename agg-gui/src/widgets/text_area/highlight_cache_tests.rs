@@ -4,8 +4,9 @@
 //! re-highlighting where the state settles, and the cached result always
 //! equals highlighting the whole text from scratch; spans are kept only for
 //! the lines shown, states at checkpoints, and a jump past lines an edit
-//! left unchanged passes over them. The widget-level tests
-//! (laziness, repaint coverage) are `stateful_highlight_tests.rs`.
+//! left unchanged passes over them; the lines walked past are carried by
+//! their state alone (`next_state`), with no spans made. The widget-level
+//! tests (laziness, repaint coverage) are `stateful_highlight_tests.rs`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -569,4 +570,89 @@ fn jumps_between_far_views_after_random_edits_match_highlighting_from_scratch() 
             }
         }
     }
+}
+
+/// [`BlockComments`] with a `next_state` of its own, counting the calls of
+/// each: `(highlight_line, next_state)`.
+struct StateOnly(Rc<Cell<(u64, u64)>>);
+
+impl StatefulHighlighter for StateOnly {
+    type State = bool;
+    fn highlight_line(&self, line: &str, state_in: &bool) -> (Vec<HighlightSpan>, bool) {
+        let (h, s) = self.0.get();
+        self.0.set((h + 1, s));
+        block_comment_spans(line, *state_in)
+    }
+    fn next_state(&self, line: &str, state_in: &bool) -> bool {
+        let (h, s) = self.0.get();
+        self.0.set((h, s + 1));
+        block_comment_spans(line, *state_in).1
+    }
+}
+
+/// Move `index` from `old` to `new` and hand `cache` the edit.
+fn sync_index<H: StatefulHighlighter>(
+    cache: &mut StateCache<H>,
+    index: &mut LineIndex,
+    old: &str,
+    new: &str,
+) {
+    cache.check_made_under();
+    if let Some(splice) = apply(index, old, new) {
+        cache.follow(splice);
+    }
+}
+
+#[test]
+fn lines_walked_past_are_carried_by_their_state_alone() {
+    let calls = Rc::new(Cell::new((0, 0)));
+    let mut cache = StateCache::new(StateOnly(Rc::clone(&calls)));
+    let mut index = LineIndex::default();
+    // Plain lines: an opener at the top leaves every line below in it.
+    let mut text: String = (0..100_000).map(|i| format!("line {i}\n")).collect();
+    sync_index(&mut cache, &mut index, "", &text);
+    let n = index.line_count();
+    let view = (n - 30, n - 1);
+    let shown = |cache: &StateCache<StateOnly>, text: &str| -> Vec<Vec<HighlightSpan>> {
+        let reference = reference_spans(text);
+        assert_eq!(
+            (view.0..=view.1)
+                .map(|i| cache.spans(i).expect("shown").to_vec())
+                .collect::<Vec<_>>(),
+            reference[view.0..=view.1].to_vec(),
+            "the shown lines are highlighted as from scratch"
+        );
+        reference
+    };
+
+    // A jump to the end of a long text: spans for the shown lines only.
+    cache.highlight_through(&index, &text, view);
+    assert_eq!(
+        calls.get(),
+        (30, n as u64 - 30),
+        "highlight_line for the 30 shown lines, next_state for every line above them"
+    );
+    shown(&cache, &text);
+
+    // An opener at the top changes every state below it: shown at the top,
+    // then the jump to the end walks the text again by states alone.
+    let old = text.clone();
+    text.insert_str(0, "/*");
+    sync_index(&mut cache, &mut index, &old, &text);
+    calls.set((0, 0));
+    cache.highlight_through(&index, &text, (0, 40));
+    assert_eq!(calls.get().0, 41, "the 41 lines shown at the top");
+    calls.set((0, 0));
+    cache.highlight_through(&index, &text, view);
+    assert_eq!(
+        calls.get().0,
+        30,
+        "the walk to the end makes spans for the view only"
+    );
+    assert_eq!(
+        calls.get().1 as usize,
+        n - 30 - 41,
+        "and walks the lines between by state"
+    );
+    shown(&cache, &text);
 }

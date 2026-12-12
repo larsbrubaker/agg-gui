@@ -26,12 +26,15 @@ pub type HighlightSpan = (usize, usize, Color);
 /// A line highlighter that carries state between source lines.
 ///
 /// The widget calls [`highlight_line`](Self::highlight_line) once per source
-/// line (text between `'\n'`s, never a wrapped row), in order from the top,
-/// handing each line the state the line above it left. It must be a pure
-/// function of the line and the state: the result is cached and reused until
-/// the line's text or its entry state changes. Colours that follow the theme
-/// are fine (the cache is dropped when the visuals change); for any other
-/// outside input, bump [`revision`](Self::revision).
+/// line (text between `'\n'`s, never a wrapped row) it paints, in order from
+/// the top, handing each line the state the line above it left; a line it
+/// walks past without painting it (every line above the view, on a jump to
+/// the end of a long file) goes through [`next_state`](Self::next_state)
+/// instead. Both must be pure functions of the line and the state: the
+/// result is cached and reused until the line's text or its entry state
+/// changes. Colours that follow the theme are fine (the cache is dropped
+/// when the visuals change); for any other outside input, bump
+/// [`revision`](Self::revision).
 pub trait StatefulHighlighter: 'static {
     /// What a line hands the next one, such as "inside a block comment,
     /// nested twice". `Default` is the state the first line starts in. Keep it
@@ -46,6 +49,19 @@ pub trait StatefulHighlighter: 'static {
         line: &str,
         state_in: &Self::State,
     ) -> (Vec<HighlightSpan>, Self::State);
+
+    /// The state `line`, entered in `state_in`, leaves for the next line:
+    /// what [`highlight_line`](Self::highlight_line) returns with its spans,
+    /// and it must be exactly that. The widget calls it for the lines it
+    /// walks past without painting them, so a jump to the end of a 100 MB
+    /// file makes no spans for the lines above the view.
+    ///
+    /// The default calls `highlight_line` and drops the spans. A highlighter
+    /// that can follow the state without making spans (no keyword lookups,
+    /// colours or allocations) overrides it with that faster scan.
+    fn next_state(&self, line: &str, state_in: &Self::State) -> Self::State {
+        self.highlight_line(line, state_in).1
+    }
 
     /// A number that changes whenever something outside the text changes the
     /// highlighting (a setting, a language switch); a change re-highlights

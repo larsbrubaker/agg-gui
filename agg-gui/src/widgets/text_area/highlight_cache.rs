@@ -16,7 +16,10 @@
 //! states it was entered with and left in. A line's spans are made again
 //! from the checkpoint before it when it is shown again. So a walk to the
 //! end of a 100 MB file keeps a few bytes per line of states, not the spans
-//! of every line it walked.
+//! of every line it walked, and makes spans for none of the lines it walks
+//! past: those are carried to the state they leave alone
+//! ([`StatefulHighlighter::next_state`]), and only a shown line is
+//! highlighted.
 //!
 //! [`HighlightEngine::highlight_through`] walks forward from the first line not known to be
 //! right, only as far as the caller asks (the last row painted, so a large file
@@ -136,22 +139,24 @@ impl<H: StatefulHighlighter> StateCache<H> {
         }
     }
 
-    /// Highlight `line` entered in `state_in`, keeping its highlight when it
-    /// is shown; returns the state it leaves.
+    /// Carry `line` entered in `state_in` to the state it leaves: highlighted,
+    /// its highlight kept, when it is shown; else its state only, with no
+    /// spans made ([`StatefulHighlighter::next_state`]).
     fn highlight_line(&mut self, i: usize, line: &str, state_in: H::State) -> H::State {
-        let (spans, state_out) = self.highlighter.highlight_line(line, &state_in);
-        if self.shown.contains(i) {
-            let ordered = spans_in_order(&spans);
-            self.shown.put(
-                i,
-                Shown {
-                    state_in,
-                    state_out: state_out.clone(),
-                    spans,
-                    ordered,
-                },
-            );
+        if !self.shown.contains(i) {
+            return self.highlighter.next_state(line, &state_in);
         }
+        let (spans, state_out) = self.highlighter.highlight_line(line, &state_in);
+        let ordered = spans_in_order(&spans);
+        self.shown.put(
+            i,
+            Shown {
+                state_in,
+                state_out: state_out.clone(),
+                spans,
+                ordered,
+            },
+        );
         state_out
     }
 

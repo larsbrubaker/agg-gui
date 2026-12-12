@@ -31,6 +31,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   F3 / Shift+F3 for its own find next / previous, which the browser otherwise takes to open or
   step its page search. F1 stays claimed for every app.
 
+- `StatefulHighlighter::next_state(line, &state_in)`: the state a line leaves without its spans,
+  provided (it calls `highlight_line` and drops the spans, so existing highlighters are unchanged).
+  The area calls it for the lines it walks past without painting them, such as every line above
+  the view on a jump to the end of a long file, and `highlight_line` only for the painted lines. A
+  highlighter that can find the state without making spans (no keyword lookups, colours or
+  allocations) overrides it; it must return the state `highlight_line` returns.
+
 - `StatefulHighlighter` and `TextArea::with_stateful_highlighter(h)`: a syntax highlighter that
   carries state from one source line to the next, so block comments, raw and triple-quoted strings
   and fenced code colour every line they cover. `highlight_line(line, &state_in)` returns the
