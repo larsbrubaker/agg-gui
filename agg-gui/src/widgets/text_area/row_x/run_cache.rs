@@ -197,7 +197,7 @@ impl RunCache {
             .values()
             .flat_map(|m| m.values().map(|e| (e.used, e.bytes)))
             .collect();
-        ages.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        ages.sort_unstable_by_key(|&(used, _)| std::cmp::Reverse(used));
         let (mut kept, mut held, mut oldest_kept) = (0, 0, u64::MAX);
         for (used, b) in ages {
             if kept + 1 > rows || held + b > bytes {
