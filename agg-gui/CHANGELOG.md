@@ -422,6 +422,18 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- `TextArea`: a click, a vertical caret move, the caret, the selection, the input-method area and
+  `insert_bar_position` place a character boundary where the row paints it, at its pen in one
+  shaping of the row under the row's script and direction (inside a ligature or a letter with its
+  accents, at an even share of the cluster per character). A click used to sum each character's
+  own advance, so with a kerned or contextual proportional font it drifted from the painted text
+  along the row: up to 45 characters (300 px) off on a 3.8 KB row in Liberation Sans and 136
+  characters (1000 px) on a 12 KB row; the caret sat a kerning pair off its glyph. The colour
+  segments of a highlighted row are drawn at the same pens, under the row's script and direction,
+  so a segment starting in another script than the row is shaped as the whole row shapes it. A
+  long row's click, key and paint shape a window of it, and keep the last two windows shaped, so
+  they cost less than before; a short row is shaped once per text, not per frame.
+
 - `TextArea::insert_bar_position`, the input-method candidate area and the caret paint right after
   a text is set with the caret at its end, or after a width change, put the caret on its real row
   rather than on an estimate of the rows of a line far from the view: every layout now wraps the

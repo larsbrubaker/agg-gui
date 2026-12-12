@@ -86,10 +86,9 @@ impl TextArea {
         let Some(line) = rows.get(line_idx as usize) else {
             return 0;
         };
-        // X hit test: walk chars in the line's rendered text and pick
-        // the nearest grapheme boundary (`long_row.rs`, from the row's
-        // checkpoints when it is long). The line's x start folds in the
-        // horizontal-alignment shift.
+        // X hit test: the character boundary of the line whose painted x is
+        // nearest (`row_x.rs`, from the row's checkpoints when it is long).
+        // The line's x start folds in the horizontal-alignment shift.
         let pad_x = self.line_x_start(&line);
         let rel_x = (local.x - pad_x).max(0.0);
         line.start + self.row_nearest_boundary(&line, rel_x)
@@ -117,7 +116,7 @@ impl TextArea {
                 let offset = byte_pos.saturating_sub(line.start).min(line.text.len());
                 line.text.get(..offset).unwrap_or(line.text)
             });
-            self.row_prefix_x(&line, seg)
+            self.row_caret_x(&line, seg)
         };
         // Y-up: line i top-edge folds in the vertical-alignment shift.
         let line_top = self.line_top_y(line_idx);

@@ -3,9 +3,11 @@
 //! width an alignment uses, the pen a cut paint starts at) is where measuring
 //! the whole prefix puts it, to 1e-6, for a code font with ligatures, a
 //! kerned proportional font and the UI font, over ASCII, multi-byte text,
-//! combining accents, emoji and tabs, before and after edits; a click picks
-//! the boundary walking every character from the row's start picks; and an
-//! unwrapped megabyte-long line paints only what is in view.
+//! combining accents, emoji and tabs, before and after edits; the caret is
+//! drawn, and a colour segment painted, at the pen a drawing of the whole
+//! row puts the boundary's glyph at, and a click picks the boundary whose
+//! pen is nearest (`row_x.rs`); and an unwrapped megabyte-long line paints
+//! only what is in view.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -165,47 +167,63 @@ fn checkpoints_carried_over_an_edit_keep_the_whole_prefix_measure() {
     }
 }
 
-/// The boundary walking every character from the start picks: the
-/// specification the checkpoints resume.
-fn nearest_by_walking(font: &Font, size: f64, txt: &str, rel_x: f64) -> usize {
-    let mut best_byte = 0usize;
-    let mut best_delta = f64::INFINITY;
-    let mut acc = 0.0_f64;
-    let mut prev_byte = 0usize;
-    for (i, _) in txt.char_indices().chain(std::iter::once((txt.len(), ' '))) {
-        if i > prev_byte {
-            acc += measure_advance(font, &txt[prev_byte..i], size);
-        }
-        let d = (acc - rel_x).abs();
-        if d < best_delta {
-            best_delta = d;
-            best_byte = i;
-        }
-        prev_byte = i;
+/// The pens of one drawing of all of `text` (`fill_text` shapes a row so).
+fn whole_row(font: &Font, size: f64, text: &str) -> PenRun {
+    let mut run = PenRun::default();
+    with_pen_shaper(font, size, |s| s.pen_positions(text, &mut run));
+    run
+}
+
+/// Check boundary `b` of `text`, placed at `got` (from the row's start),
+/// against a drawing of the whole row: a cluster start is at its pen, a
+/// boundary inside a cluster between the pens of the cluster's ends.
+fn assert_at_painted(run: &PenRun, b: usize, got: f64, what: &str) {
+    if run.cluster_start[b] {
+        assert_close(got, run.x[b], what);
+        return;
     }
-    best_byte
+    let c = (0..b).rev().find(|&c| run.cluster_start[c]).unwrap_or(0);
+    let n = run.next_cluster(b);
+    let (lo, hi) = (run.x[c].min(run.x[n]), run.x[c].max(run.x[n]));
+    assert!(
+        got >= lo - 1e-6 && got <= hi + 1e-6,
+        "{what}: {got} inside the cluster {lo}..{hi}"
+    );
+}
+
+/// Check that a click at `x` that picked boundary `got`, whose caret is at
+/// `got_x`, picked one no farther from `x` than any glyph edge of the
+/// painted row, and that its caret is where the row paints it.
+fn assert_nearest(run: &PenRun, x: f64, got: usize, got_x: f64, what: &str) {
+    assert_at_painted(run, got, got_x, what);
+    let best = (0..run.x.len())
+        .filter(|&c| run.cluster_start[c])
+        .map(|c| (run.x[c] - x).abs())
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        (got_x - x).abs() <= best + 1e-6,
+        "{what}: picked {got} at {got_x}, a glyph edge is {best} from {x}"
+    );
 }
 
 #[test]
-fn a_click_on_a_long_row_picks_the_boundary_the_character_walk_picks() {
+fn a_click_on_a_long_row_picks_the_boundary_painted_nearest() {
     for (name, font) in fonts() {
         let size = 14.0;
         let ta = TextArea::new(Arc::clone(&font)).with_font_size(size);
         let text = long_text(21, 2 * LONG_ROW);
         let line = row(&text);
-        let width = measure_advance(&font, &text, size);
+        let run = whole_row(&font, size, &text);
+        let width = run.x[text.len()];
         let mut rng = Lcg(5);
         let mut xs: Vec<f64> = (0..30)
             .map(|_| rng.below(1_000_000) as f64 / 1e6 * (width + 40.0) - 20.0)
             .collect();
         xs.extend([0.0, width, width + 100.0]);
         for x in xs {
-            let want = nearest_by_walking(&font, size, &text, x);
-            assert_eq!(
-                ta.row_nearest_boundary(&line.as_row(), x),
-                want,
-                "{name} at x {x}"
-            );
+            let got = ta.row_nearest_boundary(&line.as_row(), x);
+            let got_x = ta.row_caret_x(&line.as_row(), &text[..got]);
+            assert_nearest(&run, x, got, got_x, &format!("{name} at x {x}"));
         }
     }
 }
@@ -311,9 +329,8 @@ fn a_long_unwrapped_line_scrolled_sideways_paints_what_is_in_view_where_it_was()
             );
             let bytes: usize = drawn.iter().map(|(t, _, _)| t.len()).sum();
             assert!(bytes < 2000, "{name}: {bytes} bytes drawn");
-            // Each text is drawn where the line has it: a colour segment at
-            // the measure of the text before it, the cut first one at the
-            // pen of a whole-line drawing.
+            // Each text is drawn where a drawing of the whole line has its
+            // first byte.
             let mut run = PenRun::default();
             with_pen_shaper(&font, 14.0, |s| s.pen_positions(&line.text, &mut run));
             // The first text is found by its pen, the others follow it.
@@ -328,12 +345,11 @@ fn a_long_unwrapped_line_scrolled_sideways_paints_what_is_in_view_where_it_was()
                     "{name}: contiguous"
                 );
                 let s = from;
-                let want_prefix = x0 + measure_advance(&font, &line.text[..s], 14.0);
-                let want_pen = x0 + run.x[s];
-                let ok = (x - want_prefix).abs() < 1e-6 || (i == 0 && (x - want_pen).abs() < 1e-6);
-                assert!(
-                    ok,
-                    "{name} {highlight}: {t:?} at byte {s} drawn at {x}, not {want_prefix}"
+                assert_at_painted(
+                    &run,
+                    s,
+                    x - x0,
+                    &format!("{name} {highlight}: {i}th text {t:?} at byte {s}"),
                 );
                 assert!(*x < 400.0 + 14.0, "{name}: drawn past the view");
                 from = s + t.len();
@@ -367,23 +383,19 @@ fn caret_and_click_on_a_long_unwrapped_line_after_typing() {
         let cursor = ta.edit.borrow().cursor;
         let line = ta.cached_lines()[0].clone();
         let x0 = ta.line_x_start(&line.as_row());
-        for b in boundaries(&now, 10, 3).into_iter().chain([cursor]) {
-            let want = x0 + measure_advance(&font, &now[..b], 14.0);
-            assert_close(
-                ta.pos_for_cursor(b).x,
-                want,
-                &format!("{name} caret at {b}"),
-            );
+        let run = whole_row(&font, 14.0, &line.text);
+        let checked = boundaries(&now, 10, 3).into_iter().chain([cursor]);
+        // (Past the row's text is the whitespace it leaves out, not painted.)
+        for b in checked.filter(|&b| b <= line.text.len()) {
+            let got = ta.pos_for_cursor(b).x - x0;
+            assert_at_painted(&run, b, got, &format!("{name} caret at {b}"));
         }
-        // A click picks what walking the characters picks.
+        // A click picks the boundary painted nearest it.
         let y = ta.line_baseline_y(0);
         for x in [5.0, 150.0, 333.0] {
-            let want = nearest_by_walking(&font, 14.0, &line.text, (x - x0).max(0.0));
-            assert_eq!(
-                ta.byte_offset_at(Point::new(x, y)),
-                want,
-                "{name} click at {x}"
-            );
+            let got = ta.byte_offset_at(Point::new(x, y));
+            let got_x = ta.pos_for_cursor(got).x - x0;
+            assert_nearest(&run, x - x0, got, got_x, &format!("{name} click at {x}"));
         }
     }
 }

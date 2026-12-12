@@ -668,6 +668,7 @@ mod muted;
 mod no_wrap;
 mod read_only;
 mod row_pens;
+mod row_x;
 mod rows;
 mod scroll;
 mod sig;
@@ -701,6 +702,8 @@ mod baseline_tests;
 mod caret_api_tests;
 #[cfg(test)]
 mod caret_move_tests;
+#[cfg(test)]
+mod click_pen_tests;
 #[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]

@@ -2,11 +2,15 @@
 //! where each colour segment is drawn, and that a long unwrapped highlighted
 //! line costs what is on screen rather than its length.
 //!
-//! Each segment must start where the text before it ends, `x0` plus the
-//! advance of `text[..s]` (`measure_advance`), which is where the caret and
-//! the selection (`geometry.rs`, `widget_impl.rs`) put that byte; the
-//! position tests hold the paint to that for a code font with ligatures
-//! (Cascadia Code), a proportional UI font and text of multi-byte clusters.
+//! Each segment must start where a drawing of the whole line puts its first
+//! byte, `x0` plus that byte's pen in one shaping of the line (`row_x.rs`),
+//! which is where the caret and the selection (`geometry.rs`,
+//! `widget_impl.rs`) put that byte, and be shaped under the line's script
+//! and direction; the position tests hold the paint to that for a code font
+//! with ligatures (Cascadia Code), a proportional UI font, a script font
+//! whose shaping a segment starting in another script changes (Pacifico)
+//! and text of multi-byte clusters. A paint shapes the line once, and a
+//! second paint of it not at all.
 //! The cost test paints a long highlighted line in an unwrapped area and
 //! counts the segments drawn and the texts shaped: measuring every segment's
 //! prefix from the start of the line makes the paint quadratic in the line's
@@ -17,7 +21,7 @@ use std::sync::Arc;
 use super::*;
 use crate::color::Color;
 use crate::tests::paint_recorder::PaintRecorder;
-use crate::text::shaping_count;
+use crate::text::{shaping_count, with_pen_shaper, PenRun, TextShapeHints};
 
 const CASCADIA: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");
 const BASE: Color = Color::rgb(0.9, 0.9, 0.9);
@@ -57,8 +61,10 @@ fn spans_of(text: &str) -> Vec<(usize, usize, Color)> {
 }
 
 /// Paint `text` with [`spans_of`] through the production path, unclipped,
-/// and check every segment against the advance of the text before it.
-fn assert_segments_at_prefix_advances(font: Arc<Font>, size: f64, text: &str) {
+/// and check every segment against a drawing of the whole line: drawn at
+/// the pen of its first byte (between the pens of the ends of a cluster it
+/// starts inside), under the line's hints.
+fn assert_segments_at_row_pens(font: Arc<Font>, size: f64, text: &str) {
     let ta = TextArea::new(Arc::clone(&font)).with_font_size(size);
     let mut rec = PaintRecorder::new();
     let x0 = 7.25;
@@ -74,14 +80,28 @@ fn assert_segments_at_prefix_advances(font: Arc<Font>, size: f64, text: &str) {
     );
     let segments = super::highlight::segment_highlight(text, &spans, BASE);
     assert_eq!(rec.texts.len(), segments.len(), "every segment is drawn");
+    let mut run = PenRun::default();
+    with_pen_shaper(&font, size, |s| s.pen_positions(text, &mut run));
     for ((drawn, x, _), (s, e, _)) in rec.texts.iter().zip(&segments) {
         assert_eq!(drawn, &text[*s..*e]);
-        let want = x0 + measure_advance(&font, &text[..*s], size);
+        let s = *s;
+        let (lo, hi) = if run.cluster_start[s] {
+            (run.x[s], run.x[s])
+        } else {
+            let c = (0..s).rev().find(|&c| run.cluster_start[c]).unwrap_or(0);
+            (run.x[c], run.x[run.next_cluster(s)])
+        };
         assert!(
-            (x - want).abs() < 1e-6,
-            "segment {:?} at byte {s} drawn at {x}, its prefix ends at {want}",
-            &text[*s..*e]
+            *x >= x0 + lo - 1e-6 && *x <= x0 + hi + 1e-6,
+            "segment {drawn:?} at byte {s} drawn at {x}, painted at {}..{}",
+            x0 + lo,
+            x0 + hi
         );
+    }
+    let hints = TextShapeHints::of_text(text);
+    assert_eq!(rec.text_hints.len(), segments.len(), "every segment hinted");
+    for (drawn, h) in &rec.text_hints {
+        assert_eq!(*h, hints, "segment {drawn:?} under the line's hints");
     }
 }
 
@@ -89,21 +109,54 @@ fn assert_segments_at_prefix_advances(font: Arc<Font>, size: f64, text: &str) {
 fn code_font_segments_start_where_the_text_before_them_ends() {
     // Cascadia Code's contextual alternates join `->`, `==`, `!=`, `::`.
     let text = "fn main() -> Result<(), Error> { let x_1 = a::b(42) != 7 && y == 0x1F; }";
-    assert_segments_at_prefix_advances(cascadia(), 14.0, text);
+    assert_segments_at_row_pens(cascadia(), 14.0, text);
 }
 
 #[test]
 fn proportional_font_segments_start_where_the_text_before_them_ends() {
     // Pairs a proportional face kerns, split and not split by colour.
     let text = "AVATAR Tow 1To LT 7AV, WAVE yo; Ty.T, \"Vowel\" 11 AW";
-    assert_segments_at_prefix_advances(Arc::new(crate::fonts::standard_ui_font()), 17.0, text);
+    assert_segments_at_row_pens(Arc::new(crate::fonts::standard_ui_font()), 17.0, text);
 }
 
 #[test]
 fn multi_byte_clusters_keep_their_segment_positions() {
     // Accents, a combining mark, CJK and an emoji around coloured words.
     let text = "café naïve e\u{301}t 漢字 x1 🙂 ok2 Ωmega 3";
-    assert_segments_at_prefix_advances(Arc::new(crate::fonts::standard_ui_font()), 15.0, text);
+    assert_segments_at_row_pens(Arc::new(crate::fonts::standard_ui_font()), 15.0, text);
+}
+
+/// A Latin line going on in Korean, Greek and Cyrillic, in a script font
+/// whose contextual forms the Hangul shaper leaves off: a segment starting
+/// in another script is shaped, and placed, as the whole line shapes it.
+#[test]
+fn script_font_segments_take_the_lines_script() {
+    let pacifico = Arc::new(
+        Font::from_slice(include_bytes!("../../../../demo/assets/Pacifico.ttf"))
+            .expect("Pacifico parses"),
+    );
+    let text = "fit -> \u{D55C}\u{AE00} -> fi 12 \u{3A9}\u{3BC}\u{3AD}\u{3B3}\u{3B1} 7 \u{416}\u{443}\u{43A} To AV";
+    assert_segments_at_row_pens(pacifico, 16.0, text);
+}
+
+/// A highlighted line is shaped once for its pens, and painting it again
+/// shapes it no more.
+#[test]
+fn a_highlighted_line_is_shaped_once_across_paints() {
+    let font = Arc::new(crate::fonts::standard_ui_font());
+    let ta = TextArea::new(font).with_font_size(13.0);
+    let text = "let shaped_once = 1 + 2; // AV To Wa";
+    let spans = spans_of(text);
+    let paint = || {
+        let mut rec = PaintRecorder::new();
+        let all = (f64::NEG_INFINITY, f64::INFINITY);
+        ta.paint_highlighted_line(&mut rec, text, &spans, 3.0, 20.0, BASE, all);
+    };
+    let before = super::row_x::short_shapings();
+    paint();
+    assert_eq!(super::row_x::short_shapings() - before, 1, "shaped once");
+    paint();
+    assert_eq!(super::row_x::short_shapings() - before, 1, "kept");
 }
 
 /// An unwrapped 300 x 100 area holding one highlighted line of `words`

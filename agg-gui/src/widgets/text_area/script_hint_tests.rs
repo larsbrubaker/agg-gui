@@ -219,10 +219,8 @@ impl StatefulHighlighter for Digits {
     }
 }
 
-/// Every piece of `text` shaped by a pen shaper (more than one character:
-/// a single character is measured on its own, as the character walk of a
-/// click measures it; not the whole row, which takes its own) took `hints`;
-/// some did.
+/// Every piece of `text` shaped by a pen shaper (more than one character;
+/// not the whole row, which takes its own) took `hints`; some did.
 fn assert_pieces_hinted(
     what: &str,
     text: &str,

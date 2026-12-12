@@ -10,9 +10,9 @@
 //! contextual forms at the edges see their neighbours): the plain text from
 //! the last cluster before the view to the first after it, at the pen a drawing of
 //! the whole row puts that cluster at; highlighted text as the colour
-//! segments meeting that range, each at the measure of the text before it
-//! (from the checkpoints), where `paint_highlighted_line` places a segment
-//! of a short row. The segments come from the spans that meet the range alone when
+//! segments meeting that range, each at the pen of its first byte (from the
+//! checkpoints, `row_x.rs`), where `paint_highlighted_line` places a segment
+//! of a short row and the caret is drawn. The segments come from the spans that meet the range alone when
 //! the stateful highlighter's spans are in order (found by binary search,
 //! `highlight_cache.rs`); otherwise from the whole row's segmentation, cut
 //! to the range. Every cut is drawn with the row's shaping hints
@@ -64,7 +64,9 @@ fn cut_segments(
 impl TextArea {
     /// The advance of `seg`, a prefix of `line` (its text up to some byte,
     /// or its source bytes on into the trailing whitespace its text leaves
-    /// out): the x of the byte `seg` ends at, from the row's start.
+    /// out), measured as a text of its own. The caret is drawn where the
+    /// row paints a boundary instead (`row_x.rs`), and at this measure past
+    /// the row's text, in the whitespace that is not painted.
     pub(super) fn row_prefix_x(&self, line: &RowRef<'_>, seg: &str) -> f64 {
         let Some(pens) = long_pens(line) else {
             return measure_advance(&self.font, seg, self.font_size);
@@ -82,38 +84,6 @@ impl TextArea {
         with_pen_shaper(&self.font, self.font_size, |shaper| {
             pens.with(|p| p.width(line.text, shaper))
         })
-    }
-
-    /// The character boundary of `line`'s text (a byte offset into it)
-    /// nearest `rel_x` from the row's start, by summing each character's
-    /// own advance; the first of equals. A click (`byte_offset_at`) and a
-    /// vertical caret move (`move_lines`) place the caret with it.
-    pub(super) fn row_nearest_boundary(&self, line: &RowRef<'_>, rel_x: f64) -> usize {
-        if let Some(pens) = long_pens(line) {
-            return with_pen_shaper(&self.font, self.font_size, |shaper| {
-                pens.with(|p| p.nearest_by_char_sums(line.text, rel_x, shaper))
-            });
-        }
-        let txt = line.text;
-        let mut best_byte = 0usize;
-        let mut best_delta = f64::INFINITY;
-        let mut acc = 0.0_f64;
-        let mut prev_byte = 0usize;
-        for (i, _c) in txt.char_indices().chain(std::iter::once((txt.len(), ' '))) {
-            let w_here = if i > prev_byte {
-                measure_advance(&self.font, &txt[prev_byte..i], self.font_size)
-            } else {
-                0.0
-            };
-            acc += w_here;
-            let d = (acc - rel_x).abs();
-            if d < best_delta {
-                best_delta = d;
-                best_byte = i;
-            }
-            prev_byte = i;
-        }
-        best_byte
     }
 
     /// The bytes of a long `line` drawn at `x0` that meet `visible_x` (with
@@ -183,40 +153,16 @@ impl TextArea {
         // edges fall in take the cut's context: those wholly outside the
         // view are not drawn.
         segments.retain(|&(s, e, _)| s < end && e > first);
-        // A segment starts at the measure of the text before it, as
-        // `paint_highlighted_line` places it, except one cut at `cut_first`
-        // inside a colour run, which starts at the pen of `cut_first`.
-        let cut_inside = segments.first().is_some_and(|seg| seg.0 == cut_first)
-            && !self.colour_boundary(line, cut_first);
-        let starts: Vec<f64> = with_pen_shaper(&self.font, self.font_size, |shaper| {
-            pens.with(|p| {
-                segments
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &(s, _, _))| {
-                        if i == 0 && cut_inside {
-                            pen
-                        } else {
-                            p.prefix_x(text, &text[..s], shaper)
-                        }
-                    })
-                    .collect()
-            })
+        // A segment starts at the pen of its first byte, as
+        // `paint_highlighted_line` places it and the caret is drawn there.
+        let at: Vec<usize> = segments.iter().map(|seg| seg.0).collect();
+        let starts = with_pen_shaper(&self.font, self.font_size, |shaper| {
+            pens.with(|p| p.pens_at(text, &at, shaper))
         });
         for (&(s, e, color), at) in segments.iter().zip(starts) {
             ctx.set_fill_color(color);
             ctx.fill_text_with(&text[s..e], x0 + at, baseline_y, &hints);
         }
-    }
-
-    /// Whether a colour run of `line`'s highlighting starts or ends at byte
-    /// `at`, so a segment starting there is placed at the measure of the
-    /// text before it.
-    fn colour_boundary(&self, line: &RowRef<'_>, at: usize) -> bool {
-        at == 0
-            || self
-                .row_segments_in(line, Color::default(), Color::default(), at - 1, at + 1)
-                .is_some_and(|segs| segs.iter().any(|s| s.0 == at))
     }
 
     /// The colour segments of `line`'s bytes `lo..hi` (a partition of the

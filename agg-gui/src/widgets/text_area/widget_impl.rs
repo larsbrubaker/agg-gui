@@ -426,14 +426,15 @@ impl Widget for TextArea {
                     continue;
                 }
                 let line_x = self.line_x_start(&line);
-                // Measured through the row's checkpoints when it is long
-                // (`long_row.rs`): an unwrapped line can be megabytes.
+                // Where the row paints those boundaries (`row_x.rs`), through
+                // its checkpoints when it is long (`long_row.rs`): an
+                // unwrapped line can be megabytes.
                 let (Some(to_s), Some(to_e)) = (line.text.get(..sel_s), line.text.get(..sel_e))
                 else {
                     continue;
                 };
-                let x0 = line_x + self.row_prefix_x(&line, to_s);
-                let x1 = line_x + self.row_prefix_x(&line, to_e);
+                let x0 = line_x + self.row_caret_x(&line, to_s);
+                let x1 = line_x + self.row_caret_x(&line, to_e);
                 let line_bottom = line_top - self.cached_line_h;
                 ctx.begin_path();
                 ctx.rect(x0, line_bottom, x1 - x0, self.cached_line_h);

@@ -12,9 +12,9 @@
 //! The segmentation is pure and side-effect free so it can be unit-tested in
 //! isolation (`segment_highlight_tests`).
 
+use super::row_x::{boundary_pen, with_short_run};
 use super::*;
 use crate::color::Color;
-use crate::text::with_pen_shaper;
 
 /// Split a highlighted line into gap-free, non-overlapping colour segments
 /// covering `[0, text.len())` exactly once.
@@ -71,23 +71,19 @@ impl TextArea {
     /// offsets in `spans` are relative to `text`. `visible_x` is the
     /// horizontal extent of the clip, in the coordinates of `x0`.
     ///
-    /// A segment starting at byte `s` is drawn at `x0` plus the advance of
-    /// `text[..s]`, where the caret and the selection put that byte, so a
-    /// kern pair or ligature split by a colour boundary keeps its place. That
-    /// advance is not measured from the line's start for every segment, which
-    /// would make painting quadratic in the line's length (seconds for a 2 KB
-    /// unwrapped line): the pen walks the line once, and each step measures a window
-    /// from the start of the previous segment to the end of this one, minus
-    /// the previous segment alone. The window holds the glyphs on both sides
-    /// of the boundary, so what shaping does across it (kerning, contextual
-    /// forms, a cluster) is counted as measuring the whole prefix counts it,
-    /// for any effect that reaches no further back than the previous segment.
+    /// A segment starting at byte `s` is drawn at `x0` plus the pen of `s` in
+    /// one shaping of the whole line (`row_x.rs`), where a drawing of the
+    /// whole line puts that glyph and where the caret and the selection put
+    /// that byte, so a kern pair or contextual form split by a colour
+    /// boundary keeps its place. The line is shaped once, under its own
+    /// script and direction ([`TextShapeHints::of_text`](crate::text::TextShapeHints::of_text)),
+    /// and kept (`row_x.rs`), so a paint does not shape it again; every
+    /// segment is drawn with those hints, so one that starts in another
+    /// script than the line is shaped as the whole line shapes it.
     ///
-    /// Segments wholly left of `visible_x` are measured and not drawn, with a
-    /// shaper that leaves the shape cache to the text on screen
-    /// ([`PenShaper::advance`](crate::text::PenShaper::advance)); the walk
-    /// stops at the first segment past its right edge. A font size of slack
-    /// on either side keeps the ink that overhangs a glyph's advance (italic,
+    /// Segments wholly left of `visible_x` are not drawn, and the walk stops
+    /// at the first segment past its right edge. A font size of slack on
+    /// either side keeps the ink that overhangs a glyph's advance (italic,
     /// wide bearings) of a segment just out of view.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_highlighted_line(
@@ -103,73 +99,19 @@ impl TextArea {
         let slack = self.font_size.abs();
         let (left, right) = (visible_x.0 - slack, visible_x.1 + slack);
         let segments = segment_highlight(text, spans, base_color);
-        let mut pen = SegmentPen::new(x0);
-        // Walk past the segments that end left of the view.
-        let mut first = 0;
-        if x0 < left {
-            with_pen_shaper(&self.font, self.font_size, |shaper| {
-                while let Some(&(s, e, _)) = segments.get(first) {
-                    let end = pen.end_of(text, e, |t| shaper.advance(t));
-                    if end >= left {
-                        break;
-                    }
-                    pen.step(text, s, e, end, |t| shaper.advance(t));
-                    first += 1;
+        with_short_run(&self.font, self.font_size, text, |row| {
+            let pen = |b: usize| x0 + boundary_pen(text, &row.run, b);
+            for &(s, e, color) in &segments {
+                if pen(e) < left {
+                    continue;
                 }
-            });
-        }
-        let measure = |t: &str| measure_advance(&self.font, t, self.font_size);
-        for &(s, e, color) in segments.iter().skip(first) {
-            if pen.x > right {
-                break;
+                let at = pen(s);
+                if at > right {
+                    break;
+                }
+                ctx.set_fill_color(color);
+                ctx.fill_text_with(&text[s..e], at, baseline_y, &row.hints);
             }
-            ctx.set_fill_color(color);
-            ctx.fill_text(&text[s..e], pen.x, baseline_y);
-            let end = pen.end_of(text, e, measure);
-            pen.step(text, s, e, end, measure);
-        }
-    }
-}
-
-/// The pen of [`TextArea::paint_highlighted_line`]'s walk: where the current
-/// segment starts, and the window that carries shaping context across the
-/// boundary before it.
-struct SegmentPen {
-    /// `x0` plus the advance of the text before the current segment.
-    x: f64,
-    /// Start byte of the previous segment (the window's start), `0` first.
-    window_start: usize,
-    /// Advance of `text[window_start..s]` for the current segment's `s`.
-    window_base: f64,
-}
-
-impl SegmentPen {
-    fn new(x0: f64) -> Self {
-        Self {
-            x: x0,
-            window_start: 0,
-            window_base: 0.0,
-        }
-    }
-
-    /// Where the segment `text[s..e]` the pen stands at ends: the pen plus
-    /// the advance of the window up to `e` less the window up to `s`.
-    fn end_of(&self, text: &str, e: usize, measure: impl FnOnce(&str) -> f64) -> f64 {
-        self.x + measure(&text[self.window_start..e]) - self.window_base
-    }
-
-    /// Move to the next segment, which starts at `end` (from
-    /// [`end_of`](Self::end_of)); the window now starts at `s`.
-    fn step(
-        &mut self,
-        text: &str,
-        s: usize,
-        e: usize,
-        end: f64,
-        measure: impl FnOnce(&str) -> f64,
-    ) {
-        self.x = end;
-        self.window_start = s;
-        self.window_base = measure(&text[s..e]);
+        });
     }
 }

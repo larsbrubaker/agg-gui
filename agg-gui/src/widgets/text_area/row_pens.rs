@@ -3,8 +3,8 @@
 //! megabyte line (minified JSON, a log line) measures a couple of kilobytes
 //! of it instead of everything before that point.
 //!
-//! Positions in a row are prefix measures: the caret before byte `b` sits at
-//! the advance of `text[..b]` ([`measure_advance`](crate::text::measure_advance)).
+//! The checkpoints chain prefix measures, the advance of `text[..b]`
+//! ([`measure_advance`](crate::text::measure_advance)).
 //! A [`RowPens`] keeps, every [`STEP`] bytes, a mark holding that advance and
 //! the *origin* of a window of [`SHAPE_CONTEXT`] bytes before it: the advance
 //! of `text[..b]` less that of `text[w..b]` for the window start `w`. The
@@ -17,13 +17,15 @@
 //! the marks chain the same way from the row's start, so a mark costs one
 //! measure of a window and a step.
 //!
-//! A mark also keeps the sum of the row's per-character advances up to it:
-//! a click and a vertical caret move pick the
-//! character boundary nearest an x by summing per-character advances
-//! (`geometry.rs`, `edit_ops.rs`), and resuming that sum at a mark picks the
-//! same boundary. The paint of an unwrapped long row
-//! (`long_row.rs`) finds the first and last bytes in view from the marks
-//! and draws only those.
+//! The pen of a boundary (where a drawing of the whole row puts the glyph
+//! after it, `row_x.rs`) is the mark's origin plus the boundary's pen in one
+//! shaping of the window from the last mark before it: the caret, a
+//! selection edge and a highlighted row's colour segments are placed there
+//! ([`RowPens::pen_x`], [`RowPens::pens_at`]), and a click and a vertical
+//! caret move pick the boundary whose pen is nearest an x from the mark
+//! about that x and a window or two ([`RowPens::nearest_boundary`]). The
+//! paint of an unwrapped long row (`long_row.rs`) finds the first and last
+//! bytes in view from the marks and draws only those.
 //!
 //! Marks are made lazily, as far into the row as something asked, and live
 //! with the row ([`WrappedLine::pens`](super::wrap::WrappedLine)): a row whose
@@ -34,9 +36,7 @@
 //! marks), so a window starting in another script than the row (Greek,
 //! Cyrillic, CJK, or no letter at all, in a Latin row) is shaped as it is in
 //! a drawing of the whole row; the painted cuts take the same hints
-//! (`long_row.rs`). The per-character advances a click sums are each
-//! character's own, measured alone as the character walk of a short row
-//! measures them.
+//! (`long_row.rs`).
 //! An edit of an unwrapped line carries the marks over ([`RowPens::follow_edit`],
 //! from `wrap_cache.rs`): those before the edit stand, those well after it
 //! move by the edit's length and width change, and the few between are made
@@ -48,8 +48,8 @@
 //! and a prefix that is not the row's text about its mark is measured whole.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
+use super::row_x::{boundary_pen, nearest_in};
 use super::wrap_resume::{ceil_char_boundary, SHAPE_CONTEXT};
 use crate::text::{PenRun, PenShaper, TextShapeHints};
 
@@ -70,8 +70,6 @@ struct Mark {
     x: f64,
     /// `x` less the advance of `text[window..byte]`.
     origin: f64,
-    /// The per-character advances of `text[..byte]` summed in order.
-    char_sum: f64,
 }
 
 /// Pen checkpoints of one long row; see the module header.
@@ -87,7 +85,23 @@ pub(super) struct RowPens {
     /// the character that decided them, once asked: every window is shaped
     /// with them. Marks are made only after them.
     hints: Option<(TextShapeHints, Option<usize>)>,
+    /// The windows shaped last ([`RowPens::pens_near`]), newest last: the
+    /// caret, a click and the paint of a row in view ask about the same
+    /// one or two again and again.
+    windows: Vec<NearWindow>,
 }
+
+/// One shaped window of a row: its bytes, from `start`, and their pens.
+#[derive(Clone, Debug, Default)]
+struct NearWindow {
+    start: usize,
+    text: Box<str>,
+    x: Vec<f64>,
+    cluster_start: Vec<bool>,
+}
+
+/// Windows a [`RowPens`] keeps.
+const KEPT_WINDOWS: usize = 2;
 
 /// Whether shaping windows of `text` gives what one shaping of all of it
 /// gives, so its rows may be measured through checkpoints, painted a cut at a
@@ -176,34 +190,6 @@ impl PensSlot {
     }
 }
 
-/// Per-character advances, measured once per character for one pass: ASCII
-/// in a table (most of a long row), the rest in a map.
-struct CharAdvances {
-    ascii: [Option<f64>; 128],
-    other: HashMap<char, f64>,
-}
-
-impl CharAdvances {
-    fn new() -> Self {
-        Self {
-            ascii: [None; 128],
-            other: HashMap::new(),
-        }
-    }
-
-    /// The advance of `ch` alone, as `measure_advance` gives it.
-    fn of(&mut self, ch: char, shaper: &mut PenShaper) -> f64 {
-        let measure = |shaper: &mut PenShaper| {
-            let mut buf = [0u8; 4];
-            shaper.advance(ch.encode_utf8(&mut buf))
-        };
-        match self.ascii.get_mut(ch as usize) {
-            Some(slot) => *slot.get_or_insert_with(|| measure(shaper)),
-            None => *self.other.entry(ch).or_insert_with(|| measure(shaper)),
-        }
-    }
-}
-
 /// A char boundary of `text` at or before `at`.
 fn floor(text: &str, at: usize) -> usize {
     crate::widgets::text_field_core::floor_char_boundary(text, at)
@@ -231,33 +217,25 @@ impl RowPens {
             window: 0,
             x,
             origin: 0.0,
-            char_sum: 0.0_f64,
         }
     }
 
     /// The mark at `byte` (a char boundary after `from`), measured from
-    /// `from` with windows shaped under `hints`, with `chars` the
-    /// per-character memo of this pass.
+    /// `from` with windows shaped under `hints`.
     fn mark_after(
         text: &str,
         from: &Mark,
         byte: usize,
         (shaper, hints): (&mut PenShaper, &TextShapeHints),
-        chars: &mut CharAdvances,
     ) -> Mark {
         let x = from.origin + shaper.advance_with(&text[from.window..byte], hints);
         let window = floor(text, byte.saturating_sub(SHAPE_CONTEXT));
         let origin = x - shaper.advance_with(&text[window..byte], hints);
-        let mut char_sum = from.char_sum;
-        for ch in text[from.byte..byte].chars() {
-            char_sum += chars.of(ch, shaper);
-        }
         Mark {
             byte,
             window,
             x,
             origin,
-            char_sum,
         }
     }
 
@@ -293,13 +271,12 @@ impl RowPens {
         if self.marks.is_empty() {
             self.marks.push(Self::start_mark(shaper, &hints));
         }
-        let mut chars = CharAdvances::new();
         while let Some(&last) = self.marks.last() {
             if last.byte >= text.len() || !more(&last) {
                 break;
             }
             let next = floor(text, last.byte + STEP).max(ceil_char_boundary(text, last.byte + 1));
-            let mark = Self::mark_after(text, &last, next, (shaper, &hints), &mut chars);
+            let mark = Self::mark_after(text, &last, next, (shaper, &hints));
             self.marks.push(mark);
         }
     }
@@ -347,54 +324,87 @@ impl RowPens {
         w
     }
 
-    /// The character boundary of `text` whose summed per-character advance
-    /// is nearest `x`, the first of equals: what walking the row's
-    /// characters from its start finds (`geometry.rs`), resumed at the last
-    /// mark whose sum is not past `x`.
-    pub(super) fn nearest_by_char_sums(
+    /// The pen of char boundary `b` of `text` (where a drawing of the whole
+    /// row puts the glyph after it, `row_x.rs`), from the last mark at or
+    /// before it and one shaping of the window from there.
+    pub(super) fn pen_x(&mut self, text: &str, b: usize, shaper: &mut PenShaper) -> f64 {
+        self.pens_at(text, &[b], shaper)
+            .first()
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// [`pen_x`](Self::pen_x) of each of `bytes` (char boundaries of
+    /// `text`, ascending), shaping the window of each mark they fall after
+    /// once.
+    pub(super) fn pens_at(
         &mut self,
         text: &str,
-        x: f64,
+        bytes: &[usize],
         shaper: &mut PenShaper,
-    ) -> usize {
-        self.extend_while(text, shaper, |m| m.char_sum <= x);
-        let k = self
-            .marks
-            .partition_point(|m| m.char_sum <= x)
-            .saturating_sub(1);
-        let mark = self.marks[k];
-        let mut chars = CharAdvances::new();
-        let mut best = mark.byte;
-        let mut best_d = (mark.char_sum - x).abs();
-        let mut acc = mark.char_sum;
-        for (i, ch) in text.get(mark.byte..).unwrap_or("").char_indices() {
-            acc += chars.of(ch, shaper);
-            let d = (acc - x).abs();
-            if d < best_d {
-                best_d = d;
-                best = mark.byte + i + ch.len_utf8();
-            }
-            if acc > x {
-                break;
-            }
-        }
-        // Boundaries before the mark are no nearer; one at the same sum (past
-        // zero-width characters) comes first, as the walk from the start
-        // keeps it.
-        if best == mark.byte {
-            for (i, ch) in text.get(..mark.byte).unwrap_or("").char_indices().rev() {
-                if chars.of(ch, shaper) != 0.0 {
-                    break;
+    ) -> Vec<f64> {
+        let Some(&last) = bytes.last() else {
+            return Vec::new();
+        };
+        let last = last.min(text.len());
+        self.extend_while(text, shaper, |m| m.byte <= last);
+        let mut run = PenRun::default();
+        let mut shaped: Option<(usize, usize)> = None;
+        let mut out = Vec::with_capacity(bytes.len());
+        for &b in bytes {
+            let b = b.min(text.len());
+            let k = self
+                .marks
+                .partition_point(|m| m.byte <= b)
+                .saturating_sub(1);
+            let start = match shaped {
+                Some((at, start)) if at == k => start,
+                _ => {
+                    let start = self.pens_near(k, text, shaper, &mut run);
+                    shaped = Some((k, start));
+                    start
                 }
-                best = i;
-            }
+            };
+            let window = text.get(start..start + run.x.len() - 1).unwrap_or("");
+            out.push(self.marks[k].origin + boundary_pen(window, &run, b - start));
         }
-        best
+        out
+    }
+
+    /// The char boundary of `text` whose pen ([`pen_x`](Self::pen_x)) is
+    /// nearest `x`, the first of equals: found in the window of the last
+    /// mark whose measure is not past `x`, or of the marks before or after
+    /// it when the pens cross `x` there.
+    pub(super) fn nearest_boundary(&mut self, text: &str, x: f64, shaper: &mut PenShaper) -> usize {
+        self.extend_while(text, shaper, |m| m.x <= x);
+        let mut k = self.marks.partition_point(|m| m.x <= x).saturating_sub(1);
+        let mut run = PenRun::default();
+        // Which way the search has moved, so it never turns back.
+        let mut moved = 0i8;
+        loop {
+            let mark = self.marks[k];
+            let start = self.pens_near(k, text, shaper, &mut run);
+            let next = self.marks.get(k + 1).map_or(text.len(), |m| m.byte);
+            let window = text.get(start..start + run.x.len() - 1).unwrap_or("");
+            let pen = |b: usize| mark.origin + boundary_pen(window, &run, b - start);
+            // A boundary of the same pen before the mark comes first.
+            if k > 0 && moved <= 0 && pen(mark.byte) >= x {
+                (k, moved) = (k - 1, -1);
+                continue;
+            }
+            if next < text.len() && moved >= 0 && pen(next) < x {
+                (k, moved) = (k + 1, 1);
+                continue;
+            }
+            let lo = mark.byte - start;
+            return start + nearest_in(window, &run, (lo, next - start), mark.origin, x).0;
+        }
     }
 
     /// Pen positions around mark `k`: one shaping of `text` from the mark's
     /// window to [`SHAPE_CONTEXT`] past the next mark (or the row's end),
-    /// under the row's hints, into `run`. Returns the window's start; the
+    /// under the row's hints, into `run` (from the windows kept, when it is
+    /// one of them). Returns the window's start; the
     /// pen at a cluster start `b` between the two marks is
     /// `origin + run.x[b - start]`.
     fn pens_near(
@@ -404,11 +414,39 @@ impl RowPens {
         shaper: &mut PenShaper,
         run: &mut PenRun,
     ) -> usize {
+        // The mark after `k` bounds the window: made if need be, so a
+        // window never reaches to the end of the row.
+        let at = self.marks[k].byte;
+        self.extend_while(text, shaper, |m| m.byte <= at);
         let hints = self.hints(text);
         let mark = self.marks[k];
         let next = self.marks.get(k + 1).map_or(text.len(), |m| m.byte);
         let end = ceil_char_boundary(text, next + SHAPE_CONTEXT);
-        shaper.pen_positions_with(text.get(mark.window..end).unwrap_or(""), &hints, run);
+        let window = text.get(mark.window..end).unwrap_or("");
+        let kept = self
+            .windows
+            .iter()
+            .position(|w| w.start == mark.window && *w.text == *window);
+        match kept {
+            Some(i) => {
+                let w = self.windows.remove(i);
+                run.x.clone_from(&w.x);
+                run.cluster_start.clone_from(&w.cluster_start);
+                self.windows.push(w);
+            }
+            None => {
+                shaper.pen_positions_with(window, &hints, run);
+                if self.windows.len() >= KEPT_WINDOWS {
+                    self.windows.remove(0);
+                }
+                self.windows.push(NearWindow {
+                    start: mark.window,
+                    text: window.into(),
+                    x: run.x.clone(),
+                    cluster_start: run.cluster_start.clone(),
+                });
+            }
+        }
         mark.window
     }
 
@@ -567,6 +605,7 @@ impl RowPens {
                 width: None,
                 by_window,
                 hints,
+                windows: Vec::new(),
             };
         }
         let Some(anchor) = self.marks[kept..]
@@ -579,6 +618,7 @@ impl RowPens {
                 width: None,
                 by_window,
                 hints,
+                windows: Vec::new(),
             };
         };
         let Some(&from) = marks.last() else {
@@ -598,31 +638,31 @@ impl RowPens {
                 width: None,
                 by_window,
                 hints,
+                windows: Vec::new(),
             };
         }
-        let mut chars = CharAdvances::new();
         let mut last = from;
         let row_hints = hints.map(|h| h.0).unwrap_or_default();
         while last.byte < target {
             let next = floor(text, last.byte + STEP).max(ceil_char_boundary(text, last.byte + 1));
             let at = next.min(target);
-            let mark = Self::mark_after(text, &last, at, (shaper, &row_hints), &mut chars);
+            let mark = Self::mark_after(text, &last, at, (shaper, &row_hints));
             marks.push(mark);
             last = mark;
         }
-        let (dx, dsum) = (last.x - old.x, last.char_sum - old.char_sum);
+        let dx = last.x - old.x;
         marks.extend(self.marks[anchor + 1..].iter().map(|m| Mark {
             byte: moved(m.byte),
             window: moved(m.window),
             x: m.x + dx,
             origin: m.origin + dx,
-            char_sum: m.char_sum + dsum,
         }));
         RowPens {
             marks,
             width: self.width.map(|w| w + dx),
             by_window,
             hints,
+            windows: Vec::new(),
         }
     }
 }
