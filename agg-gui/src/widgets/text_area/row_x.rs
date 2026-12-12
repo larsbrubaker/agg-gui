@@ -13,24 +13,28 @@
 //! the cluster's advance evenly by character ([`boundary_pen`]).
 //!
 //! A short row is shaped whole, once per text: the pens of the rows asked
-//! about are kept in a small per-thread cache ([`with_short_run`]), so the
-//! caret, the selection and a highlighted row's paint do not shape a row
-//! every frame. A long row (`long_row.rs`) takes its pens from its
-//! checkpoints and the shaping of a window around the boundary
-//! (`row_pens.rs`), so a click or a key in a megabyte line costs a window.
+//! about are kept in a bounded per-thread cache ([`with_short_run`],
+//! `row_x/run_cache.rs`), so the caret, the selection and a highlighted row's
+//! paint do not shape a row every frame. So is a long row of right-to-left or
+//! complex-script text, which does not shape a window at a time. Any other
+//! long row (`long_row.rs`) takes its pens from its checkpoints and the
+//! shaping of a window around the boundary (`row_pens.rs`), so a click or a
+//! key in a megabyte line costs a window.
 //! Bytes past a row's text (the trailing whitespace its text leaves out)
 //! are placed at the measure of the text through them
 //! ([`TextArea::row_prefix_x`]).
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+mod run_cache;
+
+#[cfg(test)]
+pub(super) use run_cache::short_shapings;
+pub(super) use run_cache::with_short_run;
 
 use super::long_row::long_pens;
 use super::rows::RowRef;
 use super::wrap_resume::SHAPE_CONTEXT;
 use super::*;
-use crate::text::{with_pen_shaper, PenRun, TextShapeHints};
+use crate::text::{with_pen_shaper, PenRun};
 
 /// The pen of char boundary `i` of `text`, shaped into `run`: the pen of the
 /// cluster starting there, or, inside a cluster, the pen of its start plus
@@ -71,90 +75,6 @@ pub(super) fn nearest_in(
         }
     }
     best
-}
-
-/// One short row shaped whole: its hints and its pens.
-pub(super) struct ShortRun {
-    pub(super) hints: TextShapeHints,
-    pub(super) run: PenRun,
-}
-
-/// Font, size, tabular digits and letter-spacing interval of a shaping.
-type RunKey = (u64, u64, bool, u64);
-
-/// The pens of short rows asked about, by font and text (see the module
-/// header), and the bytes of text they hold.
-#[derive(Default)]
-struct RunCache {
-    rows: HashMap<RunKey, HashMap<Box<str>, Rc<ShortRun>>>,
-    bytes: usize,
-}
-
-/// Text bytes [`RunCache`] holds before it is emptied; a row longer than
-/// this (a long right-to-left line, measured whole) is shaped every time.
-const CACHED_BYTES: usize = 1 << 20;
-
-thread_local! {
-    static SHORT_RUNS: RefCell<RunCache> = RefCell::new(RunCache::default());
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Short rows shaped by [`with_short_run`] on this thread (tests).
-    static SHORT_SHAPINGS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Short rows [`with_short_run`] shaped on this thread (tests only).
-#[cfg(test)]
-pub(super) fn short_shapings() -> u64 {
-    SHORT_SHAPINGS.with(std::cell::Cell::get)
-}
-
-/// Run `f` on the hints and pens of `text`, a row measured whole, in `font`
-/// at `size`, shaped once and kept (see the module header).
-pub(super) fn with_short_run<R>(
-    font: &Font,
-    size: f64,
-    text: &str,
-    f: impl FnOnce(&ShortRun) -> R,
-) -> R {
-    let interval = crate::font_settings::current_interval();
-    let key = (
-        font.shape_id(),
-        size.to_bits(),
-        font.tabular_digits(),
-        interval.to_bits(),
-    );
-    let found = SHORT_RUNS.with(|c| {
-        c.borrow()
-            .rows
-            .get(&key)
-            .and_then(|rows| rows.get(text))
-            .cloned()
-    });
-    if let Some(found) = found {
-        return f(&found);
-    }
-    #[cfg(test)]
-    SHORT_SHAPINGS.with(|c| c.set(c.get() + 1));
-    let hints = TextShapeHints::of_text(text);
-    let mut run = PenRun::default();
-    with_pen_shaper(font, size, |s| s.pen_positions_with(text, &hints, &mut run));
-    let made = Rc::new(ShortRun { hints, run });
-    if text.len() <= CACHED_BYTES {
-        SHORT_RUNS.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.bytes + text.len() > CACHED_BYTES {
-                *c = RunCache::default();
-            }
-            c.bytes += text.len();
-            c.rows
-                .entry(key)
-                .or_default()
-                .insert(text.into(), Rc::clone(&made));
-        });
-    }
-    f(&made)
 }
 
 impl TextArea {
