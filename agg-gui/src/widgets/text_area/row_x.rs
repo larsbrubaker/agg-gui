@@ -1,16 +1,21 @@
-//! Where the char boundaries of a [`TextArea`] row sit, from the pens of the
-//! row as it is painted: the caret, a selection edge, the input-method area,
+//! Where the char boundaries of a [`TextArea`] row sit, from the pens of one
+//! shaping of the row: the caret, a selection edge, the input-method area,
 //! a click, a vertical caret move and the colour segments of a highlighted
-//! row all place a boundary at the same x, so a click at the painted x of a
-//! boundary lands on it and the caret is drawn where the glyph after it is.
+//! row all place a boundary at the same x, so a click at the caret's x of a
+//! boundary lands on it. On a left-to-right row that x is where the row is
+//! painted: the caret is drawn where the glyph after it is.
 //!
 //! The x of a boundary is its pen in one shaping of the whole row under the
-//! row's shaping hints ([`TextShapeHints::of_text`]): the summed advance of
-//! every glyph whose cluster starts before it, kerning and contextual forms
-//! across it included, which is where a drawing of the whole row
-//! (`fill_text`) puts the glyph after it. Inside a cluster (a ligature, a
-//! letter and its accents) there is no glyph edge, and the boundaries split
-//! the cluster's advance evenly by character ([`boundary_pen`]).
+//! row's shaping hints ([`TextShapeHints::of_text`](crate::text::TextShapeHints::of_text)):
+//! the summed advance of every glyph whose cluster starts before it, kerning
+//! and contextual forms across it included. On a left-to-right row that is
+//! where a drawing of the whole row (`fill_text`) puts the glyph after it.
+//! A right-to-left row is drawn from its right, and there is no bidi pass
+//! yet: its pens are the advance of the text before each boundary in the
+//! text's order, where the caret always sat on such a row, not where the
+//! drawing puts that glyph. Inside a cluster (a ligature, a letter and its
+//! accents) there is no glyph edge, and the boundaries split the cluster's
+//! advance evenly by character ([`boundary_pen`]).
 //!
 //! A short row is shaped whole, once per text: the pens of the rows asked
 //! about are kept in a bounded per-thread cache ([`with_short_run`],

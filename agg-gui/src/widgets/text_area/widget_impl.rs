@@ -426,9 +426,10 @@ impl Widget for TextArea {
                     continue;
                 }
                 let line_x = self.line_x_start(&line);
-                // Where the row paints those boundaries (`row_x.rs`), through
-                // its checkpoints when it is long (`long_row.rs`): an
-                // unwrapped line can be megabytes.
+                // At the row's pens of those boundaries (`row_x.rs`, where a
+                // left-to-right row paints them), through its checkpoints
+                // when it is long (`long_row.rs`): an unwrapped line can be
+                // megabytes.
                 let (Some(to_s), Some(to_e)) = (line.text.get(..sel_s), line.text.get(..sel_e))
                 else {
                     continue;

@@ -545,8 +545,11 @@ impl PenShaper<'_> {
     /// break only between clusters, where text that is drawn as one thing (a
     /// letter and its accents, an emoji sequence, a ligature) is not split.
     /// Kerning and contextual forms across `s` are those of the whole text,
-    /// which is what the text looks like where it sits in the line. `run` is
-    /// reused as the output buffer.
+    /// which is what the text looks like where it sits in the line. The
+    /// advances are summed in the text's order, so under a right-to-left
+    /// shaping `x[b]` is the advance of the text before `b`, not where a
+    /// drawing of the text, which runs from the right, puts the glyph at
+    /// `b`. `run` is reused as the output buffer.
     pub(crate) fn pen_positions(&mut self, text: &str, run: &mut PenRun) {
         self.pen_positions_with(text, &TextShapeHints::default(), run);
     }

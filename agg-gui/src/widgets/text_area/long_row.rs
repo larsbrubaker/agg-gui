@@ -64,9 +64,10 @@ fn cut_segments(
 impl TextArea {
     /// The advance of `seg`, a prefix of `line` (its text up to some byte,
     /// or its source bytes on into the trailing whitespace its text leaves
-    /// out), measured as a text of its own. The caret is drawn where the
-    /// row paints a boundary instead (`row_x.rs`), and at this measure past
-    /// the row's text, in the whitespace that is not painted.
+    /// out), measured as a text of its own. The caret is drawn at the row's
+    /// pen of a boundary instead (`row_x.rs`, where a left-to-right row
+    /// paints it), and at this measure past the row's text, in the
+    /// whitespace that is not painted.
     pub(super) fn row_prefix_x(&self, line: &RowRef<'_>, seg: &str) -> f64 {
         let Some(pens) = long_pens(line) else {
             return measure_advance(&self.font, seg, self.font_size);
