@@ -13,6 +13,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::click_pen_tests::painted_pen;
 use super::row_pens::LONG_ROW;
 use super::wrap::WrappedLine;
 use super::*;
@@ -175,34 +176,27 @@ fn whole_row(font: &Font, size: f64, text: &str) -> PenRun {
 }
 
 /// Check boundary `b` of `text`, placed at `got` (from the row's start),
-/// against a drawing of the whole row: a cluster start is at its pen, a
-/// boundary inside a cluster between the pens of the cluster's ends.
-fn assert_at_painted(run: &PenRun, b: usize, got: f64, what: &str) {
-    if run.cluster_start[b] {
-        assert_close(got, run.x[b], what);
-        return;
-    }
-    let c = (0..b).rev().find(|&c| run.cluster_start[c]).unwrap_or(0);
-    let n = run.next_cluster(b);
-    let (lo, hi) = (run.x[c].min(run.x[n]), run.x[c].max(run.x[n]));
-    assert!(
-        got >= lo - 1e-6 && got <= hi + 1e-6,
-        "{what}: {got} inside the cluster {lo}..{hi}"
-    );
+/// against a drawing of the whole row: a cluster start at its pen, a
+/// boundary inside a cluster at its even share of the cluster
+/// ([`painted_pen`]).
+fn assert_at_painted(text: &str, run: &PenRun, b: usize, got: f64, what: &str) {
+    assert_close(got, painted_pen(text, run, b), what);
 }
 
 /// Check that a click at `x` that picked boundary `got`, whose caret is at
-/// `got_x`, picked one no farther from `x` than any glyph edge of the
-/// painted row, and that its caret is where the row paints it.
-fn assert_nearest(run: &PenRun, x: f64, got: usize, got_x: f64, what: &str) {
-    assert_at_painted(run, got, got_x, what);
-    let best = (0..run.x.len())
-        .filter(|&c| run.cluster_start[c])
-        .map(|c| (run.x[c] - x).abs())
+/// `got_x`, picked one no farther from `x` than any boundary of the painted
+/// row (inside clusters too), and that its caret is where the row paints it.
+fn assert_nearest(text: &str, run: &PenRun, x: f64, got: usize, got_x: f64, what: &str) {
+    assert_at_painted(text, run, got, got_x, what);
+    let best = text
+        .char_indices()
+        .map(|(b, _)| b)
+        .chain(std::iter::once(text.len()))
+        .map(|b| (painted_pen(text, run, b) - x).abs())
         .fold(f64::INFINITY, f64::min);
     assert!(
         (got_x - x).abs() <= best + 1e-6,
-        "{what}: picked {got} at {got_x}, a glyph edge is {best} from {x}"
+        "{what}: picked {got} at {got_x}, a boundary is {best} from {x}"
     );
 }
 
@@ -223,7 +217,7 @@ fn a_click_on_a_long_row_picks_the_boundary_painted_nearest() {
         for x in xs {
             let got = ta.row_nearest_boundary(&line.as_row(), x);
             let got_x = ta.row_caret_x(&line.as_row(), &text[..got]);
-            assert_nearest(&run, x, got, got_x, &format!("{name} at x {x}"));
+            assert_nearest(&text, &run, x, got, got_x, &format!("{name} at x {x}"));
         }
     }
 }
@@ -346,6 +340,7 @@ fn a_long_unwrapped_line_scrolled_sideways_paints_what_is_in_view_where_it_was()
                 );
                 let s = from;
                 assert_at_painted(
+                    &line.text,
                     &run,
                     s,
                     x - x0,
@@ -368,7 +363,8 @@ fn a_long_unwrapped_line_scrolled_sideways_paints_what_is_in_view_where_it_was()
 #[test]
 fn caret_and_click_on_a_long_unwrapped_line_after_typing() {
     for (name, font) in fonts() {
-        let text = long_text(8, 10 * LONG_ROW);
+        // Trailing whitespace, which the row's text leaves out.
+        let text = format!("{}  \t ", long_text(8, 10 * LONG_ROW));
         let at = floor_char_boundary(&text, text.len() * 3 / 4);
         let mut ta = unwrapped(Arc::clone(&font), &text, at, true);
         ta.on_event(&Event::FocusGained);
@@ -384,18 +380,28 @@ fn caret_and_click_on_a_long_unwrapped_line_after_typing() {
         let line = ta.cached_lines()[0].clone();
         let x0 = ta.line_x_start(&line.as_row());
         let run = whole_row(&font, 14.0, &line.text);
+        assert!(line.text.len() < now.len(), "{name}: setup");
+        let trailing = line.text.len()..=now.len();
         let checked = boundaries(&now, 10, 3).into_iter().chain([cursor]);
-        // (Past the row's text is the whitespace it leaves out, not painted.)
-        for b in checked.filter(|&b| b <= line.text.len()) {
+        for b in checked.chain(trailing) {
             let got = ta.pos_for_cursor(b).x - x0;
-            assert_at_painted(&run, b, got, &format!("{name} caret at {b}"));
+            let what = format!("{name} caret at {b}");
+            if b <= line.text.len() {
+                assert_at_painted(&line.text, &run, b, got, &what);
+            } else {
+                // Past the row's text, in the whitespace it leaves out and
+                // does not paint: at the measure of the text through it
+                // (`row_prefix_x`).
+                assert_close(got, measure_advance(&font, &now[..b], 14.0), &what);
+            }
         }
         // A click picks the boundary painted nearest it.
         let y = ta.line_baseline_y(0);
         for x in [5.0, 150.0, 333.0] {
             let got = ta.byte_offset_at(Point::new(x, y));
             let got_x = ta.pos_for_cursor(got).x - x0;
-            assert_nearest(&run, x - x0, got, got_x, &format!("{name} click at {x}"));
+            let what = format!("{name} click at {x}");
+            assert_nearest(&line.text, &run, x - x0, got, got_x, &what);
         }
     }
 }

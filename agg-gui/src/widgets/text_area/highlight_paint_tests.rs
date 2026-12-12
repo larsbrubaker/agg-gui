@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use super::click_pen_tests::painted_pen;
 use super::*;
 use crate::color::Color;
 use crate::tests::paint_recorder::PaintRecorder;
@@ -62,8 +63,8 @@ fn spans_of(text: &str) -> Vec<(usize, usize, Color)> {
 
 /// Paint `text` with [`spans_of`] through the production path, unclipped,
 /// and check every segment against a drawing of the whole line: drawn at
-/// the pen of its first byte (between the pens of the ends of a cluster it
-/// starts inside), under the line's hints.
+/// the pen of its first byte (at its even share of a cluster it starts
+/// inside, [`painted_pen`]), under the line's hints.
 fn assert_segments_at_row_pens(font: Arc<Font>, size: f64, text: &str) {
     let ta = TextArea::new(Arc::clone(&font)).with_font_size(size);
     let mut rec = PaintRecorder::new();
@@ -84,18 +85,10 @@ fn assert_segments_at_row_pens(font: Arc<Font>, size: f64, text: &str) {
     with_pen_shaper(&font, size, |s| s.pen_positions(text, &mut run));
     for ((drawn, x, _), (s, e, _)) in rec.texts.iter().zip(&segments) {
         assert_eq!(drawn, &text[*s..*e]);
-        let s = *s;
-        let (lo, hi) = if run.cluster_start[s] {
-            (run.x[s], run.x[s])
-        } else {
-            let c = (0..s).rev().find(|&c| run.cluster_start[c]).unwrap_or(0);
-            (run.x[c], run.x[run.next_cluster(s)])
-        };
+        let want = x0 + painted_pen(text, &run, *s);
         assert!(
-            *x >= x0 + lo - 1e-6 && *x <= x0 + hi + 1e-6,
-            "segment {drawn:?} at byte {s} drawn at {x}, painted at {}..{}",
-            x0 + lo,
-            x0 + hi
+            (x - want).abs() < 1e-6,
+            "segment {drawn:?} at byte {s} drawn at {x}, painted at {want}"
         );
     }
     let hints = TextShapeHints::of_text(text);
