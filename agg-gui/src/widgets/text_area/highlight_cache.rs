@@ -253,6 +253,11 @@ impl<H: StatefulHighlighter> StateCache<H> {
                     }
                 } else {
                     self.checkpoints.0[k].state = state.clone();
+                    // The next checkpoint was walked from the state this one
+                    // held, so it is no longer known to follow from it.
+                    if let Some(next) = self.checkpoints.0.get_mut(k + 1) {
+                        next.clean = false;
+                    }
                 }
                 self.checkpoints.0[k].clean = true;
                 k += 1;

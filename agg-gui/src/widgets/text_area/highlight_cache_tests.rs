@@ -501,3 +501,72 @@ fn a_moving_view_always_shows_what_highlighting_from_scratch_gives() {
         }
     }
 }
+
+#[test]
+fn a_checkpoint_walked_from_one_the_walk_overwrote_is_walked_again() {
+    // The walk reaches a checkpoint with another state and overwrites it:
+    // the checkpoint after it was walked from the old state, so a later jump
+    // must not leap over it.
+    let calls = Rc::new(Cell::new(0));
+    let mut c = cache(&calls);
+    let mut text: String = (0..400).map(|i| format!("line {i}\n")).collect();
+    c.sync(&text);
+    let n = c.index().line_count();
+    c.show((n - 30, n - 1));
+    text.insert_str(0, "/*");
+    c.sync(&text);
+    c.show((0, 40));
+    c.show((60, 100));
+    text.insert_str(2, "x");
+    c.sync(&text);
+    c.show((0, 40));
+    c.show((130, 170));
+    assert_eq!(
+        shown_spans(&c, (130, 170)),
+        reference_spans(&text)[130..=170].to_vec()
+    );
+}
+
+#[test]
+fn jumps_between_far_views_after_random_edits_match_highlighting_from_scratch() {
+    // Plain lines, so most checkpoints hold the state they had and the walk
+    // leaps; edits near the top and views far apart, compared each time.
+    for seed in [
+        0x2545_f491_4f6c_dd1d_u64,
+        0x9e37_79b9_7f4a_7c15,
+        0x1234_5678_9abc_def1,
+    ] {
+        let calls = Rc::new(Cell::new(0));
+        let mut c = cache(&calls);
+        let mut text: String = (0..600).map(|i| format!("line {i}\n")).collect();
+        let pieces = ["/*", "*/", "x", "\n"];
+        let mut seed = seed;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        c.sync(&text);
+        for round in 0..400 {
+            let at = next(text.len().min(400) + 1);
+            if next(4) == 0 && at < text.len() {
+                text.replace_range(at..(at + 1 + next(3)).min(text.len()), "");
+            } else {
+                text.insert_str(at, pieces[next(pieces.len())]);
+            }
+            c.sync(&text);
+            for _ in 0..1 + next(3) {
+                let n = c.index().line_count();
+                let first = next(n);
+                let view = (first, (first + next(40)).min(n - 1));
+                c.show(view);
+                assert_eq!(
+                    shown_spans(&c, view),
+                    reference_spans(&text)[view.0..=view.1].to_vec(),
+                    "round {round}, view {view:?}"
+                );
+            }
+        }
+    }
+}
