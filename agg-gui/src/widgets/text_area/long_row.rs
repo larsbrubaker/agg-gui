@@ -15,7 +15,9 @@
 //! of a short row. The segments come from the spans that meet the range alone when
 //! the stateful highlighter's spans are in order (found by binary search,
 //! `highlight_cache.rs`); otherwise from the whole row's segmentation, cut
-//! to the range.
+//! to the range. Every cut is drawn with the row's shaping hints
+//! ([`DrawCtx::fill_text_with`], `row_pens.rs`), so it is shaped under the
+//! script and direction a drawing of the whole row takes.
 
 use super::highlight::segment_highlight;
 use super::row_pens::{PensSlot, LONG_ROW};
@@ -170,10 +172,11 @@ impl TextArea {
         };
         let ((first, end), (cut_first, pen, cut_end)) =
             self.row_bytes_in_view(line, pens, x0, visible_x);
+        let hints = pens.with(|p| p.hints(text));
         let Some(mut segments) =
             self.row_segments_in(line, muted_color, base_color, cut_first, cut_end)
         else {
-            ctx.fill_text(&text[cut_first..cut_end], x0 + pen, baseline_y);
+            ctx.fill_text_with(&text[cut_first..cut_end], x0 + pen, baseline_y, &hints);
             return;
         };
         // Colour segments are drawn one by one, so only the two the view's
@@ -202,7 +205,7 @@ impl TextArea {
         });
         for (&(s, e, color), at) in segments.iter().zip(starts) {
             ctx.set_fill_color(color);
-            ctx.fill_text(&text[s..e], x0 + at, baseline_y);
+            ctx.fill_text_with(&text[s..e], x0 + at, baseline_y, &hints);
         }
     }
 

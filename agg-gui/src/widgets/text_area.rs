@@ -750,6 +750,8 @@ mod repeated_layout_tests;
 #[cfg(test)]
 mod resume_wrap_tests;
 #[cfg(test)]
+mod script_hint_tests;
+#[cfg(test)]
 mod scroll_settle_tests;
 #[cfg(test)]
 mod scroll_watch_tests;

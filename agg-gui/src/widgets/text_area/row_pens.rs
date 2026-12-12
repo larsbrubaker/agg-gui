@@ -28,6 +28,15 @@
 //! Marks are made lazily, as far into the row as something asked, and live
 //! with the row ([`WrappedLine::pens`](super::wrap::WrappedLine)): a row whose
 //! text changes is a new row with none, a row that only moves keeps them.
+//!
+//! Every window is shaped under the script and direction of the whole row
+//! ([`TextShapeHints::of_text`], worked out once per row and kept with its
+//! marks), so a window starting in another script than the row (Greek,
+//! Cyrillic, CJK, or no letter at all, in a Latin row) is shaped as it is in
+//! a drawing of the whole row; the painted cuts take the same hints
+//! (`long_row.rs`). The per-character advances a click sums are each
+//! character's own, measured alone as the character walk of a short row
+//! measures them.
 //! An edit of an unwrapped line carries the marks over ([`RowPens::follow_edit`],
 //! from `wrap_cache.rs`): those before the edit stand, those well after it
 //! move by the edit's length and width change, and the few between are made
@@ -42,7 +51,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::wrap_resume::{ceil_char_boundary, SHAPE_CONTEXT};
-use crate::text::{PenRun, PenShaper};
+use crate::text::{PenRun, PenShaper, TextShapeHints};
 
 /// Rows at least this many bytes long are measured through marks.
 pub(super) const LONG_ROW: usize = 4096;
@@ -74,6 +83,10 @@ pub(super) struct RowPens {
     /// Whether the row's text shapes the same a window at a time
     /// ([`shapes_by_window`]), once asked.
     by_window: Option<bool>,
+    /// The row's shaping hints ([`TextShapeHints::of_text`]) and the byte of
+    /// the character that decided them, once asked: every window is shaped
+    /// with them. Marks are made only after them.
+    hints: Option<(TextShapeHints, Option<usize>)>,
 }
 
 /// Whether shaping windows of `text` gives what one shaping of all of it
@@ -91,16 +104,10 @@ pub(super) struct RowPens {
 /// checkpoints; the rest (Latin, Greek, Cyrillic, CJK, symbols, emoji) is
 /// left to right under one shaper whatever its script, and shapes locally.
 ///
-/// One difference remains: a window with no letter is shaped under the
-/// font's default language system, and one starting in Greek, Cyrillic or
-/// CJK under that script's, where the whole row is shaped under the script
-/// of its first letter. A font whose features differ between those systems
-/// would draw a window unlike the row; Cascadia Code registers the same ones
-/// under each (its `->` ligature forms under `DFLT`, `latn`, `grek`, `cyrl`,
-/// `hani` and `kana` alike, and only the Hangul shaper, excluded above, turns
-/// it off). Setting the row's script on every window and drawn cut would
-/// close it; the cut is drawn through `DrawCtx::fill_text`, which takes no
-/// script.
+/// A window of the rest that starts in another script than the row (or in
+/// no letter) would take that script's shaper and language system; every
+/// window and drawn cut is shaped under the row's script and direction
+/// instead ([`RowPens::hints`]), as the whole row is.
 pub(super) fn shapes_by_window(text: &str) -> bool {
     #[cfg(test)]
     WINDOW_CHECKED.with(|c| c.set(c.get() + text.len() as u64));
@@ -208,9 +215,17 @@ impl RowPens {
         *self.by_window.get_or_insert_with(|| shapes_by_window(text))
     }
 
+    /// The row's shaping hints ([`TextShapeHints::of_text`] of `text`, the
+    /// row's text), worked out once.
+    pub(super) fn hints(&mut self, text: &str) -> TextShapeHints {
+        self.hints
+            .get_or_insert_with(|| TextShapeHints::of_text_decided(text))
+            .0
+    }
+
     /// The first mark (the row's start).
-    fn start_mark(shaper: &mut PenShaper) -> Mark {
-        let x = shaper.advance("");
+    fn start_mark(shaper: &mut PenShaper, hints: &TextShapeHints) -> Mark {
+        let x = shaper.advance_with("", hints);
         Mark {
             byte: 0,
             window: 0,
@@ -221,17 +236,18 @@ impl RowPens {
     }
 
     /// The mark at `byte` (a char boundary after `from`), measured from
-    /// `from`, with `chars` the per-character memo of this pass.
+    /// `from` with windows shaped under `hints`, with `chars` the
+    /// per-character memo of this pass.
     fn mark_after(
         text: &str,
         from: &Mark,
         byte: usize,
-        shaper: &mut PenShaper,
+        (shaper, hints): (&mut PenShaper, &TextShapeHints),
         chars: &mut CharAdvances,
     ) -> Mark {
-        let x = from.origin + shaper.advance(&text[from.window..byte]);
+        let x = from.origin + shaper.advance_with(&text[from.window..byte], hints);
         let window = floor(text, byte.saturating_sub(SHAPE_CONTEXT));
-        let origin = x - shaper.advance(&text[window..byte]);
+        let origin = x - shaper.advance_with(&text[window..byte], hints);
         let mut char_sum = from.char_sum;
         for ch in text[from.byte..byte].chars() {
             char_sum += chars.of(ch, shaper);
@@ -273,8 +289,9 @@ impl RowPens {
         mut more: impl FnMut(&Mark) -> bool,
     ) {
         self.fit(text);
+        let hints = self.hints(text);
         if self.marks.is_empty() {
-            self.marks.push(Self::start_mark(shaper));
+            self.marks.push(Self::start_mark(shaper, &hints));
         }
         let mut chars = CharAdvances::new();
         while let Some(&last) = self.marks.last() {
@@ -282,7 +299,7 @@ impl RowPens {
                 break;
             }
             let next = floor(text, last.byte + STEP).max(ceil_char_boundary(text, last.byte + 1));
-            let mark = Self::mark_after(text, &last, next, shaper, &mut chars);
+            let mark = Self::mark_after(text, &last, next, (shaper, &hints), &mut chars);
             self.marks.push(mark);
         }
     }
@@ -303,19 +320,20 @@ impl RowPens {
     pub(super) fn prefix_x(&mut self, text: &str, seg: &str, shaper: &mut PenShaper) -> f64 {
         let col = seg.len();
         let mark = self.mark_before(text, col.min(text.len()), shaper);
+        let hints = self.hints(text);
         // A `seg` that is not the row's text about the mark (a row older
         // than the text, asked before the next layout re-wraps it) is
         // measured whole rather than sliced where the marks say.
         let near = mark.window..col.min(text.len());
         if seg.as_bytes().get(near.clone()) != text.as_bytes().get(near) {
-            return shaper.advance(seg);
+            return shaper.advance_with(seg, &hints);
         }
         if mark.byte == col {
             return mark.x;
         }
         match seg.get(mark.window..col) {
-            Some(window) => mark.origin + shaper.advance(window),
-            None => shaper.advance(seg),
+            Some(window) => mark.origin + shaper.advance_with(window, &hints),
+            None => shaper.advance_with(seg, &hints),
         }
     }
 
@@ -376,13 +394,21 @@ impl RowPens {
 
     /// Pen positions around mark `k`: one shaping of `text` from the mark's
     /// window to [`SHAPE_CONTEXT`] past the next mark (or the row's end),
-    /// into `run`. Returns the window's start; the pen at a cluster start
-    /// `b` between the two marks is `origin + run.x[b - start]`.
-    fn pens_near(&self, k: usize, text: &str, shaper: &mut PenShaper, run: &mut PenRun) -> usize {
+    /// under the row's hints, into `run`. Returns the window's start; the
+    /// pen at a cluster start `b` between the two marks is
+    /// `origin + run.x[b - start]`.
+    fn pens_near(
+        &mut self,
+        k: usize,
+        text: &str,
+        shaper: &mut PenShaper,
+        run: &mut PenRun,
+    ) -> usize {
+        let hints = self.hints(text);
         let mark = self.marks[k];
         let next = self.marks.get(k + 1).map_or(text.len(), |m| m.byte);
         let end = ceil_char_boundary(text, next + SHAPE_CONTEXT);
-        shaper.pen_positions(text.get(mark.window..end).unwrap_or(""), run);
+        shaper.pen_positions_with(text.get(mark.window..end).unwrap_or(""), &hints, run);
         mark.window
     }
 
@@ -491,7 +517,10 @@ impl RowPens {
     /// became `edit.0..edit.2` of `text`, the new row text. Marks before the
     /// edit stand; the first mark at least [`SHAPE_CONTEXT`] past it is
     /// measured again from them, and the marks from there on move by its
-    /// change. See the module header.
+    /// change. See the module header. The row's hints stand when the edit is
+    /// past the character that decided them (or, with none, put none in);
+    /// otherwise they are worked out again, and the marks, made under the
+    /// old ones, are dropped if they changed.
     pub(super) fn follow_edit(
         &self,
         text: &str,
@@ -499,12 +528,6 @@ impl RowPens {
         shaper: &mut PenShaper,
     ) -> RowPens {
         let (start, old_end, new_end) = edit;
-        // Marks before the edit stand, as far as the new text reaches: an
-        // edit in the trailing whitespace a row's text leaves out can end
-        // the text before them.
-        let kept = self.marks.partition_point(|m| m.byte <= start);
-        let fits = self.marks[..kept].partition_point(|m| m.byte <= text.len());
-        let mut marks: Vec<Mark> = self.marks[..fits].to_vec();
         // Text that shaped by windows still does when what the edit put in
         // does; otherwise it is looked at again when asked.
         let by_window = (self.by_window == Some(true)
@@ -512,11 +535,38 @@ impl RowPens {
                 .get(start.min(text.len())..new_end.min(text.len()))
                 .is_some_and(shapes_by_window))
         .then_some(true);
+        let inserted = text.get(start.min(text.len())..new_end.min(text.len()));
+        let hints = match self.hints {
+            None => None,
+            Some((h, Some(at))) if at < start => Some((h, Some(at))),
+            Some((h, None))
+                if inserted.is_some_and(|t| TextShapeHints::of_text_decided(t).1.is_none()) =>
+            {
+                Some((h, None))
+            }
+            Some(_) => Some(TextShapeHints::of_text_decided(text)),
+        };
+        if let (Some((old, _)), Some((new, _))) = (self.hints, hints) {
+            if old != new {
+                return RowPens {
+                    by_window,
+                    hints,
+                    ..RowPens::default()
+                };
+            }
+        }
+        // Marks before the edit stand, as far as the new text reaches: an
+        // edit in the trailing whitespace a row's text leaves out can end
+        // the text before them.
+        let kept = self.marks.partition_point(|m| m.byte <= start);
+        let fits = self.marks[..kept].partition_point(|m| m.byte <= text.len());
+        let mut marks: Vec<Mark> = self.marks[..fits].to_vec();
         if fits < kept {
             return RowPens {
                 marks,
                 width: None,
                 by_window,
+                hints,
             };
         }
         let Some(anchor) = self.marks[kept..]
@@ -528,11 +578,13 @@ impl RowPens {
                 marks,
                 width: None,
                 by_window,
+                hints,
             };
         };
         let Some(&from) = marks.last() else {
             return RowPens {
                 by_window,
+                hints,
                 ..RowPens::default()
             };
         };
@@ -545,13 +597,16 @@ impl RowPens {
                 marks,
                 width: None,
                 by_window,
+                hints,
             };
         }
         let mut chars = CharAdvances::new();
         let mut last = from;
+        let row_hints = hints.map(|h| h.0).unwrap_or_default();
         while last.byte < target {
             let next = floor(text, last.byte + STEP).max(ceil_char_boundary(text, last.byte + 1));
-            let mark = Self::mark_after(text, &last, next.min(target), shaper, &mut chars);
+            let at = next.min(target);
+            let mark = Self::mark_after(text, &last, at, (shaper, &row_hints), &mut chars);
             marks.push(mark);
             last = mark;
         }
@@ -567,6 +622,7 @@ impl RowPens {
             marks,
             width: self.width.map(|w| w + dx),
             by_window,
+            hints,
         }
     }
 }

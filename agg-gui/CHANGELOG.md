@@ -10,6 +10,24 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `DrawCtx::fill_text_with(text, x, y, &TextShapeHints)` and
+  `DrawCtx::measure_text_with(text, &TextShapeHints)`: draw and measure a piece of a longer text
+  under the script and direction of the whole, so a piece that starts in another script (a window
+  of a long line starting in Greek, Cyrillic, CJK or Korean, or in no letter at all) keeps the
+  contextual forms and widths it has in the whole, such as a code font's `->` ligature.
+  `TextShapeHints { script, direction }` (with `TextScript`, an ISO 15924 tag, and
+  `TextDirection`) leaves a field it does not set to the text; `TextShapeHints::of_text(whole)`
+  gives the hints a shaping of all of a text takes for itself. Both methods have default
+  implementations that ignore the hints and call `fill_text` / `measure_text`, so existing
+  `DrawCtx` implementations compile and behave as before; `GfxCtx`, `LcdGfxCtx` and the wgpu
+  renderer honour them. `fill_text` and `measure_text` are unchanged. The matching free functions
+  are `measure_advance_with`, `measure_text_metrics_with`, `shape_glyphs_with`,
+  `with_shaped_glyphs_with`, `lcd_coverage::rasterize_text_lcd_cached_with` and
+  `lcd_coverage::rasterize_text_gray_cached_at_phase_with`; with default hints each gives what its
+  unhinted counterpart gives. `TextArea` shapes every window it measures of a long row, every cut
+  of it it paints and every window of a long line it re-wraps from an edit under the script and
+  direction of the whole row or line, so their carets, pens and rows are those of the whole.
+
 - `reserve_text_headroom(&mut String)`: give a buffer an app builds itself the room a `TextArea`
   keeps past its text for edits (an eighth of its length, at most 16 MB), so the first insert into
   a large file does not double it. Text set through the area (`with_text`, `set_text`,

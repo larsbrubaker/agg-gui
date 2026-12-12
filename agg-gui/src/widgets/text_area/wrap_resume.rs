@@ -35,16 +35,17 @@
 //! below a pixel) is accepted rather than summing every pen from the line's
 //! start, which would cost the line again on every keystroke.
 //!
+//! rustybuzz takes a shaping's script and direction from the first strong
+//! character of what it is given, so every window is shaped under the
+//! paragraph's ([`TextShapeHints::of_text`]), as a whole-line wrap shapes it.
 //! Only a paragraph whose text shapes the same a window at a time is
 //! re-wrapped this way ([`shapes_by_window`](super::row_pens::shapes_by_window)):
-//! rustybuzz takes a shaping's script and direction from the first strong
-//! character of what it is given, so a window starting in right-to-left or
-//! complex-script text would be shaped unlike the whole. Such a paragraph is
-//! wrapped whole (`wrap_cache.rs`).
+//! one holding right-to-left or complex-script text is wrapped whole
+//! (`wrap_cache.rs`).
 
 use super::line_tree::Row;
 use super::wrap::{next_row, ParagraphPens};
-use crate::text::{PenRun, PenShaper};
+use crate::text::{PenRun, PenShaper, TextShapeHints};
 use crate::widgets::text_field_core::floor_char_boundary;
 
 /// Bytes of text on either side of a point that shaping is taken to look
@@ -93,6 +94,8 @@ struct Window<'a> {
     end: usize,
     len: usize,
     run: &'a mut PenRun,
+    /// The paragraph's shaping hints, which every window takes.
+    hints: TextShapeHints,
 }
 
 impl Window<'_> {
@@ -102,7 +105,7 @@ impl Window<'_> {
         self.start = floor_char_boundary(para, from.saturating_sub(SHAPE_CONTEXT));
         self.end = ceil_char_boundary(para, to);
         self.len = para.len();
-        shaper.pen_positions(&para[self.start..self.end], self.run);
+        shaper.pen_positions_with(&para[self.start..self.end], &self.hints, self.run);
     }
 
     fn reliable_end(&self) -> usize {
@@ -142,7 +145,8 @@ pub(super) fn rewrap_from_edit(
     let para = p.para;
     let (_, old_edit_end, new_edit_end) = p.edit;
     let delta = new_edit_end as isize - old_edit_end as isize;
-    let first = resume_row(p, max_width, shaper, old_rows);
+    let hints = TextShapeHints::of_text(para);
+    let first = resume_row(p, max_width, (shaper, &hints), old_rows);
     let mut cursor = old_rows.get(first).map_or(0, |r| r.start);
     // Rows past this byte are decided by unchanged text.
     let settled = new_edit_end.saturating_add(SHAPE_CONTEXT);
@@ -151,6 +155,7 @@ pub(super) fn rewrap_from_edit(
         end: 0,
         len: para.len(),
         run: scratch,
+        hints,
     };
     let mut rows = Vec::new();
     let mut old_end = old_rows.len();
@@ -191,12 +196,13 @@ pub(super) fn rewrap_from_edit(
 }
 
 /// The first old row the edit can change: the row after the last one whose
-/// text up to well before the edit is already wider than `max_width` (see
-/// the module header), or the paragraph's first row.
+/// text up to well before the edit, measured under the paragraph's `hints`,
+/// is already wider than `max_width` (see the module header), or the
+/// paragraph's first row.
 fn resume_row(
     p: &EditedParagraph<'_>,
     max_width: f64,
-    shaper: &mut PenShaper,
+    (shaper, hints): (&mut PenShaper, &TextShapeHints),
     old_rows: &[Row],
 ) -> usize {
     let para = p.para;
@@ -210,7 +216,7 @@ fn resume_row(
         .saturating_sub(1);
     while row > 0 {
         let prev = start(&old_rows[row - 1]);
-        if prev <= before && shaper.advance(&para[prev..before]) > max_width {
+        if prev <= before && shaper.advance_with(&para[prev..before], hints) > max_width {
             break;
         }
         row -= 1;
