@@ -187,6 +187,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- Moving focus to a text widget no longer copies its whole text unless the on-screen keyboard is
+  on (`on_screen_keyboard::set_enabled`): the copy only feeds the keyboard's sentence-start
+  capitalisation, and focusing a 100 MB editor copied it whole at its first layout and on every
+  tab switch.
+
 - `TextArea::measure_min_height` (the height an ancestor `Window`'s tight fit asks for) no longer
   wraps a text of more than 64 KB whole: it counts the rows the area already wrapped at that width
   for that text, and otherwise counts each line as the lazy wrap takes it (wrapped where that

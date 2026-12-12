@@ -4,7 +4,8 @@
 //! area's text by its [`TextRevision`](crate::TextRevision) instead of a copy
 //! (`widget/app/focus_change.rs`): on the same shared buffer, on another
 //! buffer holding the same text, and not on one holding other text. Also,
-//! remembering the text after each key copies nothing.
+//! remembering the text after each key copies nothing, and focusing a text
+//! widget copies its text only for an on-screen keyboard that is on.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -194,4 +195,23 @@ fn remembering_the_text_after_each_key_copies_nothing() {
     let before = copies.get();
     type_text(&mut app, "many keys");
     assert_eq!(copies.get(), before, "no key copied the text");
+}
+
+#[test]
+fn focusing_a_text_widget_copies_nothing_while_the_on_screen_keyboard_is_off() {
+    // The text only feeds the on-screen keyboard's sentence-start guess:
+    // with the keyboard off, focusing a 100 MB editor must not copy it.
+    crate::widgets::on_screen_keyboard::set_enabled(false);
+    let copies = Rc::new(Cell::new(0));
+    let mut app = App::new(Box::new(Counting {
+        bounds: Rect::default(),
+        edit: buffer("a large text"),
+        copies: Rc::clone(&copies),
+        children: Vec::new(),
+    }));
+    app.layout(SIZE);
+    app.on_key_down(Key::Tab, Modifiers::default());
+    assert!(app.focused_path().is_some());
+    app.layout(SIZE);
+    assert_eq!(copies.get(), 0, "focusing copied the text");
 }

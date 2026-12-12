@@ -217,12 +217,15 @@ pub(crate) fn notify_focus_change(
     cause: FocusCause,
 ) {
     use crate::widgets::on_screen_keyboard::{
-        set_text_input_focused_with_hints, KeyboardInputMode, TextInputHints,
+        is_enabled, set_text_input_focused_with_hints, KeyboardInputMode, TextInputHints,
     };
     LIFTED_MODAL_FOCUS.with(|c| c.set(None));
     // Read the affordance bundle from the focused widget — text input
     // flag, current text (for the sentence-start auto-cap heuristic),
     // and the preferred keyboard mode (Numeric fields open on digits).
+    // The text is a copy of the widget's whole text, and only that
+    // heuristic reads it, so it is taken only when an on-screen keyboard
+    // is on to use it: focusing a large editor copies nothing otherwise.
     let none = (
         false,
         None,
@@ -231,12 +234,13 @@ pub(crate) fn notify_focus_change(
     );
     let (accepts, existing_text, mode, hints) = match new_path {
         Some(p) => match mutable_widget_at_path(root, p) {
-            Some(w) => (
-                w.accepts_text_input(),
-                w.text_input_value(),
-                w.text_input_mode(),
-                w.text_input_hints(),
-            ),
+            Some(w) => {
+                let accepts = w.accepts_text_input();
+                let text = (accepts && is_enabled())
+                    .then(|| w.text_input_value())
+                    .flatten();
+                (accepts, text, w.text_input_mode(), w.text_input_hints())
+            }
             None => none,
         },
         None => none,
