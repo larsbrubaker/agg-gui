@@ -66,6 +66,15 @@ pub fn reserve_text_headroom(text: &mut String) {
     }
 }
 
+/// A copy of `text` as a buffer with the room [`reserve_text_headroom`]
+/// gives, made in one copy: for an app that keeps the text it was given (a
+/// document's saved copy) and hands the area a buffer of its own.
+pub fn text_with_headroom(text: &str) -> String {
+    let mut out = String::with_capacity(buffer_capacity(text.len()));
+    out.push_str(text);
+    out
+}
+
 /// `text` as a buffer: line ends normalised (see [`normalize_line_endings`]),
 /// with the room [`buffer_capacity`] gives. Text without a `'\r'` is kept
 /// as it is, not copied.

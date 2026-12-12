@@ -126,3 +126,14 @@ fn the_baseline_is_the_buffer_after_any_run_of_edits() {
         }
     }
 }
+
+#[test]
+fn a_buffer_made_with_headroom_has_room_for_edits() {
+    let text = large(1 << 20);
+    let buf = crate::text_with_headroom(&text);
+    assert_eq!(buf, text);
+    assert!(buf.capacity() >= text.len() + text.len() / 8);
+    let mut own = text.clone();
+    crate::reserve_text_headroom(&mut own);
+    assert!(own.capacity() >= text.len() + text.len() / 8);
+}

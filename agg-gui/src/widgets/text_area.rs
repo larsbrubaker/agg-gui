@@ -638,7 +638,7 @@ impl TextArea {
 pub use history::TextAreaHistory;
 pub use scroll::TextAreaScrollInfo;
 pub use stateful_highlight::{HighlightSpan, StatefulHighlighter};
-pub use undo::{normalize_line_endings, reserve_text_headroom};
+pub use undo::{normalize_line_endings, reserve_text_headroom, text_with_headroom};
 pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS};
 
 mod band;

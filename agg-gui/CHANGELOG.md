@@ -14,6 +14,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   keeps past its text for edits (an eighth of its length, at most 16 MB), so the first insert into
   a large file does not double it. Text set through the area (`with_text`, `set_text`,
   `set_text_as_undo_baseline`) and the undo history's copy of it get that room already.
+  `text_with_headroom(&str)` makes such a buffer as a copy of a text an app keeps (one copy, no
+  reallocation).
 
 - `Widget::text_input_revision()` (default `None`) and `TextRevision`: a cheap stand-in for a text
   widget's committed text, the shared `TextEditState` and its content epoch. `App` remembers the
