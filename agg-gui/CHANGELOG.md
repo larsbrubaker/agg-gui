@@ -174,6 +174,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- `TextArea::measure_min_height` (the height an ancestor `Window`'s tight fit asks for) no longer
+  wraps a text of more than 64 KB whole: it counts the rows the area already wrapped at that width
+  for that text, and otherwise counts each line as the lazy wrap takes it (wrapped where that
+  shapes nothing, estimated elsewhere). Shorter texts are counted exactly, as before.
+
 - `TextArea` wraps only what is seen. Opening a text, a new width or font, and a paste of more than
   64 KB wrap a line now only when that is cheap and exact (it surely fits, or the font's
   one-advance fast path measures it: ASCII in a monospaced code font); every other line, which

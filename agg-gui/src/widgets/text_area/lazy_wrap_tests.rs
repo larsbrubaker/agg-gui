@@ -354,3 +354,47 @@ fn navigation_lands_where_it_lands_over_a_whole_wrap() {
         assert_view_numbered_right(&lazy, "scroll to a line");
     }
 }
+
+// ---- the height measured for a tight fit ---------------------------------------------
+
+/// A large text (past the size measured exactly) of distinct lines a
+/// proportional font would shape to wrap.
+fn large_misjudged() -> String {
+    let text = misjudged(6000);
+    assert!(text.len() > super::widget_impl::EXACT_MEASURE_LIMIT);
+    text
+}
+
+#[test]
+fn a_large_text_measures_its_height_without_shaping_it() {
+    let ta = area(ui_font(), large_misjudged());
+    let before = crate::text::shaping_count();
+    let height = ta.measure_min_height(W);
+    // The one shaping allowed is the estimate's sample of the font.
+    assert!(
+        crate::text::shaping_count() - before <= 1,
+        "measuring shaped {} pieces of the text",
+        crate::text::shaping_count() - before
+    );
+    assert!(height > 6000.0 * ta.line_advance(), "every line has a row");
+}
+
+#[test]
+fn a_large_text_wrapped_at_the_width_measures_its_rows() {
+    let mut ta = area(ui_font(), large_misjudged());
+    frame(&mut ta);
+    let before = crate::text::shaping_count();
+    let height = ta.measure_min_height(W);
+    assert_eq!(crate::text::shaping_count(), before);
+    let rows = ta.row_count() as f64;
+    assert!((height - (rows * ta.line_advance() + ta.padding * 2.0)).abs() < 1e-9);
+}
+
+#[test]
+fn a_small_text_measures_its_height_exactly() {
+    let text = misjudged(40);
+    let ta = area(ui_font(), text.clone());
+    let exact = super::wrap::count_rows(&ta.font, &text, 14.0, W - ta.padding * 2.0);
+    let height = ta.measure_min_height(W);
+    assert!((height - (exact as f64 * ta.line_advance() + ta.padding * 2.0)).abs() < 1e-9);
+}

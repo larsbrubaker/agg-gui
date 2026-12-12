@@ -37,12 +37,15 @@
 //! shows there once it is scrolled to), so scrolling to a line's first row,
 //! Ctrl+End, PageDown and Go to Line land on the right line; the lines in
 //! view, and so their rows and the gutter's numbers for them, are exact.
+//!
+//! The height a large text needs for a tight fit is counted the same way
+//! ([`estimate_rows`]), so measuring it shapes nothing either.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use super::band::PendingRepaint;
-use super::line_tree::LineRows;
+use super::line_tree::{LineEntry, LineRows};
 use super::wrap::{line_rows, wrap_paragraph};
 use super::wrap_cache::WrapCache;
 use super::TextArea;
@@ -90,6 +93,23 @@ pub(super) fn wrap_lazily(
         return line_rows(para, rows);
     }
     Some(LineRows::estimate(estimator.rows(para, max_width, shaper)))
+}
+
+/// How many rows `text` wraps into at `max_width`, each line taken as
+/// [`wrap_lazily`] takes it: counted for real where that costs no shaping,
+/// estimated elsewhere. The height a large text needs, measured without
+/// shaping it (`TextArea::measure_min_height`, `widget_impl.rs`).
+pub(super) fn estimate_rows(font: &Arc<Font>, text: &str, font_size: f64, max_width: f64) -> usize {
+    let mut scratch = PenRun::default();
+    let mut estimator = Estimator::default();
+    with_pen_shaper(font, font_size, |shaper| {
+        text.split('\n')
+            .map(|para| {
+                let rows = wrap_lazily(para, max_width, shaper, &mut scratch, &mut estimator);
+                LineEntry::new(para.len(), rows).row_count()
+            })
+            .sum()
+    })
 }
 
 /// What [`WrapCache::resolve_lines`] did.

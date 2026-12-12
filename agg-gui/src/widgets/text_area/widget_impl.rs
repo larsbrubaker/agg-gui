@@ -7,6 +7,11 @@ use super::*;
 
 pub(crate) use super::geometry::caret_visible_segment;
 
+/// The most bytes of text [`Widget::measure_min_height`] wraps whole to
+/// count its rows exactly; a longer text is counted from the rows the area
+/// keeps, or estimated where counting would shape (see that method).
+pub(super) const EXACT_MEASURE_LIMIT: usize = 64 * 1024;
+
 impl Widget for TextArea {
     crate::widgets::widget_as_any!();
     fn type_name(&self) -> &'static str {
@@ -172,14 +177,26 @@ impl Widget for TextArea {
         //
         // The same wrap `layout` makes (`wrap.rs`), counted rather than
         // kept: it doesn't mutate any cache.  Always at least one line so
-        // the cursor has somewhere to sit.
+        // the cursor has somewhere to sit.  A text past
+        // [`EXACT_MEASURE_LIMIT`] is not wrapped whole for this: the rows
+        // the area already wrapped at this width for this text are counted
+        // as they are (estimates included), and otherwise its lines are
+        // counted as the lazy wrap takes them (`lazy_wrap.rs`), shaping
+        // nothing.
         let inner_w = (available_w - self.padding * 2.0).max(1.0);
-        let lines = wrap::count_rows(
-            &self.font,
-            &self.edit.borrow().text,
-            self.font_size,
-            inner_w,
-        );
+        let st = self.edit.borrow();
+        let lines = if st.text.len() <= EXACT_MEASURE_LIMIT {
+            wrap::count_rows(&self.font, &st.text, self.font_size, inner_w)
+        } else if self.word_wrap
+            && self.cached_epoch == st.epoch
+            && (self.wrapped_width - inner_w).abs() < 0.5
+            && self.row_count() > 0
+        {
+            self.row_count()
+        } else {
+            lazy_wrap::estimate_rows(&self.font, &st.text, self.font_size, inner_w)
+        };
+        drop(st);
         let line_h = self.line_advance();
         (lines.max(1) as f64) * line_h + self.padding * 2.0
     }
