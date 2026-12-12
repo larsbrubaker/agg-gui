@@ -15,6 +15,7 @@
 use super::row_x::{boundary_pen, with_short_run};
 use super::*;
 use crate::color::Color;
+use crate::text::{TextDirection, TextShapeHints};
 
 /// Split a highlighted line into gap-free, non-overlapping colour segments
 /// covering `[0, text.len())` exactly once.
@@ -78,8 +79,13 @@ impl TextArea {
     /// boundary keeps its place. The line is shaped once, under its own
     /// script and direction ([`TextShapeHints::of_text`](crate::text::TextShapeHints::of_text)),
     /// and kept (`row_x.rs`), so a paint does not shape it again; every
-    /// segment is drawn with those hints, so one that starts in another
-    /// script than the line is shaped as the whole line shapes it.
+    /// segment of a left-to-right line is drawn with those hints, so one
+    /// that starts in another script than the line is shaped as the whole
+    /// line shapes it. A right-to-left line's segments are each shaped on
+    /// their own until there is a bidi pass, so a Latin or digit run in it
+    /// reads left to right rather than mirrored; they start at the line's
+    /// pens all the same, which for that line are the advance of the text
+    /// before them, where the caret and a click put that byte.
     ///
     /// Segments wholly left of `visible_x` are not drawn, and the walk stops
     /// at the first segment past its right edge. A font size of slack on
@@ -101,6 +107,16 @@ impl TextArea {
         let segments = segment_highlight(text, spans, base_color);
         with_short_run(&self.font, self.font_size, text, |row| {
             let pen = |b: usize| x0 + boundary_pen(text, &row.run, b);
+            // There is no bidi pass yet: a right-to-left line's segments are
+            // each shaped as they are on their own, so its Latin and digit
+            // runs read left to right instead of mirrored under the line's
+            // direction. They still start at the line's pens, as the caret
+            // and a click place their first bytes.
+            let hints = if row.hints.direction == Some(TextDirection::RightToLeft) {
+                TextShapeHints::default()
+            } else {
+                row.hints
+            };
             for &(s, e, color) in &segments {
                 if pen(e) < left {
                     continue;
@@ -110,7 +126,7 @@ impl TextArea {
                     break;
                 }
                 ctx.set_fill_color(color);
-                ctx.fill_text_with(&text[s..e], at, baseline_y, &row.hints);
+                ctx.fill_text_with(&text[s..e], at, baseline_y, &hints);
             }
         });
     }

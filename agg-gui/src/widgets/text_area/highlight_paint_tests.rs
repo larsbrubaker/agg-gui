@@ -139,6 +139,59 @@ fn script_font_segments_take_the_lines_script() {
     assert_segments_at_row_pens(pacifico, 16.0, text);
 }
 
+/// A highlighted line led by right-to-left text. Until there is a bidi pass,
+/// its Latin and digit segments are drawn left to right, each shaped as it
+/// is on its own rather than mirrored under the line's right-to-left hints
+/// ("name" drawn as "eman", "42" as "24"), and every segment starts at the
+/// x the caret and a click use for its first byte on that line.
+#[test]
+fn latin_and_digit_segments_of_a_right_to_left_line_read_left_to_right() {
+    let font = Arc::new(crate::fonts::standard_ui_font());
+    let size = 15.0;
+    let text = "\u{5E9}\u{5DC}\u{5D5}\u{5DD} name 42 \u{5E2}\u{5D5}\u{5DC}\u{5DD} AV 7";
+    let ta = TextArea::new(Arc::clone(&font)).with_font_size(size);
+    let mut rec = PaintRecorder::new();
+    let (x0, spans) = (7.25, spans_of(text));
+    let all = (f64::NEG_INFINITY, f64::INFINITY);
+    ta.paint_highlighted_line(&mut rec, text, &spans, x0, 20.0, BASE, all);
+    let ids = |t: &str, h: &TextShapeHints| -> Vec<u16> {
+        crate::text::shape_glyphs_with(&font, t, size, h)
+            .iter()
+            .map(|g| g.glyph_id)
+            .collect()
+    };
+    let rtl = TextShapeHints::of_text(text);
+    assert_ne!(
+        ids("name", &rtl),
+        ids("name", &TextShapeHints::default()),
+        "setup: the line's hints mirror Latin"
+    );
+    let mut checked = 0;
+    for (drawn, hints) in &rec.text_hints {
+        if drawn.is_ascii() && drawn.chars().any(|c| c.is_ascii_alphanumeric()) {
+            let alone = ids(drawn, &TextShapeHints::default());
+            assert_eq!(ids(drawn, hints), alone, "{drawn:?} drawn mirrored");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4, "name, 42, AV and 7 are drawn");
+    let line = super::wrap::WrappedLine {
+        start: 0,
+        end: text.len(),
+        text: text.to_owned(),
+        hard_break: false,
+        pens: Default::default(),
+    };
+    let segments = super::highlight::segment_highlight(text, &spans, BASE);
+    assert_eq!(rec.texts.len(), segments.len(), "every segment is drawn");
+    for ((drawn, x, _), (s, _, _)) in rec.texts.iter().zip(&segments) {
+        let caret = x0 + ta.row_caret_x(&line.as_row(), &text[..*s]);
+        assert!((x - caret).abs() < 1e-6, "{drawn:?} at {x}, caret {caret}");
+        let click = ta.row_nearest_boundary(&line.as_row(), caret - x0);
+        assert_eq!(click, *s, "a click at {drawn:?}'s start");
+    }
+}
+
 /// A highlighted line is shaped once for its pens, and painting it again
 /// shapes it no more.
 #[test]
