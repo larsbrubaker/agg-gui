@@ -172,3 +172,65 @@ fn the_cut_of_a_long_row_reaches_past_the_view() {
     assert!(start + 64 <= first_in_view, "{start} vs {first_in_view}");
     assert!(end >= last_in_view + 64, "{end} vs {last_in_view}");
 }
+
+/// Checkpoints made along a row, then text set whose characters fall
+/// elsewhere (here the last checkpoint still fits, a middle one does not):
+/// a click, a vertical move and a paint before the next layout must not
+/// slice the text off a character boundary.
+#[test]
+fn checkpoints_off_the_new_texts_boundaries_are_dropped_before_use() {
+    let text = format!("a{}{}", "é".repeat(3000), "b".repeat(6000));
+    let mut ta = TextArea::new(cascadia())
+        .with_font_size(14.0)
+        .with_word_wrap(false)
+        .with_text(&text);
+    ta.layout(SIZE);
+    ta.on_event(&Event::FocusGained);
+    // The caret at the end measures the row to its end: checkpoints all
+    // along it, the middle ones on the odd bytes of the é run.
+    let end = text.len();
+    ta.set_anchor_and_caret(end, end);
+    ta.ensure_cursor_visible();
+    ta.layout(SIZE);
+    let mut rec = PaintRecorder::new();
+    ta.paint(&mut rec);
+    let new = format!("{}{}", "é".repeat(3000), "b".repeat(6001));
+    assert_eq!(new.len(), text.len());
+    ta.set_text_as_undo_baseline(&new, 0);
+    // No layout: the rows and their checkpoints are the old text's. The
+    // view inside the é run, past the first checkpoint after the start.
+    ta.h_offset = 15_000.0;
+    let y = ta.line_baseline_y(0);
+    for x in [20.0, 150.0, 390.0] {
+        let at = ta.byte_offset_at(Point::new(x, y));
+        assert!(new.is_char_boundary(at.min(new.len())));
+    }
+    ta.on_event(&Event::KeyDown {
+        key: Key::ArrowDown,
+        modifiers: Modifiers::default(),
+    });
+    ta.on_event(&Event::KeyDown {
+        key: Key::ArrowUp,
+        modifiers: Modifiers::default(),
+    });
+    let mut rec = PaintRecorder::new();
+    ta.paint(&mut rec);
+}
+
+/// Hangul is shaped by rustybuzz's Hangul shaper, which turns `calt` off: a
+/// window or cut of a long row starting in a Korean comment would draw `->`
+/// without the ligature the whole row draws (Cascadia Code ligates it under
+/// every other script). Text holding Hangul is measured and painted whole.
+#[test]
+fn hangul_is_not_shaped_by_windows() {
+    use super::row_pens::shapes_by_window;
+    for text in [
+        "// 주석 -> 값",
+        "\u{3131}->",
+        "\u{FFA1}->",
+        "\u{1100}->",
+        "a->b",
+    ] {
+        assert_eq!(shapes_by_window(text), text == "a->b", "{text:?}");
+    }
+}

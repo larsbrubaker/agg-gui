@@ -215,7 +215,8 @@ impl WrapCache {
                 // every line is wrapped again.
                 Some(Some(span)) if rewrap_all => {
                     let old = index.line_count();
-                    let splice = index.apply_span(text, span, &mut |_, _, _| None);
+                    let splice =
+                        index.apply_span(text, span, &mut |_, _, _| None, &mut |_, _, _| None);
                     index.rewrap_all(text, &mut wrap);
                     let splice = splice.unwrap_or(LineSplice {
                         first: 0,
@@ -322,16 +323,27 @@ fn splice_edit(
     let splice = {
         let mut old_line = old_line;
         let old_ranges = &mut old_ranges;
+        // The edit's wrap and a rebuild's (when the span does not describe
+        // the text) share the shaper, one call at a time.
+        let tools = RefCell::new((&mut *shaper, &mut *scratch));
         let mut wrap = |start: usize, para: &str, _: bool| -> Option<Box<LineRows>> {
+            let mut tools = tools.borrow_mut();
+            let (shaper, scratch) = &mut *tools;
             // The old rows are those of the line starting at `lo`, the one
             // line the edit left.
             let Some(old) = old_line.take_if(|_| start == lo) else {
                 return wrap_line(para, max_width, shaper, scratch);
             };
+            // Whether the line shapes by windows: known for its old text,
+            // the new text only adds what the edit put in.
+            let by_window = match old.1 {
+                Some(known) => known && para.get(rel.0..rel.2).is_some_and(shapes_by_window),
+                None => shapes_by_window(para),
+            };
             let resumable = max_width.is_finite()
                 && para.len() >= LONG_PARAGRAPH
                 && old.0.len() >= 2
-                && shapes_by_window(para);
+                && by_window;
             if resumable {
                 let edited = EditedParagraph { para, edit: rel };
                 let r = rewrap_from_edit(&edited, max_width, shaper, scratch, &old.0);
@@ -352,7 +364,10 @@ fn splice_edit(
                     row.end = (row.end as isize + delta) as usize;
                 }
                 rows.splice(r.first..r.old_end, r.rows);
-                return line_rows(para, rows);
+                return line_rows(para, rows).map(|mut rows| {
+                    rows.1 = Some(by_window);
+                    rows
+                });
             }
             old_ranges.extend(old.0.iter().map(|row| (lo + row.start, lo + row.end)));
             let mut rows = Vec::new();
@@ -369,9 +384,19 @@ fn splice_edit(
                     }
                 }
             }
-            line_rows(para, rows)
+            line_rows(para, rows).map(|mut rows| {
+                rows.1 = Some(by_window);
+                rows
+            })
         };
-        index.apply_span(text, span, &mut wrap)
+        // A rebuild wraps every line plainly: no line of it is the edited
+        // one, whatever it starts at.
+        let mut rebuild = |_: usize, para: &str, _: bool| -> Option<Box<LineRows>> {
+            let mut tools = tools.borrow_mut();
+            let (shaper, scratch) = &mut *tools;
+            wrap_line(para, max_width, shaper, scratch)
+        };
+        index.apply_span(text, span, &mut wrap, &mut rebuild)
     };
     let Some(splice) = splice else {
         // The span did not describe the text: the index was built afresh,

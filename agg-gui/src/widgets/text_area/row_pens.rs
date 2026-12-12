@@ -85,13 +85,39 @@ pub(super) struct RowPens {
 /// way) is shaped right to left and drawn reversed where the whole is shaped
 /// left to right, and a script whose shaping reorders, joins or stacks
 /// characters (the Indic scripts, Thai, Tibetan, Myanmar, Khmer, Mongolian,
-/// Hangul jamo and their kin) takes other forms under another script's
-/// shaper. Text holding any such character, or a directional formatting
+/// Hangul and their kin) takes other forms under another script's shaper.
+/// Text holding any such character, or a directional formatting
 /// character, is measured and painted whole, as all text was before the
 /// checkpoints; the rest (Latin, Greek, Cyrillic, CJK, symbols, emoji) is
 /// left to right under one shaper whatever its script, and shapes locally.
+///
+/// One difference remains: a window with no letter is shaped under the
+/// font's default language system, and one starting in Greek, Cyrillic or
+/// CJK under that script's, where the whole row is shaped under the script
+/// of its first letter. A font whose features differ between those systems
+/// would draw a window unlike the row; Cascadia Code registers the same ones
+/// under each (its `->` ligature forms under `DFLT`, `latn`, `grek`, `cyrl`,
+/// `hani` and `kana` alike, and only the Hangul shaper, excluded above, turns
+/// it off). Setting the row's script on every window and drawn cut would
+/// close it; the cut is drawn through `DrawCtx::fill_text`, which takes no
+/// script.
 pub(super) fn shapes_by_window(text: &str) -> bool {
+    #[cfg(test)]
+    WINDOW_CHECKED.with(|c| c.set(c.get() + text.len() as u64));
     text.is_ascii() || !text.chars().any(shapes_in_context)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bytes [`shapes_by_window`] read on this thread (tests: a keystroke in
+    /// a long line reads what it inserted, not the line).
+    static WINDOW_CHECKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Bytes [`shapes_by_window`] read on this thread (tests only).
+#[cfg(test)]
+pub(super) fn window_checked_bytes() -> u64 {
+    WINDOW_CHECKED.with(std::cell::Cell::get)
 }
 
 /// A right-to-left or complex-script character, or a directional
@@ -103,8 +129,11 @@ fn shapes_in_context(c: char) -> bool {
         0x0590..=0x08FF
         // Devanagari through Sinhala; Thai, Lao, Tibetan; Myanmar.
         | 0x0900..=0x0DFF | 0x0E00..=0x0FFF | 0x1000..=0x109F
-        // Hangul jamo.
-        | 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF
+        // Hangul: jamo, compatibility jamo, syllables, halfwidth forms
+        // (rustybuzz's Hangul shaper turns `calt` off, so a window starting
+        // in Korean loses the ligatures the whole row draws).
+        | 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7AF
+        | 0xD7B0..=0xD7FF | 0xFFA0..=0xFFDC
         // Tagalog through Mongolian, Limbu through Ol Chiki, Vedic.
         | 0x1700..=0x18AF | 0x1900..=0x1AFF | 0x1B00..=0x1C7F | 0x1CD0..=0x1CFF
         // Directional marks, embeddings, overrides and isolates.
@@ -221,16 +250,16 @@ impl RowPens {
     /// (which leaves that whitespace out) below marks made before it, and a
     /// caller may ask with a row the text has moved past since the last
     /// layout; the marks that remain are made again as asked.
+    ///
+    /// Every mark is checked, not the last alone: text set over a row whose
+    /// characters fall elsewhere can leave a middle mark inside a character
+    /// while the last one still lands on a boundary.
     fn fit(&mut self, text: &str) {
         let fits = |m: &Mark| {
             m.byte <= text.len() && text.is_char_boundary(m.byte) && text.is_char_boundary(m.window)
         };
-        if self.marks.last().is_some_and(|m| !fits(m)) {
-            let keep = self.marks.partition_point(|m| m.byte <= text.len());
-            self.marks.truncate(keep);
-            if let Some(bad) = self.marks.iter().position(|m| !fits(m)) {
-                self.marks.truncate(bad);
-            }
+        if let Some(bad) = self.marks.iter().position(|m| !fits(m)) {
+            self.marks.truncate(bad);
             self.width = None;
         }
     }
@@ -320,7 +349,7 @@ impl RowPens {
         let mut best = mark.byte;
         let mut best_d = (mark.char_sum - x).abs();
         let mut acc = mark.char_sum;
-        for (i, ch) in text[mark.byte..].char_indices() {
+        for (i, ch) in text.get(mark.byte..).unwrap_or("").char_indices() {
             acc += chars.of(ch, shaper);
             let d = (acc - x).abs();
             if d < best_d {
@@ -335,7 +364,7 @@ impl RowPens {
         // zero-width characters) comes first, as the walk from the start
         // keeps it.
         if best == mark.byte {
-            for (i, ch) in text[..mark.byte].char_indices().rev() {
+            for (i, ch) in text.get(..mark.byte).unwrap_or("").char_indices().rev() {
                 if chars.of(ch, shaper) != 0.0 {
                     break;
                 }
@@ -353,7 +382,7 @@ impl RowPens {
         let mark = self.marks[k];
         let next = self.marks.get(k + 1).map_or(text.len(), |m| m.byte);
         let end = ceil_char_boundary(text, next + SHAPE_CONTEXT);
-        shaper.pen_positions(&text[mark.window..end], run);
+        shaper.pen_positions(text.get(mark.window..end).unwrap_or(""), run);
         mark.window
     }
 

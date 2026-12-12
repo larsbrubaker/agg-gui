@@ -90,7 +90,9 @@ fn the_index_follows_random_edits_as_a_fresh_index_reads() {
                 edit.at + edit.inserted.len(),
             );
             assert!(
-                index.apply_span(&text, span, &mut |_, _, _| None).is_some(),
+                index
+                    .apply_span(&text, span, &mut |_, _, _| None, &mut |_, _, _| None)
+                    .is_some(),
                 "step {step}: the span describes the text"
             );
         }
@@ -106,7 +108,7 @@ fn a_span_that_does_not_fit_rebuilds_the_index() {
     index.reset("one\ntwo");
     let text = "one\ntwo\nthree";
     assert!(index
-        .apply_span(text, (0, 1, 1), &mut |_, _, _| None)
+        .apply_span(text, (0, 1, 1), &mut |_, _, _| None, &mut |_, _, _| None)
         .is_none());
     assert_index_is(&index, text, "rebuilt");
 }

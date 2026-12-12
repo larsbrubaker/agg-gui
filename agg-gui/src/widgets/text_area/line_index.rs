@@ -213,13 +213,16 @@ impl LineIndex {
     /// the new text's lines there, each wrapped by `wrap` (given where the
     /// line starts, its text without the `'\n'`, and whether a `'\n'` ends
     /// it; `None` is one plain row). Returns which lines changed, or `None`
-    /// when the span does not describe `text` (the index is then built from
-    /// it afresh).
+    /// when the span does not describe `text`: the index is then built from
+    /// it afresh, each line wrapped by `rebuild` (`wrap` may be made for the
+    /// edit alone, such as the word wrap's, which holds the edited line's
+    /// old rows, and must not see the lines of a rebuild).
     pub(super) fn apply_span(
         &mut self,
         text: &str,
         span: (usize, usize, usize),
         wrap: &mut WrapLine<'_>,
+        rebuild: &mut WrapLine<'_>,
     ) -> Option<LineSplice> {
         let (a, old_end, new_end) = span;
         let old_len = self.text_len();
@@ -229,7 +232,7 @@ impl LineIndex {
             && a <= new_end
             && (old_len + new_end).checked_sub(old_end) == Some(text.len());
         if !fits {
-            self.reset_with(text, wrap);
+            self.reset_with(text, rebuild);
             return None;
         }
         self.epoch = None;
@@ -242,7 +245,7 @@ impl LineIndex {
             .map_or(old_len, |at| at.start + self.tree.entry(at).len);
         let new_hi = old_hi + new_end - old_end;
         let Some(changed) = text.get(lo..new_hi) else {
-            self.reset_with(text, wrap);
+            self.reset_with(text, rebuild);
             return None;
         };
         // The touched lines run to the text's end when the last of them is
@@ -256,7 +259,7 @@ impl LineIndex {
         if !fits {
             // The span does not end the touched lines where they end: it
             // does not describe this text.
-            self.reset_with(text, wrap);
+            self.reset_with(text, rebuild);
             return None;
         }
         let entries: Vec<LineEntry> = lines_of(changed, lo, at_end, wrap).collect();

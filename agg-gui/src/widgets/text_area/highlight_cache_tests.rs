@@ -88,7 +88,7 @@ fn apply(index: &mut LineIndex, old: &str, new: &str) -> Option<LineSplice> {
         edit.at + edit.removed.len(),
         edit.at + edit.inserted.len(),
     );
-    index.apply_span(new, span, &mut |_, _, _| None)
+    index.apply_span(new, span, &mut |_, _, _| None, &mut |_, _, _| None)
 }
 
 /// A cache with the line index it follows and the text indexed, as the

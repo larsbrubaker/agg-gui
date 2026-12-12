@@ -336,6 +336,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- `TextArea`: text set over a long unwrapped row whose characters fall elsewhere (a middle pen
+  checkpoint inside a character while the last one is not) no longer panics in a click, a vertical
+  caret move or a paint before the next layout; every checkpoint is checked against the text.
+- `TextArea`: writes into the shared buffer from outside the area that the history has not recorded
+  yet (Notewell's rendered Markdown view writing back) no longer re-index, re-wrap and re-highlight
+  the whole text from the second one on: each is journaled from the one before, so the wrap
+  re-wraps the lines it touched.
+- `TextArea`: an edit journal entry the new text does not bear out rebuilds the line index with a
+  plain wrap of every line, instead of handing the edited line's old rows to whatever line starts
+  where it did (wrong rows, or a panic re-wrapping a long line from them).
+- `TextArea`: a long row holding Hangul is measured and painted whole, like other scripts whose
+  shaper differs: rustybuzz's Hangul shaper turns `calt` off, so a window starting in a Korean
+  comment drew `->` without the ligature the whole row draws.
+- `TextArea`: a keystroke inside a long wrapped line no longer reads the whole line to decide
+  whether it may be re-wrapped from the edit; the answer is kept with the line.
+
 - A highlighted `TextArea` line paints in time proportional to its length and draws only the
   colour runs in view. Each run's position was measured from the start of the line, so a long
   unwrapped line took seconds (2 KB) or never painted (minified JSON); the paint now walks the

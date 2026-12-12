@@ -42,6 +42,55 @@ pub(super) fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
     n
 }
 
+/// [`diff`] of a text made of `old`'s parts, in order, against `new`, as
+/// `(at, removed bytes, inserted bytes)`, without putting the parts
+/// together. `None` when the texts are the same.
+pub(super) fn diff_parts(old: &[&str], new: &str) -> Option<(usize, usize, usize)> {
+    let nb = new.as_bytes();
+    let (ol, nl) = (old.iter().map(|p| p.len()).sum::<usize>(), nb.len());
+    let mut p = 0;
+    for part in old {
+        let b = part.as_bytes();
+        let n = common_prefix(b, nb.get(p..).unwrap_or(&[]));
+        p += n;
+        if n < b.len() {
+            break;
+        }
+    }
+    if p == ol && p == nl {
+        return None;
+    }
+    let max = ol.min(nl) - p;
+    let mut s = 0;
+    for part in old.iter().rev() {
+        let b = part.as_bytes();
+        let rest = nb.get(..nl - s).unwrap_or(&[]);
+        let n = common_suffix(b, rest, (max - s).min(b.len()));
+        s += n;
+        if n < b.len() || s == max {
+            break;
+        }
+    }
+    // The old text's byte at `i`, for its char boundaries.
+    let old_byte = |mut i: usize| {
+        for part in old {
+            match part.as_bytes().get(i) {
+                Some(&b) => return Some(b),
+                None => i -= part.len(),
+            }
+        }
+        None
+    };
+    let old_boundary = |i: usize| old_byte(i).is_none_or(|b| b & 0xC0 != 0x80);
+    while !(old_boundary(p) && new.is_char_boundary(p)) {
+        p -= 1;
+    }
+    while !(old_boundary(ol - s) && new.is_char_boundary(nl - s)) {
+        s -= 1;
+    }
+    Some((p, ol - s - p, nl - s - p))
+}
+
 /// One replacement: at byte `at`, `removed` was taken out and `inserted` put
 /// in its place. Both ends are char boundaries of the texts before and after.
 #[derive(Clone, Debug, PartialEq, Eq)]

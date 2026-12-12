@@ -770,3 +770,5 @@ mod undo_tests;
 mod word_wrap_tests;
 #[cfg(test)]
 mod wrap_harness;
+#[cfg(test)]
+mod wrap_review_tests;

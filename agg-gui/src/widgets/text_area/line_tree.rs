@@ -72,9 +72,13 @@ pub(super) struct Row {
     pub(super) pens: PensSlot,
 }
 
-/// The rows of a line that is not one plain row (see the module header).
+/// The rows of a line that is not one plain row (see the module header),
+/// and whether the line's text shapes the same a window at a time
+/// ([`shapes_by_window`](super::row_pens::shapes_by_window)), once known:
+/// the word wrap asks it of an edited long line on every keystroke
+/// (`wrap_cache.rs`), and the whole line need not be read each time.
 #[derive(Clone, Debug, Default)]
-pub(super) struct LineRows(pub(super) Vec<Row>);
+pub(super) struct LineRows(pub(super) Vec<Row>, pub(super) Option<bool>);
 
 /// One source line (see the module header).
 #[derive(Clone, Debug, Default)]

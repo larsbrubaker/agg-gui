@@ -68,6 +68,32 @@ impl TestWrap {
         self.cache.update(font, &source, font_size, max_width)
     }
 
+    /// Wrap `text`, told it was reached from the text of the last update by
+    /// `spans` applied in order (`removed` the text a lone span took out),
+    /// true or not: a journal entry the text does not bear out must still
+    /// leave the rows a whole wrap makes.
+    pub(super) fn update_by_spans(
+        &mut self,
+        font: &Arc<Font>,
+        text: &str,
+        spans: Vec<(usize, usize, usize)>,
+        removed: Option<&str>,
+        size_and_width: (f64, f64),
+    ) -> (WrapUpdate, Option<LineSplice>) {
+        self.text.replace(text.to_string());
+        self.journal
+            .push(self.epoch, self.epoch + 1, spans, removed);
+        self.epoch += 1;
+        let source = WrapSource {
+            text,
+            buffer: 1,
+            epoch: self.epoch,
+            journal: Some(&self.journal),
+        };
+        self.cache
+            .update(font, &source, size_and_width.0, size_and_width.1)
+    }
+
     /// The rows as owned values.
     pub(super) fn rows(&self) -> Vec<WrappedLine> {
         let text = self.text.borrow();

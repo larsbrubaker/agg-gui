@@ -23,7 +23,7 @@
 //! breaks there.
 
 use super::edit_journal::{EditJournal, Span};
-use super::text_edit::{diff, Edit};
+use super::text_edit::{diff, diff_parts, Edit};
 use crate::widgets::text_field_core::TextEditState;
 
 /// The widest the window of changed bytes grows before the baseline takes a
@@ -50,6 +50,12 @@ pub(super) struct Baseline {
     pub(super) epoch: u64,
     /// The edits the baseline moved along, by epoch (see the module header).
     pub(super) journal: EditJournal,
+    /// The last outside change journaled: its epoch and the edit that turns
+    /// the baseline's text into its text (`None`: the same text). The next
+    /// outside change is journaled from that epoch, so a reader that
+    /// followed the first follows the second (see
+    /// [`journal_outside_change`](Self::journal_outside_change)).
+    outside: Option<(u64, Option<Edit>)>,
 }
 
 impl Baseline {
@@ -62,6 +68,7 @@ impl Baseline {
             anchor: st.anchor,
             epoch: st.epoch,
             journal: EditJournal::default(),
+            outside: None,
         }
     }
 
@@ -71,6 +78,7 @@ impl Baseline {
         self.base.clear();
         self.base.push_str(&st.text);
         self.window = None;
+        self.outside = None;
         self.set_caret_and_epoch(st);
     }
 
@@ -100,6 +108,7 @@ impl Baseline {
         let edits: Vec<Span> = edits.into_iter().collect();
         self.journal
             .push(self.epoch, st.epoch, edits.clone(), removed);
+        self.outside = None;
         self.epoch = st.epoch;
         // (lo, hi in the copy, length in the text now) of the window.
         let mut span = self.window.as_ref().map(|w| (w.lo, w.hi, w.text.len()));
@@ -159,6 +168,13 @@ impl Baseline {
     /// baseline does not move: the history records the change as it would
     /// have. Nothing is done when the journal already leads from the
     /// baseline to `st`.
+    ///
+    /// A second outside change before the history records the first is
+    /// journaled from the first's epoch, not the baseline's: a reader that
+    /// followed the first (the word wrap, at the first's epoch) can follow
+    /// the second only from there. Its span is found by comparing the text
+    /// with the first change's, the baseline's text with the first's edit
+    /// put in, without putting that text together.
     pub(super) fn journal_outside_change(&mut self, st: &TextEditState) {
         if st.epoch == self.epoch || self.journal.chain(self.epoch, st.epoch).is_some() {
             return;
@@ -167,15 +183,27 @@ impl Baseline {
             None => diff(&self.base, &st.text),
             Some(_) => diff(&self.text(), &st.text),
         };
-        match edit {
-            Some(e) => self.journal.push(
-                self.epoch,
-                st.epoch,
-                vec![(e.at, e.removed.len(), e.inserted.len())],
-                Some(&e.removed),
-            ),
-            None => self.journal.push(self.epoch, st.epoch, Vec::new(), None),
+        match self.outside.take() {
+            Some((from, before)) if from != st.epoch => {
+                let parts = self.parts();
+                let parts = match &before {
+                    Some(e) => splice_parts(&parts, e),
+                    None => parts.to_vec(),
+                };
+                let spans: Vec<Span> = diff_parts(&parts, &st.text).into_iter().collect();
+                self.journal.push(from, st.epoch, spans, None);
+            }
+            _ => match &edit {
+                Some(e) => self.journal.push(
+                    self.epoch,
+                    st.epoch,
+                    vec![(e.at, e.removed.len(), e.inserted.len())],
+                    Some(&e.removed),
+                ),
+                None => self.journal.push(self.epoch, st.epoch, Vec::new(), None),
+            },
         }
+        self.outside = Some((st.epoch, edit));
     }
 
     /// The three parts the text is made of, in order.
@@ -217,4 +245,32 @@ impl Baseline {
         }
         true
     }
+}
+
+/// The parts of a text (`parts`, in order) with `edit` made in it, as parts.
+fn splice_parts<'a>(parts: &[&'a str], edit: &'a Edit) -> Vec<&'a str> {
+    let (from, to) = (edit.at, edit.at + edit.removed.len());
+    let mut out = Vec::with_capacity(parts.len() + 2);
+    let mut at = 0;
+    for &part in parts {
+        let end = at + part.len();
+        if at < from {
+            out.push(part.get(..from.min(end) - at).unwrap_or(""));
+        }
+        if end > to {
+            out.push(part.get(to.max(at) - at..).unwrap_or(""));
+        }
+        at = end;
+    }
+    // The inserted text goes after every piece that ends at or before `from`.
+    let before = out
+        .iter()
+        .scan(0usize, |n, p| {
+            *n += p.len();
+            Some(*n)
+        })
+        .take_while(|&n| n <= from)
+        .count();
+    out.insert(before, edit.inserted.as_str());
+    out
 }
