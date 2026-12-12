@@ -13,7 +13,34 @@
 
 use std::ops::Range;
 
-use super::highlight_cache::{common_prefix, common_suffix};
+/// Length of the common prefix of `a` and `b` in bytes, compared a block at a
+/// time so a large unchanged text costs a few `memcmp`s.
+pub(super) fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    const BLOCK: usize = 64;
+    let max = a.len().min(b.len());
+    let mut i = 0;
+    while i + BLOCK <= max && a[i..i + BLOCK] == b[i..i + BLOCK] {
+        i += BLOCK;
+    }
+    while i < max && a[i] == b[i] {
+        i += 1;
+    }
+    i
+}
+
+/// Length of the common suffix of `a` and `b`, at most `max` bytes.
+pub(super) fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
+    const BLOCK: usize = 64;
+    let (la, lb) = (a.len(), b.len());
+    let mut n = 0;
+    while n + BLOCK <= max && a[la - n - BLOCK..la - n] == b[lb - n - BLOCK..lb - n] {
+        n += BLOCK;
+    }
+    while n < max && a[la - n - 1] == b[lb - n - 1] {
+        n += 1;
+    }
+    n
+}
 
 /// One replacement: at byte `at`, `removed` was taken out and `inserted` put
 /// in its place. Both ends are char boundaries of the texts before and after.

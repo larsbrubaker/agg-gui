@@ -129,7 +129,7 @@ fn a_long_row_with_right_to_left_text_paints_as_the_whole_row_does() {
     }
     assert!(drew_hebrew, "the Hebrew is in view");
     // The caret in the Hebrew sits where measuring the whole prefix puts it.
-    let x0 = ta.line_x_start(&ta.cached_lines[0].clone());
+    let x0 = ta.line_x_start(&ta.cached_lines()[0].clone().as_row());
     let at = hebrew + 6;
     let want = x0 + measure_advance(&font, &text[..at], 14.0);
     assert!((ta.pos_for_cursor(at).x - want).abs() < 1e-6);
@@ -159,7 +159,7 @@ fn the_cut_of_a_long_row_reaches_past_the_view() {
     let (cut, x, _) = &rec.texts[0];
     let mut run = PenRun::default();
     with_pen_shaper(&font, 14.0, |s| s.pen_positions(&text, &mut run));
-    let x0 = ta.line_x_start(&ta.cached_lines[0].clone());
+    let x0 = ta.line_x_start(&ta.cached_lines()[0].clone().as_row());
     let start = (0..text.len())
         .find(|&b| (x0 + run.x[b] - x).abs() < 1e-6 && text[b..].starts_with(cut.as_str()))
         .expect("the cut is the row's");

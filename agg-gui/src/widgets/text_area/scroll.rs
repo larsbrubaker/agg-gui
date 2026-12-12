@@ -18,8 +18,9 @@
 //! wrap/overflow feedback loop; the thin dormant bar rarely occludes glyphs and
 //! grows only while hovered/dragged.
 
-use super::highlight_cache::LineSplice;
-use super::wrap_cache::RowSplice;
+use std::rc::Weak;
+
+use super::line_index::LineIndex;
 use super::*;
 use crate::geometry::Point;
 use crate::widgets::scroll_view::{
@@ -45,39 +46,58 @@ pub(crate) enum ScrollMove {
 ///
 /// The gutter's core problem is that the editor scrolls in *visual-row* pixel
 /// space while it numbers *source* lines; with soft-wrapping the two diverge, so
-/// a bare offset is not enough. `source_line_rows` bridges that: it maps each
-/// source line to the visual row its number should sit on.
+/// a bare offset is not enough. The row queries bridge that:
+/// [`first_row_of_line`](Self::first_row_of_line) is the visual row source
+/// line `i`'s number sits on, and [`line_of_row`](Self::line_of_row) the
+/// source line a row shows. They read the area's line index (`line_index.rs`)
+/// in logarithmic time, so a keystroke rewrites nothing here and a frame asks
+/// only about the lines it paints.
 #[derive(Clone, Debug, Default)]
 pub struct TextAreaScrollInfo {
     /// Vertical scroll offset in px from the top (0 = first row visible), the
     /// same value [`TextArea::scroll_offset`] reports. Refreshed on every offset
     /// change (wheel, drag, scroll-to-caret, relayout clamp).
     pub offset_px: f64,
-    /// For each source line (paragraph), the index of its first wrapped visual
-    /// row. `source_line_rows[i]` is where source line `i`'s number belongs;
-    /// continuation rows of a wrapped line fall between consecutive entries and
-    /// get no number. With no soft-wrapping this degenerates to `rows[i] == i`.
-    /// Refreshed only when the wrap cache rebuilds (not per scroll).
-    pub source_line_rows: Vec<usize>,
+    /// The line index of the area that last wrapped its text, which the row
+    /// queries read. Rows follow the area's text from its last layout.
+    rows: Weak<RefCell<LineIndex>>,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Entries of scroll watches' row maps this thread wrote (tests: a
-    /// keystroke within a line must not rewrite the map).
-    static ROW_MAP_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
+impl TextAreaScrollInfo {
+    /// Read the published area's line index; `None` before the area's first
+    /// layout, after it is dropped, or while it is re-wrapping.
+    fn read<R>(&self, f: impl FnOnce(&LineIndex) -> R) -> Option<R> {
+        let index = self.rows.upgrade()?;
+        let index = index.try_borrow().ok()?;
+        index.is_built().then(|| f(&index))
+    }
 
-/// Row map entries this thread wrote (tests only).
-#[cfg(test)]
-pub(super) fn row_map_writes() -> u64 {
-    ROW_MAP_WRITES.with(std::cell::Cell::get)
-}
+    /// How many source lines the area's text has (0 before its first
+    /// layout).
+    pub fn line_count(&self) -> usize {
+        self.read(LineIndex::line_count).unwrap_or(0)
+    }
 
-#[cfg_attr(not(test), allow(unused_variables))]
-fn note_row_map_writes(n: usize) {
-    #[cfg(test)]
-    ROW_MAP_WRITES.with(|c| c.set(c.get() + n as u64));
+    /// How many visual rows the area's lines wrap into (0 before its first
+    /// layout).
+    pub fn row_count(&self) -> usize {
+        self.read(LineIndex::row_count).unwrap_or(0)
+    }
+
+    /// The first visual row of source line `line`: where its number belongs.
+    /// Continuation rows of a wrapped line fall between one line's first row
+    /// and the next's and get no number; with no soft-wrapping it is `line`
+    /// itself. Past the last line, the row count.
+    pub fn first_row_of_line(&self, line: usize) -> usize {
+        self.read(|index| index.first_row_of_line(line))
+            .unwrap_or(0)
+    }
+
+    /// The source line visual row `row` shows (the last line past the last
+    /// row; 0 before the first layout).
+    pub fn line_of_row(&self, row: usize) -> usize {
+        self.read(|index| index.line_of_row(row)).unwrap_or(0)
+    }
 }
 
 impl TextArea {
@@ -89,7 +109,7 @@ impl TextArea {
     /// Total wrapped-content height at the last layout: lines × line
     /// advance, without padding (C#'s auto-sized edit widget's height).
     pub fn content_height(&self) -> f64 {
-        self.cached_lines.len() as f64 * self.cached_line_h
+        self.row_count() as f64 * self.cached_line_h
     }
 
     /// Furthest the content can scroll (0 when everything fits).
@@ -139,8 +159,8 @@ impl TextArea {
     /// the editor's subtree can mirror the viewport — the Code Editor demo's
     /// line-number gutter uses it to keep numbers aligned with the scrolled,
     /// soft-wrapped text, which it otherwise cannot see. The offset is refreshed
-    /// on every scroll and the source-line-to-row map on every re-wrap, so both
-    /// are current before the next frame paints.
+    /// on every scroll, and the row queries read the area's rows as its last
+    /// layout left them, so both are current before the next frame paints.
     pub fn with_scroll_watch(mut self, watch: Rc<RefCell<TextAreaScrollInfo>>) -> Self {
         self.scroll_watch = Some(watch);
         self.publish_scroll_offset();
@@ -177,87 +197,15 @@ impl TextArea {
         self.save_scroll();
     }
 
-    /// Recompute the source-line-to-visual-row map from the wrap cache and
-    /// publish it. Called only on a real re-wrap (the `refresh_wrap` choke
-    /// point), since wrapping only changes when the text or width does — not on
-    /// scroll. Each source line (paragraph) spans the wrapped rows up to and
-    /// including the one marked `hard_break`, so the first row of the next
-    /// source line is one past each hard break; source line 0 always starts at
-    /// row 0.
+    /// Point the scroll watch's row queries at this area's line index
+    /// ([`TextAreaScrollInfo::first_row_of_line`]). Called on every re-wrap
+    /// that moved the rows (the `refresh_wrap` choke point), so a watch
+    /// shared with another area reads the one that wrapped last; a keystroke
+    /// writes nothing else, the queries reading the index as it is.
     pub(crate) fn publish_scroll_rows(&self) {
-        let Some(watch) = &self.scroll_watch else {
-            return;
-        };
-        let mut rows = Vec::with_capacity(self.cached_lines.len() + 1);
-        rows.push(0);
-        for (idx, line) in self.cached_lines.iter().enumerate() {
-            if line.hard_break {
-                rows.push(idx + 1);
-            }
+        if let Some(watch) = &self.scroll_watch {
+            watch.borrow_mut().rows = self.wrap_cache.shared_index();
         }
-        note_row_map_writes(rows.len());
-        watch.borrow_mut().source_line_rows = rows;
-    }
-
-    /// [`publish_scroll_rows`](Self::publish_scroll_rows) after an edit the
-    /// wrap spliced (`wrap_cache.rs`): source lines `lines.first..old_end`
-    /// became `first..new_end`, on rows `rows.lo..old_hi` that became
-    /// `lo..new_hi`. The map keeps its entries through line `first` (whose
-    /// first row did not move), takes the new lines' first rows from the hard
-    /// breaks of the new rows, and moves the entries after them by the change
-    /// in rows. A keystroke within a line rewrites no entry; one that adds or
-    /// removes rows moves the entries below it, integers rather than a walk
-    /// over every row. A map that does not fit the splice (a watch shared
-    /// with another area) is rebuilt whole.
-    pub(super) fn publish_scroll_rows_spliced(&self, lines: LineSplice, rows: RowSplice) {
-        let Some(watch) = &self.scroll_watch else {
-            return;
-        };
-        let line_count = self.wrap_cache.index().starts().len();
-        let new_lines = lines.new_end - lines.first - 1;
-        let middle: Vec<usize> = self
-            .cached_lines
-            .get(rows.lo..rows.new_hi)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| row.hard_break)
-            .map(|(j, _)| rows.lo + j + 1)
-            .take(new_lines)
-            .collect();
-        let mut info = watch.borrow_mut();
-        let map = &mut info.source_line_rows;
-        let fits = (line_count + lines.old_end).checked_sub(lines.new_end) == Some(map.len())
-            // The replaced rows start at line `first`'s first row, except
-            // for an edit inside one long line, which replaces rows from
-            // inside it (`wrap_resume.rs`): its first row is before them.
-            && map.get(lines.first).is_some_and(|&first| {
-                first == rows.lo
-                    || (first < rows.lo
-                        && lines.old_end == lines.first + 1
-                        && lines.new_end == lines.first + 1)
-            })
-            && middle.len() == new_lines;
-        if !fits {
-            drop(info);
-            self.publish_scroll_rows();
-            return;
-        }
-        let row_delta = rows.new_hi as isize - rows.old_hi as isize;
-        let tail = lines.first + 1 + new_lines;
-        if lines.new_end == lines.old_end {
-            map[lines.first + 1..tail].copy_from_slice(&middle);
-        } else {
-            map.splice(lines.first + 1..lines.old_end, middle);
-        }
-        let mut written = new_lines;
-        if row_delta != 0 {
-            for row in &mut map[tail..] {
-                *row = (*row as isize + row_delta) as usize;
-            }
-            written += map.len() - tail;
-        }
-        note_row_map_writes(written);
     }
 
     /// Refresh the axis with the current content height and re-clamp the offset.

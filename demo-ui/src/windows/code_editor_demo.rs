@@ -25,7 +25,7 @@
 //!     legible under both app themes.
 //!   * The gutter numbers source lines and tracks the editor's vertical scroll,
 //!     including soft-wrapping: the `TextArea` publishes both its pixel offset
-//!     and a source-line-to-visual-row map through a shared
+//!     and source-line-to-visual-row queries through a shared
 //!     [`agg_gui::TextAreaScrollInfo`] (via
 //!     [`agg_gui::TextArea::with_scroll_watch`]). The gutter reads it each paint,
 //!     places each number at its source line's first wrapped row (continuation
@@ -154,7 +154,7 @@ pub fn code_editor(font: Arc<Font>) -> Box<dyn Widget> {
     col.push(Box::new(Separator::horizontal()), 0.0);
 
     // Shared scroll state: the TextArea publishes its viewport offset and its
-    // source-line-to-visual-row map here, and the sibling gutter reads them each
+    // source-line-to-visual-row queries here, and the sibling gutter reads them each
     // paint so the line numbers follow the scrolled, soft-wrapped text (the
     // gutter cannot otherwise see the editor's internal scroll or wrapping).
     let scroll_watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
@@ -296,24 +296,25 @@ struct LineGutter {
     padding: f64,
     width: f64,
     /// Live mirror of the editor's scroll offset (px) and its
-    /// source-line-to-visual-row map, published by the sibling `TextArea` via
-    /// `with_scroll_watch`. The row map is what lets the gutter number a
-    /// soft-wrapped file correctly.
+    /// source-line-to-visual-row queries, published by the sibling `TextArea`
+    /// via `with_scroll_watch`. The row queries are what let the gutter number
+    /// a soft-wrapped file correctly.
     scroll_watch: Rc<RefCell<TextAreaScrollInfo>>,
 }
 
 /// Half-open `[start, end)` range of source-line indices whose *first* wrapped
 /// visual row falls inside the gutter's visible `[0, viewport_h]` band, given
-/// the current scroll. `rows[i]` is source line `i`'s first visual row (from
-/// [`TextAreaScrollInfo::source_line_rows`]); the editor scrolls in visual-row
-/// space, so numbering must key off rows, not source-line indices — that is the
-/// soft-wrap fix.
+/// the current scroll. `first_row(i)` is source line `i`'s first visual row
+/// (from [`TextAreaScrollInfo::first_row_of_line`]) for `i` below `lines`; the
+/// editor scrolls in visual-row space, so numbering must key off rows, not
+/// source-line indices — that is the soft-wrap fix.
 ///
 /// A visual row `r` is visible when its Y-up band `[top - line_h, top]` with
 /// `top = viewport_h - padding - r*line_h + scroll_y` intersects `[0, viewport_h]`,
-/// i.e. `lo <= r <= hi` for the `lo`/`hi` below. Because `rows` is sorted, the
-/// matching source lines form a contiguous run found by `partition_point`, which
-/// also bounds the paint loop to the visible band instead of all ~250 lines.
+/// i.e. `lo <= r <= hi` for the `lo`/`hi` below. Because first rows grow with
+/// the line, the matching source lines form a contiguous run found by binary
+/// search, which also bounds the paint loop to the visible band instead of all
+/// ~250 lines.
 /// A number whose source line's first row has scrolled above the top is dropped
 /// (its continuation rows stay numberless), matching common editors.
 fn visible_gutter_lines(
@@ -321,15 +322,29 @@ fn visible_gutter_lines(
     viewport_h: f64,
     padding: f64,
     line_h: f64,
-    rows: &[usize],
+    lines: usize,
+    first_row: impl Fn(usize) -> usize,
 ) -> (usize, usize) {
-    if rows.is_empty() || line_h <= 0.0 {
+    if lines == 0 || line_h <= 0.0 {
         return (0, 0);
     }
     let lo = ((scroll_y - padding) / line_h).floor();
     let hi = ((scroll_y + viewport_h - padding) / line_h).ceil();
-    let start = rows.partition_point(|&r| (r as f64) < lo);
-    let end = rows.partition_point(|&r| (r as f64) <= hi);
+    // The first line whose first row fails `keep` (which holds for a prefix).
+    let partition = |keep: &dyn Fn(f64) -> bool| {
+        let (mut a, mut b) = (0, lines);
+        while a < b {
+            let mid = a + (b - a) / 2;
+            if keep(first_row(mid) as f64) {
+                a = mid + 1;
+            } else {
+                b = mid;
+            }
+        }
+        a
+    };
+    let start = partition(&|r| r < lo);
+    let end = partition(&|r| r <= hi);
     (start, end)
 }
 
@@ -409,10 +424,17 @@ impl Widget for LineGutter {
         // lines — iterating them all would issue 249 fill_texts per frame).
         let info = self.scroll_watch.borrow();
         let scroll_y = info.offset_px;
-        let rows = &info.source_line_rows;
-        let (first, last) = visible_gutter_lines(scroll_y, h, self.padding, line_h, rows);
+        let (first, last) = visible_gutter_lines(
+            scroll_y,
+            h,
+            self.padding,
+            line_h,
+            info.line_count(),
+            |line| info.first_row_of_line(line),
+        );
         ctx.set_fill_color(num_color);
-        for (i, &row) in rows.iter().enumerate().take(last).skip(first) {
+        for i in first..last {
+            let row = info.first_row_of_line(i);
             let num = format!("{}", i + 1);
             let num_w = measure_text_metrics(&self.font, &num, self.font_size).width;
             // Right-align within the gutter, leaving an 8px right margin.
@@ -593,7 +615,8 @@ mod tests {
         let viewport_h = 33.0 * line_h; // ~33 lines tall
 
         // At the top: numbering starts at line 1 (index 0), ~one viewport shown.
-        let (start, end) = visible_gutter_lines(0.0, viewport_h, padding, line_h, &rows);
+        let (start, end) =
+            visible_gutter_lines(0.0, viewport_h, padding, line_h, rows.len(), |i| rows[i]);
         assert_eq!(start, 0, "top of document starts at line 1");
         assert!(
             (30..=35).contains(&end),
@@ -603,7 +626,10 @@ mod tests {
 
         // At the bottom: line 249 (index 248) visible, line 1 scrolled out.
         let max_scroll = count as f64 * line_h - viewport_h;
-        let (start, end) = visible_gutter_lines(max_scroll, viewport_h, padding, line_h, &rows);
+        let (start, end) =
+            visible_gutter_lines(max_scroll, viewport_h, padding, line_h, rows.len(), |i| {
+                rows[i]
+            });
         assert_eq!(end, count, "bottom of document must show line 249");
         assert!(start > 0, "line 1 must be scrolled out at the bottom");
     }
@@ -634,7 +660,10 @@ mod tests {
         let viewport_h = 33.0 * line_h;
         // Bottom of the visual-row content — the space the editor really scrolls.
         let max_scroll = total_rows as f64 * line_h - viewport_h;
-        let (start, end) = visible_gutter_lines(max_scroll, viewport_h, padding, line_h, &rows);
+        let (start, end) =
+            visible_gutter_lines(max_scroll, viewport_h, padding, line_h, rows.len(), |i| {
+                rows[i]
+            });
 
         assert_eq!(
             end, count,

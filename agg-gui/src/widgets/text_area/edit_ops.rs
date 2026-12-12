@@ -153,20 +153,17 @@ impl TextArea {
     /// and the Mac Command+Left go.
     pub(super) fn visual_line_start_at_cursor(&self) -> usize {
         let cur = self.edit.borrow().cursor;
-        if self.cached_lines.is_empty() {
-            return 0;
-        }
-        self.cached_lines[self.line_for_cursor(cur)].start
+        let rows = self.rows();
+        rows.get(rows.row_for_byte(cur)).map_or(0, |row| row.start)
     }
 
     /// The end of the visual (wrapped) line holding the caret: where End and
     /// the Mac Command+Right go.
     pub(super) fn visual_line_end_at_cursor(&self) -> usize {
-        let st = self.edit.borrow();
-        if self.cached_lines.is_empty() {
-            return st.text.len();
-        }
-        self.cached_lines[self.line_for_cursor(st.cursor)].end
+        let cursor = self.edit.borrow().cursor;
+        let rows = self.rows();
+        rows.get(rows.row_for_byte(cursor))
+            .map_or(rows.text().len(), |row| row.end)
     }
 
     /// Mac Command+Backspace: delete from the start of the caret's visual
@@ -411,12 +408,13 @@ impl TextArea {
     /// the pixel column. Clamps to the first/last visual line. Shared by arrow
     /// navigation ([`move_line`](Self::move_line)) and PageUp/PageDown.
     pub(super) fn move_lines(&mut self, delta: isize, with_selection: bool) {
-        if self.cached_lines.is_empty() {
+        let row_count = self.row_count();
+        if row_count == 0 {
             return;
         }
         let cursor = self.edit.borrow().cursor;
         let cur_line = self.line_for_cursor(cursor) as isize;
-        let last = self.cached_lines.len() as isize - 1;
+        let last = row_count as isize - 1;
         let target_line = (cur_line + delta).clamp(0, last);
         if target_line == cur_line {
             return;
@@ -426,15 +424,19 @@ impl TextArea {
         // Preserve horizontal position (pixel column, not byte column),
         // measured relative to the current line's aligned start so left /
         // center / right alignment all keep the caret in the same column.
-        let cur_line_x = self
-            .cached_lines
-            .get(cur_line)
-            .map(|l| self.line_x_start(l))
-            .unwrap_or(self.padding);
-        let cur_x = self.pos_for_cursor(cursor).x - cur_line_x;
-        // Find byte offset in target_line closest to `cur_x` (`long_row.rs`).
-        let line = &self.cached_lines[target_line];
-        let target = line.start + self.row_nearest_boundary(line, cur_x);
+        let target = {
+            let rows = self.rows();
+            let cur_line_x = rows
+                .get(cur_line)
+                .map(|l| self.line_x_start(&l))
+                .unwrap_or(self.padding);
+            let cur_x = self.pos_for_cursor(cursor).x - cur_line_x;
+            // Find byte offset in target_line closest to `cur_x` (`long_row.rs`).
+            let Some(line) = rows.get(target_line) else {
+                return;
+            };
+            line.start + self.row_nearest_boundary(&line, cur_x)
+        };
         self.move_cursor_to(target, with_selection);
     }
 }

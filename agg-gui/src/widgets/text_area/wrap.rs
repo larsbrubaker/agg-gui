@@ -1,14 +1,25 @@
-//! Word-wrapping for [`TextArea`](super::TextArea): splits the source text into
-//! visual lines with byte-offset ranges back into the source, so the widget's
+//! Word-wrapping for [`TextArea`](super::TextArea): splits each source line
+//! (paragraph) into visual rows, byte ranges of the line, so the widget's
 //! cursor, selection and hit-testing (`geometry.rs`, `edit_ops.rs`) can map
-//! between visual lines and text offsets. Split out of `text_area.rs` to keep
-//! that file under the project's 800-line cap.
+//! between rows and text offsets. The rows are kept per line in the line
+//! index (`line_index.rs`, `line_tree.rs`) and read through `rows.rs`; the
+//! incremental wrap (`wrap_cache.rs`) wraps the lines an edit touched. Split
+//! out of `text_area.rs` to keep that file under the project's 800-line cap.
+//!
+//! [`wrap_text_indexed`] wraps a whole text into owned rows
+//! ([`WrappedLine`]); the tests compare the incremental wrap with it.
 
-use super::row_pens::PensSlot;
+use super::line_tree::{LineRows, Row};
+use super::row_pens::LONG_ROW;
 use super::*;
 use crate::text::{with_pen_shaper, PenRun, PenShaper};
+#[cfg(test)]
+use {super::row_pens::PensSlot, super::rows::RowRef};
 
-/// A single visual line produced by [`wrap_text_indexed`].
+/// A single visual line produced by [`wrap_text_indexed`]: a row as an owned
+/// value, for tests to build and compare (the area keeps its rows as byte
+/// ranges, `rows.rs`).
+#[cfg(test)]
 #[derive(Clone, Debug, Default)]
 pub(super) struct WrappedLine {
     /// Inclusive byte offset into the source `text` where this visual
@@ -30,6 +41,21 @@ pub(super) struct WrappedLine {
     pub(super) pens: PensSlot,
 }
 
+#[cfg(test)]
+impl WrappedLine {
+    /// The row as the area reads one (`rows.rs`): the first row of a line
+    /// that starts where it does.
+    pub(super) fn as_row(&self) -> RowRef<'_> {
+        RowRef {
+            index: 0,
+            start: self.start,
+            end: self.end,
+            text: &self.text,
+            pens: Some(&self.pens),
+        }
+    }
+}
+
 /// Wrap `text` at `max_width` and return the visual lines along with
 /// byte-offset ranges back into the source.  Explicit `\n` always
 /// produces a line break; between newlines, word-boundary soft wraps
@@ -39,6 +65,7 @@ pub(super) struct WrappedLine {
 /// Each paragraph (source line) wraps on its own ([`wrap_paragraph`]), so
 /// the incremental re-wrap in `wrap_cache.rs` re-wraps only the source lines
 /// an edit touched and gets exactly the rows this function would.
+#[cfg(test)]
 pub(super) fn wrap_text_indexed(
     font: &Arc<Font>,
     text: &str,
@@ -47,43 +74,64 @@ pub(super) fn wrap_text_indexed(
 ) -> Vec<WrappedLine> {
     let mut out: Vec<WrappedLine> = Vec::new();
     let mut scratch = PenRun::default();
+    let mut rows = Vec::new();
     with_pen_shaper(font, font_size, |shaper| {
         let mut para_start = 0usize;
-        for para in split_keep_newlines(text) {
+        for para in text.split('\n') {
             let para_abs_end = para_start + para.len();
             let had_newline = text.as_bytes().get(para_abs_end) == Some(&b'\n');
-            wrap_paragraph(
-                para,
-                para_start,
-                had_newline,
-                max_width,
-                shaper,
-                &mut scratch,
-                &mut out,
-            );
-            para_start = if had_newline {
-                para_abs_end + 1
-            } else {
-                para_abs_end
-            };
+            rows.clear();
+            wrap_paragraph(para, max_width, shaper, &mut scratch, &mut rows);
+            let last = rows.len().saturating_sub(1);
+            for (k, row) in rows.iter().enumerate() {
+                out.push(WrappedLine {
+                    start: para_start + row.start,
+                    end: para_start + row.end,
+                    text: para[row.start..row.end].trim_end().to_string(),
+                    hard_break: had_newline && k == last,
+                    pens: PensSlot::default(),
+                });
+            }
+            para_start = para_abs_end + usize::from(had_newline);
         }
     });
-    if out.is_empty() {
-        out.push(WrappedLine {
-            start: 0,
-            end: 0,
-            text: String::new(),
-            hard_break: false,
-            pens: PensSlot::default(),
-        });
-    }
     out
 }
 
-/// Wrap one paragraph `para` (a source line without its `'\n'`) that starts
-/// at byte `para_abs_start` of the text, appending its visual lines to `out`.
-/// `hard_break` marks the last of them as ending at a `'\n'` (every source
-/// line but the text's last).
+/// How many rows `text` wraps into at `max_width`: the length of
+/// [`wrap_text_indexed`]'s rows, without making them (a measure of the
+/// height the text needs, `widget_impl.rs`).
+pub(super) fn count_rows(font: &Arc<Font>, text: &str, font_size: f64, max_width: f64) -> usize {
+    let mut scratch = PenRun::default();
+    let mut rows = Vec::new();
+    with_pen_shaper(font, font_size, |shaper| {
+        text.split('\n')
+            .map(|para| {
+                rows.clear();
+                wrap_paragraph(para, max_width, shaper, &mut scratch, &mut rows);
+                rows.len()
+            })
+            .sum()
+    })
+}
+
+/// The rows a line entry keeps for `para` wrapped into `rows`
+/// (`line_tree.rs`): `None` when they are the one row a short line that
+/// fits makes (its whole text), so most lines cost nothing beyond their
+/// length. A long row keeps its own, for its pen checkpoints
+/// (`row_pens.rs`).
+pub(super) fn line_rows(para: &str, rows: Vec<Row>) -> Option<Box<LineRows>> {
+    let plain = match &rows[..] {
+        [] => true,
+        [row] => row.start == 0 && row.end == para.len() && para.trim_end().len() < LONG_ROW,
+        _ => false,
+    };
+    (!plain).then(|| Box::new(LineRows(rows)))
+}
+
+/// Wrap one paragraph `para` (a source line without its `'\n'`), appending
+/// its rows to `out` in bytes of `para`. An empty paragraph is one empty
+/// row.
 ///
 /// Widths come from one shaping of the paragraph
 /// ([`PenShaper::pen_positions`], reused in `scratch`): the width of
@@ -95,28 +143,23 @@ pub(super) fn wrap_text_indexed(
 /// anything.
 pub(super) fn wrap_paragraph(
     para: &str,
-    para_abs_start: usize,
-    hard_break: bool,
     max_width: f64,
     shaper: &mut PenShaper,
     scratch: &mut PenRun,
-    out: &mut Vec<WrappedLine>,
+    out: &mut Vec<Row>,
 ) {
-    let first_row = out.len();
     let fits_whole =
         para.is_empty() || max_width.is_infinite() || shaper.surely_fits(para, max_width) || {
             shaper.pen_positions(para, scratch);
             scratch.x[para.len()] <= max_width
         };
     if fits_whole {
-        // One line: the paragraph as is, trailing whitespace trimmed from the
-        // painted text as the wrapping loop below trims it.
-        out.push(WrappedLine {
-            start: para_abs_start,
-            end: para_abs_start + para.len(),
-            text: para.trim_end().to_string(),
-            hard_break,
-            pens: PensSlot::default(),
+        // One line: the paragraph as is (its painted text trims trailing
+        // whitespace, as the wrapping loop below trims it).
+        out.push(Row {
+            start: 0,
+            end: para.len(),
+            pens: Default::default(),
         });
         return;
     }
@@ -126,21 +169,12 @@ pub(super) fn wrap_paragraph(
         let Some(row) = next_row(para, cursor, max_width, &pens) else {
             break; // a whole run always answers
         };
-        out.push(WrappedLine {
-            start: para_abs_start + cursor,
-            end: para_abs_start + row.break_at,
-            text: para[cursor..row.break_at].trim_end().to_string(),
-            hard_break: false,
-            pens: PensSlot::default(),
+        out.push(Row {
+            start: cursor,
+            end: row.break_at,
+            pens: Default::default(),
         });
         cursor = row.next_start;
-    }
-    // Mark the paragraph's last visual line as ending with a hard
-    // break if the source had a newline after it.
-    if hard_break && out.len() > first_row {
-        if let Some(last) = out.last_mut() {
-            last.hard_break = true;
-        }
     }
 }
 
@@ -235,14 +269,4 @@ pub(super) fn next_row(
         break_at,
         next_start,
     })
-}
-
-/// Iterator over paragraph chunks — everything between `\n` boundaries
-/// (newline is NOT included in the yielded chunk, but the caller can
-/// detect its presence by comparing chunk byte-ranges to the source).
-fn split_keep_newlines(text: &str) -> impl Iterator<Item = &str> + '_ {
-    // `split('\n')` already gives the right semantics: consecutive \n's
-    // yield empty strings so cursor can sit on blank lines, and a
-    // trailing \n produces a final empty string (a blank final line).
-    text.split('\n')
 }

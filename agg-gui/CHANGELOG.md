@@ -142,6 +142,34 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- **Breaking:** `TextAreaScrollInfo::source_line_rows` (a `Vec<usize>` field rebuilt or spliced on
+  every re-wrap) is gone. A scroll watch now answers row queries from the area's line index, in
+  logarithmic time and without a copy: `first_row_of_line(line)` (the row source line `line`'s
+  number sits on; the row count past the last line), `line_of_row(row)`, `line_count()` and
+  `row_count()`. Migration: replace `info.source_line_rows[i]` with `info.first_row_of_line(i)`
+  and `info.source_line_rows.len()` with `info.line_count()`; a gutter that binary-searched the
+  vector for the lines in view searches `0..info.line_count()` through `first_row_of_line`
+  instead (the Code Editor demo's `visible_gutter_lines` shows how).
+
+- `TextArea` keeps no copy of its text for its line index and no string per wrapped row.
+  - The line index holds each source line's length and its rows (byte ranges of the line, kept
+    only for lines that wrap or are long), in chunks under a Fenwick tree, so the line holding a
+    byte or a row, and where a line starts in bytes and rows, are logarithmic lookups. It follows
+    each edit by the bytes the edit changed, which the undo history now keeps in an edit journal
+    by content epoch (edits, undo and redo, input-method compositions), instead of comparing the
+    whole text with a copy of it on every keystroke. A write from outside the area that the
+    history has not recorded yet is found by comparing the buffer with the history's own copy, as
+    recording it does; text set from scratch indexes and wraps the text afresh.
+  - An edit rewrites the entries of the lines it touched and the rest of their chunk (a few
+    hundred lines at most) and moves no row of any other line, where it moved every row below it
+    and, for a scroll watch, every entry of its row map.
+  - Rows are read through the buffer when painted or measured. The strip repaint still covers
+    exactly the rows whose painted text changed: the journal keeps the text a lone edit removed
+    (up to 4 KB), so the rows it replaced can be read as they were.
+  - In a 100 MB source file the area holds about 360 MB less (working set 318 MB after open, was
+    674 MB; 908 MB after 50 keys, was 1263 MB), and a keystroke's event in the middle of the file
+    takes 20-25 ms where it took 50-73 ms, and at the end 0.1-5 ms where it took 17-33 ms.
+
 - `TextArea` stays fast on very long lines (minified JSON, logs; a 10 MB file of 2 MB lines).
   - A keystroke inside a long line (8 KB or more) with word wrap on re-makes only the rows around
     it: the rows before it stay, and the re-wrap stops at the first row past it that starts where

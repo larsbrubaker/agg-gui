@@ -4,11 +4,11 @@
 //!
 //! Counting the newlines of the buffer, or those before the caret, costs the
 //! size of the file, tens of milliseconds a frame at 100 MB. The area already
-//! keeps the start of every source line, in the line index its word wrap
-//! diffs each edit against (`wrap_cache.rs`, [`LineIndex`]). Each re-wrap
+//! keeps the length of every source line, in the line index its word wrap
+//! moves along each edit (`wrap_cache.rs`, [`LineIndex`]). Each re-wrap
 //! hands the history a weak reference to that index, and the index records
 //! the [`TextEditState::epoch`] of the text it holds, so a query whose buffer
-//! is at that epoch is a binary search over the line starts. Otherwise (no
+//! is at that epoch is a logarithmic search of the index. Otherwise (no
 //! area has wrapped the buffer, or it was written from outside since its
 //! last layout) the query counts newlines. Either way the answer is kept
 //! for the epoch and caret it was given at, so an idle frame asks nothing of
@@ -18,7 +18,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use super::highlight_cache::LineIndex;
+use super::line_index::LineIndex;
 use super::TextAreaHistory;
 use crate::widgets::text_field_core::TextEditState;
 
@@ -78,7 +78,7 @@ impl LineQueries {
             }
         }
         let n = match self.current(st) {
-            Some(index) => index.borrow().starts().len(),
+            Some(index) => index.borrow().line_count(),
             None => {
                 note_scan();
                 st.text.bytes().filter(|&b| b == b'\n').count() + 1
@@ -102,7 +102,7 @@ impl LineQueries {
             Some(index) => {
                 let index = index.borrow();
                 let line = index.line_of(at);
-                (line, index.starts().get(line).copied().unwrap_or(0))
+                (line, index.line_start(line))
             }
             None => {
                 note_scan();

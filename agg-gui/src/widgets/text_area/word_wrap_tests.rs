@@ -63,7 +63,11 @@ fn relayout(field: &mut TextArea) {
 /// C# `VisualLines(field)`: what the field draws, one string per line.
 fn visual_lines(field: &mut TextArea) -> Vec<String> {
     relayout(field);
-    field.cached_lines.iter().map(|l| l.text.clone()).collect()
+    field
+        .cached_lines()
+        .iter()
+        .map(|l| l.text.clone())
+        .collect()
 }
 
 fn key_press(field: &mut TextArea, c: char) {

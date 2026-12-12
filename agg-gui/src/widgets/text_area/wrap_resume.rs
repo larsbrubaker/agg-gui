@@ -42,7 +42,8 @@
 //! complex-script text would be shaped unlike the whole. Such a paragraph is
 //! wrapped whole (`wrap_cache.rs`).
 
-use super::wrap::{next_row, ParagraphPens, WrappedLine};
+use super::line_tree::Row;
+use super::wrap::{next_row, ParagraphPens};
 use crate::text::{PenRun, PenShaper};
 use crate::widgets::text_field_core::floor_char_boundary;
 
@@ -68,20 +69,19 @@ const WINDOW: usize = 16 * 1024;
 
 /// What [`rewrap_from_edit`] made: old rows `first..old_end` of the
 /// paragraph are replaced by `rows`; the old rows from `old_end` on are the
-/// new rows after them, moved by the edit's length change.
+/// new rows after them, moved by the edit's length change. Rows are in
+/// bytes of the paragraph, as a line keeps them (`line_tree.rs`).
 pub(super) struct Resumed {
     pub(super) first: usize,
     pub(super) old_end: usize,
-    pub(super) rows: Vec<WrappedLine>,
+    pub(super) rows: Vec<Row>,
 }
 
-/// An edited paragraph: its new text and where it starts, whether a `'\n'`
-/// ends it, and the bytes the edit changed, all in text (not paragraph)
-/// offsets: old bytes `edit.0..edit.1` became new bytes `edit.0..edit.2`.
+/// An edited paragraph: its new text and the bytes the edit changed, in
+/// paragraph offsets: old bytes `edit.0..edit.1` became new bytes
+/// `edit.0..edit.2`.
 pub(super) struct EditedParagraph<'a> {
     pub(super) para: &'a str,
-    pub(super) abs_start: usize,
-    pub(super) hard_break: bool,
     pub(super) edit: (usize, usize, usize),
 }
 
@@ -131,23 +131,21 @@ impl ParagraphPens for Window<'_> {
 
 /// Re-make the rows of `p` (a paragraph at least [`LONG_PARAGRAPH`] long,
 /// wrapped at a finite `max_width`) around its edit; `old_rows` are its rows
-/// before the edit, in old text offsets. See the module header.
+/// before the edit, in old paragraph offsets. See the module header.
 pub(super) fn rewrap_from_edit(
     p: &EditedParagraph<'_>,
     max_width: f64,
     shaper: &mut PenShaper,
     scratch: &mut PenRun,
-    old_rows: &[WrappedLine],
+    old_rows: &[Row],
 ) -> Resumed {
     let para = p.para;
     let (_, old_edit_end, new_edit_end) = p.edit;
     let delta = new_edit_end as isize - old_edit_end as isize;
     let first = resume_row(p, max_width, shaper, old_rows);
-    let mut cursor = old_rows
-        .get(first)
-        .map_or(0, |r| r.start.saturating_sub(p.abs_start));
-    // Rows past this byte (paragraph offsets) are decided by unchanged text.
-    let settled = (new_edit_end - p.abs_start).saturating_add(SHAPE_CONTEXT);
+    let mut cursor = old_rows.get(first).map_or(0, |r| r.start);
+    // Rows past this byte are decided by unchanged text.
+    let settled = new_edit_end.saturating_add(SHAPE_CONTEXT);
     let mut window = Window {
         start: 0,
         end: 0,
@@ -158,7 +156,7 @@ pub(super) fn rewrap_from_edit(
     let mut old_end = old_rows.len();
     while cursor < para.len() {
         if !rows.is_empty() && cursor >= settled {
-            let old_start = (p.abs_start + cursor) as isize - delta;
+            let old_start = cursor as isize - delta;
             if let Ok(k) = old_rows.binary_search_by_key(&old_start, |r| r.start as isize) {
                 old_end = k;
                 break;
@@ -176,21 +174,15 @@ pub(super) fn rewrap_from_edit(
             span = span.saturating_mul(2);
             window.cover(para, shaper, cursor, cursor + span);
         };
-        rows.push(WrappedLine {
-            start: p.abs_start + cursor,
-            end: p.abs_start + row.break_at,
-            text: para[cursor..row.break_at].trim_end().to_string(),
-            hard_break: false,
+        rows.push(Row {
+            start: cursor,
+            end: row.break_at,
             pens: Default::default(),
         });
         cursor = row.next_start;
     }
-    // The paragraph's last row ends at its `'\n'`, as `wrap_paragraph` marks it.
-    if old_end == old_rows.len() && p.hard_break {
-        if let Some(last) = rows.last_mut() {
-            last.hard_break = true;
-        }
-    }
+    // Whether the paragraph's last row ends at a `'\n'` is the row reader's
+    // to say (`rows.rs`): it is the line's last row.
     Resumed {
         first,
         old_end,
@@ -205,14 +197,14 @@ fn resume_row(
     p: &EditedParagraph<'_>,
     max_width: f64,
     shaper: &mut PenShaper,
-    old_rows: &[WrappedLine],
+    old_rows: &[Row],
 ) -> usize {
     let para = p.para;
-    let edit = p.edit.0 - p.abs_start;
+    let edit = p.edit.0;
     // Two contexts back: one for the shaping near the edit, one for the
     // cluster an overflow ends in and the character after it.
     let before = floor_char_boundary(para, edit.saturating_sub(2 * SHAPE_CONTEXT));
-    let start = |r: &WrappedLine| r.start - p.abs_start;
+    let start = |r: &Row| r.start;
     let mut row = old_rows
         .partition_point(|r| start(r) <= before)
         .saturating_sub(1);

@@ -84,7 +84,7 @@ fn assert_anchor_settled(ta: &TextArea, what: &str) {
 /// The last line is wholly inside the padded inner rows at the live offset:
 /// the document end is not cut.
 fn assert_last_line_visible(ta: &TextArea, what: &str) {
-    let last = ta.cached_lines.len() - 1;
+    let last = ta.cached_lines().len() - 1;
     let bottom = ta.line_top_y(last) - ta.cached_line_h;
     assert!(
         bottom >= ta.padding - 1e-9,

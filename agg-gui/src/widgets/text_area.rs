@@ -224,13 +224,13 @@ pub struct TextArea {
     /// `cached_wrap_width`, which `mark_dirty` clears to force a re-wrap, it
     /// keeps that width (see `refresh_wrap`).
     wrapped_width: f64,
-    cached_lines: Vec<WrappedLine>,
     cached_line_h: f64,
-    /// `edit.epoch` observed when `cached_lines` was last (re)built. A
+    /// `edit.epoch` observed when the rows were last (re)built. A
     /// mismatch means the text was mutated through the shared handle by an
     /// external owner, so the wrap cache is stale even at the same width.
     cached_epoch: u64,
-    /// The source-line index the rows were wrapped from, so an edit re-wraps
+    /// The source lines and the rows they wrap into, as byte ranges of the
+    /// buffer (`line_index.rs`, read through `rows.rs`), so an edit re-wraps
     /// only the lines it touched (`wrap_cache.rs`).
     wrap_cache: wrap_cache::WrapCache,
     /// The history's parked layout was looked for (`layout_park.rs`).
@@ -383,7 +383,6 @@ impl TextArea {
             edit,
             cached_wrap_width: -1.0,
             wrapped_width: -1.0,
-            cached_lines: Vec::new(),
             cached_line_h: 0.0,
             cached_epoch: 0,
             wrap_cache: wrap_cache::WrapCache::default(),
@@ -436,7 +435,7 @@ impl TextArea {
         // text without touching our width or calling `mark_dirty`; the epoch
         // catches that case so the cache never blits stale wrapping.
         let same_epoch = self.cached_epoch == st.epoch;
-        if same_width && same_epoch && !self.cached_lines.is_empty() {
+        if same_width && same_epoch && self.row_count() > 0 {
             return;
         }
         drop(st);
@@ -457,18 +456,40 @@ impl TextArea {
         // The rows the muted range falls on before the edit: the edit moves
         // the text under the range, so they may change colour (`muted.rs`).
         let muted = self.muted_range();
-        let muted_before = muted.and_then(|r| muted::muted_rows(&self.cached_lines, r));
+        let muted_before = muted.and_then(|r| muted::muted_rows(&self.rows(), r));
         let st = self.edit.borrow();
+        // A write from outside the area that the history has not recorded
+        // yet is journaled by comparing it with the history's text, so the
+        // wrap follows it as an edit (and the strip repaint still applies).
+        if self.wrap_cache.index().epoch() != Some(st.epoch) {
+            if let Some(mut inner) = self.history.try_inner_mut() {
+                if Rc::ptr_eq(&inner.edit, &self.edit) {
+                    inner.undo.journal_outside_change(&st);
+                }
+            }
+        }
+        // The edits the history saw since the rows were wrapped, which the
+        // wrap follows (`edit_journal.rs`); when the history is busy or is
+        // another buffer's, the wrap indexes the text afresh.
+        let inner = self
+            .history
+            .try_inner()
+            .filter(|h| Rc::ptr_eq(&h.edit, &self.edit));
+        let source = wrap_cache::WrapSource {
+            text: &st.text,
+            buffer: Rc::as_ptr(&self.edit) as usize,
+            epoch: st.epoch,
+            journal: inner.as_ref().map(|h| h.undo.journal()),
+        };
         let (update, splice) = self.wrap_cache.update(
             &self.font,
-            &st.text,
+            &source,
             self.font_size,
             self.wrap_width(inner_w),
-            &mut self.cached_lines,
         );
+        drop(inner);
         // The index now holds the buffer at this epoch: the history handle's
         // line queries read it from here on (`line_query.rs`).
-        self.wrap_cache.note_epoch(st.epoch);
         self.history
             .follow_line_index(&self.edit, self.wrap_cache.shared_index());
         if let (Some(engine), Some(splice)) = (self.stateful.as_mut(), splice) {
@@ -498,7 +519,7 @@ impl TextArea {
                     pending = pending.widen(first, last, count_changed);
                 }
                 if muted.is_some() {
-                    let after = muted.and_then(|r| muted::muted_rows(&self.cached_lines, r));
+                    let after = muted.and_then(|r| muted::muted_rows(&self.rows(), r));
                     for (first, last) in muted_before.into_iter().chain(after) {
                         pending = pending.widen(first, last, false);
                     }
@@ -514,18 +535,12 @@ impl TextArea {
         // Line height — a little slacker than tight metrics so
         // descenders from line N don't kiss ascenders from N+1.
         self.cached_line_h = self.line_advance();
-        // The wrap just changed, so the source-line-to-row map a sibling gutter
-        // relies on is stale — republish it here (the sole re-wrap choke point,
-        // reached only past the early return above, so scroll-only frames skip it).
-        // An edit's splice of the rows splices the map too; rows taken over
-        // from a parked layout or wrapped from scratch publish it whole.
+        // The wrap just changed: point a sibling gutter's row queries at this
+        // area's rows (the sole re-wrap choke point, reached only past the
+        // early return above, so scroll-only frames skip it). The queries
+        // read the line index as it is, so an edit rewrites nothing there.
         if rows_moved {
-            match (splice, self.wrap_cache.row_splice()) {
-                (Some(lines), Some(rows)) if !adopted => {
-                    self.publish_scroll_rows_spliced(lines, rows)
-                }
-                _ => self.publish_scroll_rows(),
-            }
+            self.publish_scroll_rows();
         }
     }
 
@@ -566,7 +581,7 @@ impl TextArea {
     /// Vertical shift (downward, in the Y-up frame) applied to the whole line
     /// block to honour [`TextVAlign`]. `0` for `Top`.
     fn v_align_shift(&self) -> f64 {
-        let content_h = self.cached_lines.len() as f64 * self.cached_line_h;
+        let content_h = self.row_count() as f64 * self.cached_line_h;
         let inner_h = (self.bounds.height - self.padding * 2.0).max(0.0);
         let slack = (inner_h - content_h).max(0.0);
         match self.resolved_v_align() {
@@ -600,7 +615,7 @@ impl TextArea {
     /// Only a centred or right-aligned line is measured: a left-aligned one
     /// starts at the padding whatever its width, and an unwrapped line can be
     /// megabytes long.
-    fn line_x_start(&self, line: &WrappedLine) -> f64 {
+    fn line_x_start(&self, line: &RowRef<'_>) -> f64 {
         let slack = || {
             // Kept with a long row once measured (`long_row.rs`).
             let line_w = self.row_width(line);
@@ -626,6 +641,7 @@ mod builders;
 mod callbacks;
 mod caret_api;
 mod context_menu;
+mod edit_journal;
 mod edit_ops;
 mod enabled;
 mod event_impl;
@@ -637,12 +653,15 @@ mod history;
 mod ime;
 mod keyboard_hints;
 mod layout_park;
+mod line_index;
 mod line_query;
+mod line_tree;
 mod long_row;
 mod muted;
 mod no_wrap;
 mod read_only;
 mod row_pens;
+mod rows;
 mod scroll;
 mod sig;
 mod stateful_highlight;
@@ -658,8 +677,10 @@ mod wrap;
 mod wrap_cache;
 mod wrap_resume;
 
+use rows::RowRef;
 use sig::TextAreaSig;
-use wrap::{wrap_text_indexed, WrappedLine};
+#[cfg(test)]
+use wrap::WrappedLine;
 
 #[cfg(test)]
 mod async_state_tests;
@@ -695,6 +716,8 @@ mod history_scroll_tests;
 mod history_tests;
 #[cfg(test)]
 mod incremental_wrap_tests;
+#[cfg(test)]
+mod line_index_tests;
 #[cfg(test)]
 mod line_query_tests;
 #[cfg(test)]
@@ -745,3 +768,5 @@ mod undo_group_tests;
 mod undo_tests;
 #[cfg(test)]
 mod word_wrap_tests;
+#[cfg(test)]
+mod wrap_harness;

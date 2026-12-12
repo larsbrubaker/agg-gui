@@ -12,7 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::line_query::scan_count;
-use super::scroll::row_map_writes;
+use super::line_tree::entries_touched;
+use super::scroll_watch_tests::source_line_rows;
 use super::*;
 use crate::event::{Event, Key, Modifiers};
 use crate::widget::Widget;
@@ -72,10 +73,11 @@ fn key(ta: &mut TextArea, key: Key) {
     });
 }
 
-/// The map `publish_scroll_rows` builds from scratch for the current rows.
+/// The first row of every source line, found by walking the current rows:
+/// what the watch's row queries must answer.
 fn rebuilt_row_map(ta: &TextArea) -> Vec<usize> {
     let mut rows = vec![0];
-    for (i, row) in ta.cached_lines.iter().enumerate() {
+    for (i, row) in ta.cached_lines().iter().enumerate() {
         if row.hard_break {
             rows.push(i + 1);
         }
@@ -85,10 +87,10 @@ fn rebuilt_row_map(ta: &TextArea) -> Vec<usize> {
 
 /// The caret's row by the linear scan `line_for_cursor` used to run.
 fn scanned_row(ta: &TextArea, byte_pos: usize) -> usize {
-    ta.cached_lines
+    ta.cached_lines()
         .iter()
         .position(|l| byte_pos >= l.start && byte_pos <= l.end)
-        .unwrap_or(ta.cached_lines.len().saturating_sub(1))
+        .unwrap_or(ta.cached_lines().len().saturating_sub(1))
 }
 
 /// The caret's 0-based line and char column by scanning the text.
@@ -140,7 +142,7 @@ fn random_edit(ta: &mut TextArea, rng: &mut Lcg) {
 fn the_caret_row_is_the_row_a_scan_finds() {
     let watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
     let ta = watched_area(sample_text(), &watch);
-    assert!(ta.cached_lines.len() > 45, "the sample must soft-wrap");
+    assert!(ta.cached_lines().len() > 45, "the sample must soft-wrap");
     let len = ta.edit.borrow().text.len();
     for pos in 0..=len + 2 {
         assert_eq!(ta.line_for_cursor(pos), scanned_row(&ta, pos), "byte {pos}");
@@ -158,38 +160,49 @@ fn the_row_map_follows_edits_as_a_rebuild_would() {
         random_edit(&mut ta, &mut rng);
         ta.layout(SIZE);
         assert_eq!(
-            watch.borrow().source_line_rows,
+            source_line_rows(&watch.borrow()),
             rebuilt_row_map(&ta),
             "step {step}"
         );
     }
 }
 
+/// The row queries read the line index, so an edit writes no map; what it
+/// writes in the index is the touched line's entry and the rest of its chunk
+/// (`line_tree.rs`), whatever the file's size. Enter, which adds a line and
+/// a row and moves every one below, writes no more than that either.
 #[test]
 fn typing_within_a_line_of_a_large_file_rewrites_no_row_map_entry() {
+    /// A chunk holds at most this many lines (`line_tree.rs`); an edit
+    /// rewrites at most a chunk's entries and the few lines it made, or two
+    /// chunks when a full one is cut.
+    const BOUND: u64 = 2 * 512 + 8;
     let watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
     let text: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
     let mut ta = watched_area(text, &watch);
     let middle = ta.edit.borrow().text.len() / 2;
     ta.move_cursor_to(middle, false);
     ta.layout(SIZE);
-    let before = row_map_writes();
+    let before = entries_touched();
     key(&mut ta, Key::Char('x'));
     ta.layout(SIZE);
-    assert_eq!(row_map_writes() - before, 0, "a keystroke rewrote the map");
-    assert_eq!(watch.borrow().source_line_rows, rebuilt_row_map(&ta));
-    // Enter adds a row: the lines below the caret move, the ones above stay.
+    let touched = entries_touched() - before;
+    assert!(
+        touched <= BOUND,
+        "a keystroke touched {touched} line entries"
+    );
+    assert_eq!(source_line_rows(&watch.borrow()), rebuilt_row_map(&ta));
+    // Enter adds a row: the lines below the caret move, by their sums alone.
     let (caret_line, _) = ta.history().caret_line_col();
-    let below = 20_001 - caret_line;
-    let before = row_map_writes();
+    let before = entries_touched();
     key(&mut ta, Key::Enter);
     ta.layout(SIZE);
-    let written = row_map_writes() - before;
+    let touched = entries_touched() - before;
     assert!(
-        (below - 1..=below + 1).contains(&(written as usize)),
-        "{written} entries written for Enter on line {caret_line} of 20,001"
+        touched <= BOUND,
+        "{touched} entries touched for Enter on line {caret_line} of 20,001"
     );
-    assert_eq!(watch.borrow().source_line_rows, rebuilt_row_map(&ta));
+    assert_eq!(source_line_rows(&watch.borrow()), rebuilt_row_map(&ta));
 }
 
 #[test]
@@ -311,7 +324,7 @@ fn the_rows_near_the_clip_hold_every_row_paint_would_draw() {
             (-1e4, -9e3),
         ] {
             let near = ta.rows_near_clip(lo, hi);
-            for i in 0..ta.cached_lines.len() {
+            for i in 0..ta.cached_lines().len() {
                 let top = ta.line_top_y(i);
                 let drawn = !(top < lo || top - h > hi);
                 assert!(

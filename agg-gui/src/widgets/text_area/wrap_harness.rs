@@ -1,0 +1,88 @@
+//! A test harness for the incremental word wrap (`wrap_cache.rs`) outside a
+//! widget: [`TestWrap`] keeps a [`WrapCache`] with the text it last wrapped
+//! and an edit journal (`edit_journal.rs`), and tells the wrap each new text
+//! as the undo history would tell it the area's edits: by the bytes that
+//! changed (found here by comparing the texts) with the text they replaced,
+//! under a new content epoch. The rows it made are read back as owned
+//! [`WrappedLine`]s, to compare with a whole wrap
+//! ([`wrap_text_indexed`](super::wrap::wrap_text_indexed)).
+
+use std::cell::RefCell;
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use super::edit_journal::EditJournal;
+use super::line_index::LineSplice;
+use super::rows::Rows;
+use super::text_edit::diff;
+use super::wrap::WrappedLine;
+use super::wrap_cache::{WrapCache, WrapSource, WrapUpdate};
+use crate::text::Font;
+
+/// See the module header.
+#[derive(Default)]
+pub(super) struct TestWrap {
+    cache: WrapCache,
+    journal: EditJournal,
+    text: Rc<RefCell<String>>,
+    epoch: u64,
+}
+
+impl Deref for TestWrap {
+    type Target = WrapCache;
+    fn deref(&self) -> &WrapCache {
+        &self.cache
+    }
+}
+
+impl DerefMut for TestWrap {
+    fn deref_mut(&mut self) -> &mut WrapCache {
+        &mut self.cache
+    }
+}
+
+impl TestWrap {
+    /// Wrap `text`, reached from the text of the last update by the edit
+    /// that changed its bytes (none the first time).
+    pub(super) fn update(
+        &mut self,
+        font: &Arc<Font>,
+        text: &str,
+        font_size: f64,
+        max_width: f64,
+    ) -> (WrapUpdate, Option<LineSplice>) {
+        let old = self.text.replace(text.to_string());
+        if let Some(edit) = diff(&old, text) {
+            let span = (edit.at, edit.removed.len(), edit.inserted.len());
+            self.journal
+                .push(self.epoch, self.epoch + 1, vec![span], Some(&edit.removed));
+            self.epoch += 1;
+        }
+        let source = WrapSource {
+            text,
+            buffer: 1,
+            epoch: self.epoch,
+            journal: Some(&self.journal),
+        };
+        self.cache.update(font, &source, font_size, max_width)
+    }
+
+    /// The rows as owned values.
+    pub(super) fn rows(&self) -> Vec<WrappedLine> {
+        let text = self.text.borrow();
+        let rows = Rows::new(
+            self.cache.index(),
+            std::cell::Ref::map(text, String::as_str),
+        );
+        rows.iter_from(0)
+            .map(|r| WrappedLine {
+                start: r.start,
+                end: r.end,
+                text: r.text.to_string(),
+                hard_break: rows.ends_line_at_newline(&r),
+                pens: Default::default(),
+            })
+            .collect()
+    }
+}

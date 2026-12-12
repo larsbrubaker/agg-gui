@@ -14,8 +14,16 @@
 //!
 //! The text is put together whole only for an outside change (or a read that
 //! must compare it), and the whole text then becomes the new copy.
+//!
+//! Every move of the baseline from the text at one content epoch to the text
+//! at another along edits it knows (or with the text unchanged) is written
+//! to its [`EditJournal`] (`edit_journal.rs`), which the line index and the
+//! word wrap follow instead of comparing the whole text with a copy of it. A
+//! reset to text it does not know the edits to writes nothing, so the chain
+//! breaks there.
 
-use super::text_edit::Edit;
+use super::edit_journal::{EditJournal, Span};
+use super::text_edit::{diff, Edit};
 use crate::widgets::text_field_core::TextEditState;
 
 /// The widest the window of changed bytes grows before the baseline takes a
@@ -40,6 +48,8 @@ pub(super) struct Baseline {
     pub(super) anchor: usize,
     /// The buffer's content epoch when the baseline last matched it.
     pub(super) epoch: u64,
+    /// The edits the baseline moved along, by epoch (see the module header).
+    pub(super) journal: EditJournal,
 }
 
 impl Baseline {
@@ -51,19 +61,27 @@ impl Baseline {
             cursor: st.cursor,
             anchor: st.anchor,
             epoch: st.epoch,
+            journal: EditJournal::default(),
         }
     }
 
     /// Become `st` as it is now: its text (copied again), caret and epoch.
+    /// The journal gets no entry: the edits to this text are not known.
     pub(super) fn reset(&mut self, st: &TextEditState) {
         self.base.clear();
         self.base.push_str(&st.text);
         self.window = None;
-        self.take_caret(st);
+        self.set_caret_and_epoch(st);
     }
 
-    /// Take the caret, selection and epoch of `st`, leaving the text.
+    /// Take the caret, selection and epoch of `st`, whose text is the
+    /// baseline's: the journal records that the text did not change.
     pub(super) fn take_caret(&mut self, st: &TextEditState) {
+        self.journal.push(self.epoch, st.epoch, Vec::new(), None);
+        self.set_caret_and_epoch(st);
+    }
+
+    fn set_caret_and_epoch(&mut self, st: &TextEditState) {
         self.cursor = st.cursor;
         self.anchor = st.anchor;
         self.epoch = st.epoch;
@@ -72,11 +90,17 @@ impl Baseline {
     /// Follow `edits`, applied in order to the baseline's text, which made
     /// `st` (whose caret and epoch are taken too). The window widens over
     /// every byte they touched; it is copied from `st.text`.
+    /// `removed` is the text a lone edit took out, for the journal.
     pub(super) fn follow(
         &mut self,
         edits: impl IntoIterator<Item = (usize, usize, usize)>,
+        removed: Option<&str>,
         st: &TextEditState,
     ) {
+        let edits: Vec<Span> = edits.into_iter().collect();
+        self.journal
+            .push(self.epoch, st.epoch, edits.clone(), removed);
+        self.epoch = st.epoch;
         // (lo, hi in the copy, length in the text now) of the window.
         let mut span = self.window.as_ref().map(|w| (w.lo, w.hi, w.text.len()));
         for (at, removed, inserted) in edits {
@@ -102,12 +126,12 @@ impl Baseline {
                     window.hi = hi;
                     window.text.clear();
                     window.text.push_str(text);
-                    self.take_caret(st);
+                    self.set_caret_and_epoch(st);
                 }
                 None => self.reset(st),
             },
             Some(_) => self.reset(st),
-            None => self.take_caret(st),
+            None => self.set_caret_and_epoch(st),
         }
     }
 
@@ -117,10 +141,41 @@ impl Baseline {
         edits: impl IntoIterator<Item = &'a Edit>,
         st: &TextEditState,
     ) {
+        let edits: Vec<&Edit> = edits.into_iter().collect();
+        let removed = match &edits[..] {
+            [edit] => Some(edit.removed.as_str()),
+            _ => None,
+        };
         let spans = edits
-            .into_iter()
+            .iter()
             .map(|e| (e.at, e.removed.len(), e.inserted.len()));
-        self.follow(spans, st);
+        self.follow(spans, removed, st);
+    }
+
+    /// Journal a change written into the buffer from outside since the
+    /// baseline (not recorded as a step yet; `history.rs`), found by
+    /// comparing the texts, so the line index and the word wrap follow it as
+    /// an edit instead of indexing the text afresh (`wrap_cache.rs`). The
+    /// baseline does not move: the history records the change as it would
+    /// have. Nothing is done when the journal already leads from the
+    /// baseline to `st`.
+    pub(super) fn journal_outside_change(&mut self, st: &TextEditState) {
+        if st.epoch == self.epoch || self.journal.chain(self.epoch, st.epoch).is_some() {
+            return;
+        }
+        let edit = match &self.window {
+            None => diff(&self.base, &st.text),
+            Some(_) => diff(&self.text(), &st.text),
+        };
+        match edit {
+            Some(e) => self.journal.push(
+                self.epoch,
+                st.epoch,
+                vec![(e.at, e.removed.len(), e.inserted.len())],
+                Some(&e.removed),
+            ),
+            None => self.journal.push(self.epoch, st.epoch, Vec::new(), None),
+        }
     }
 
     /// The three parts the text is made of, in order.

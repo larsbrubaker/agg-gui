@@ -45,10 +45,12 @@ impl TextArea {
         let Some(c) = self.composition.take() else {
             return;
         };
-        {
+        let journal = {
             let mut st = self.edit.borrow_mut();
+            let from = st.epoch;
             let end = (c.start + c.len).min(st.text.len());
             let start = c.start.min(end);
+            let shown = st.text.get(start..end).unwrap_or("").to_string();
             st.text.replace_range(start..end, "");
             st.cursor = start;
             st.anchor = start;
@@ -58,8 +60,27 @@ impl TextArea {
                 st.cursor = start + c.replaced.len();
             }
             st.note_text_change();
-        }
+            let inserted = if restore { c.replaced.len() } else { 0 };
+            (from, st.epoch, (start, shown.len(), inserted), shown)
+        };
+        self.journal_ime_edit(journal);
         self.mark_dirty();
+    }
+
+    /// Tell the edit journal (`edit_journal.rs`) of a change a composition
+    /// made, `(from, to, span, removed)`: the history does not record it,
+    /// but the line index and word wrap follow it from there.
+    fn journal_ime_edit(
+        &self,
+        (from, to, span, removed): (u64, u64, (usize, usize, usize), String),
+    ) {
+        if let Some(mut inner) = self.history.try_inner_mut() {
+            if Rc::ptr_eq(&inner.edit, &self.edit) {
+                inner
+                    .undo
+                    .journal_edit(from, to, vec![span], Some(&removed));
+            }
+        }
     }
 
     /// Forget a composition whose range no longer describes the buffer
@@ -191,11 +212,12 @@ impl TextArea {
                     return Some(EventResult::Consumed);
                 };
                 // Continue the composition's anchor, or start one at the
-                // selection.
-                let (start, replaced) = match self.composition.clone() {
+                // selection. Taking the selection out moves no epoch: the
+                // insert below does, for both.
+                let (start, replaced, taken) = match self.composition.clone() {
                     Some(c) => {
                         self.end_composition(false);
-                        (c.start, c.replaced)
+                        (c.start, c.replaced, String::new())
                     }
                     None => {
                         let mut st = self.edit.borrow_mut();
@@ -203,17 +225,25 @@ impl TextArea {
                         let hi = st.cursor.max(st.anchor).min(st.text.len());
                         let replaced = st.text[lo..hi].to_string();
                         st.text.replace_range(lo..hi, "");
-                        (lo, replaced)
+                        (lo, replaced.clone(), replaced)
                     }
                 };
-                {
+                let journal = {
                     let mut st = self.edit.borrow_mut();
+                    let from = st.epoch;
                     st.text.insert_str(start, &preedit.text);
                     let caret = start + preedit.cursor.map_or(preedit.text.len(), |(a, _)| a);
                     st.cursor = caret;
                     st.anchor = caret;
                     st.note_text_change();
-                }
+                    (
+                        from,
+                        st.epoch,
+                        (start, taken.len(), preedit.text.len()),
+                        taken,
+                    )
+                };
+                self.journal_ime_edit(journal);
                 let epoch = self.edit.borrow().epoch;
                 self.composition = Some(Composition {
                     epoch,
@@ -248,8 +278,19 @@ impl TextArea {
         let v = ctx.visuals();
         ctx.set_stroke_color(self.theme.cursor_color.unwrap_or(v.text_color));
         let heavy = c.preedit.cursor.filter(|(a, b)| a != b);
-        for line in &self.cached_lines {
-            let (a, b) = (start.max(line.start), end.min(line.end));
+        // The rows the composition meets, looked up rather than walked.
+        let spans: Vec<(usize, usize)> = {
+            let rows = self.rows();
+            let (first, past) = (
+                rows.first_ending_at_or_after(start),
+                rows.first_starting_at_or_after(end),
+            );
+            rows.range(first..past.max(first))
+                .map(|r| (r.start, r.end))
+                .collect()
+        };
+        for (row_start, row_end) in spans {
+            let (a, b) = (start.max(row_start), end.min(row_end));
             if a >= b {
                 continue;
             }

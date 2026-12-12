@@ -36,14 +36,11 @@ impl TextArea {
     /// The first row with `start <= byte_pos <= end` (a position at a soft
     /// wrap is the end of the row before it), else the last row. Rows are in
     /// text order with starts and ends that never decrease, so that row is
-    /// the first whose end reaches `byte_pos`, found by binary search: the
-    /// caret's row is looked up on every key and paint of a file of millions.
+    /// the first whose end reaches `byte_pos`, found in the line index
+    /// (`rows.rs`): the caret's row is looked up on every key and paint of a
+    /// file of millions.
     pub(super) fn line_for_cursor(&self, byte_pos: usize) -> usize {
-        let i = self.cached_lines.partition_point(|l| l.end < byte_pos);
-        match self.cached_lines.get(i) {
-            Some(l) if l.start <= byte_pos => i,
-            _ => self.cached_lines.len().saturating_sub(1),
-        }
+        self.rows().row_for_byte(byte_pos)
     }
 
     /// The rows whose band `[top - line_h, top]` may meet the vertical clip
@@ -52,7 +49,7 @@ impl TextArea {
     /// never drops a row. Paint loops over it and still tests each row, so a
     /// raster visits the rows on screen rather than every row of the file.
     pub(super) fn rows_near_clip(&self, clip_lo: f64, clip_hi: f64) -> std::ops::Range<usize> {
-        let n = self.cached_lines.len();
+        let n = self.row_count();
         let h = self.cached_line_h;
         if n == 0 || h <= 0.0 || !h.is_finite() {
             return 0..n;
@@ -71,7 +68,8 @@ impl TextArea {
     /// Hit-test a widget-local point to a text byte offset.  Clamps to
     /// `[0, text.len()]` at the edges.  `local` is Y-UP.
     pub(super) fn byte_offset_at(&self, local: Point) -> usize {
-        if self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+        let rows = self.rows();
+        if rows.is_empty() || self.cached_line_h <= 0.0 {
             return 0;
         }
         // Visual lines stack top-to-bottom; Y-up flips their y coords.
@@ -82,28 +80,30 @@ impl TextArea {
         if line_idx < 0 {
             line_idx = 0;
         }
-        if line_idx as usize >= self.cached_lines.len() {
-            line_idx = self.cached_lines.len() as isize - 1;
+        if line_idx as usize >= rows.len() {
+            line_idx = rows.len() as isize - 1;
         }
-        let line = &self.cached_lines[line_idx as usize];
+        let Some(line) = rows.get(line_idx as usize) else {
+            return 0;
+        };
         // X hit test: walk chars in the line's rendered text and pick
         // the nearest grapheme boundary (`long_row.rs`, from the row's
         // checkpoints when it is long). The line's x start folds in the
         // horizontal-alignment shift.
-        let pad_x = self.line_x_start(line);
+        let pad_x = self.line_x_start(&line);
         let rel_x = (local.x - pad_x).max(0.0);
-        line.start + self.row_nearest_boundary(line, rel_x)
+        line.start + self.row_nearest_boundary(&line, rel_x)
     }
 
     /// Screen position (widget-local, Y-UP) of the given cursor byte
     /// offset.  Returns the bottom-left corner of the cursor glyph
     /// cell.
     pub(super) fn pos_for_cursor(&self, byte_pos: usize) -> Point {
-        if self.cached_lines.is_empty() {
+        let rows = self.rows();
+        let line_idx = rows.row_for_byte(byte_pos);
+        let Some(line) = rows.get(line_idx) else {
             return Point::ORIGIN;
-        }
-        let line_idx = self.line_for_cursor(byte_pos);
-        let line = &self.cached_lines[line_idx];
+        };
         // Measure against the *source* substring, not `line.text`: the wrap
         // layout trims trailing whitespace from `line.text`, so a caret sitting
         // after typed trailing spaces would otherwise collapse back to the last
@@ -112,13 +112,12 @@ impl TextArea {
         // space, matching egui. Falls back to the trimmed text on the (shouldn't
         // happen) chance byte_pos isn't a source char boundary.
         let seg_end = byte_pos.clamp(line.start, line.end);
-        let x = self.line_x_start(line) + {
-            let st = self.edit.borrow();
-            let seg = st.text.get(line.start..seg_end).unwrap_or_else(|| {
+        let x = self.line_x_start(&line) + {
+            let seg = rows.text().get(line.start..seg_end).unwrap_or_else(|| {
                 let offset = byte_pos.saturating_sub(line.start).min(line.text.len());
-                &line.text[..offset]
+                line.text.get(..offset).unwrap_or(line.text)
             });
-            self.row_prefix_x(line, seg)
+            self.row_prefix_x(&line, seg)
         };
         // Y-up: line i top-edge folds in the vertical-alignment shift.
         let line_top = self.line_top_y(line_idx);

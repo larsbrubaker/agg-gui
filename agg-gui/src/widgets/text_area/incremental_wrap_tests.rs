@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use super::wrap::{wrap_text_indexed, WrappedLine};
-use super::wrap_cache::{WrapCache, WrapUpdate};
+use super::wrap_cache::WrapUpdate;
+use super::wrap_harness::TestWrap;
 use super::*;
 use crate::event::{Event, Key, Modifiers};
 use crate::widget::Widget;
@@ -92,9 +93,8 @@ fn check_random_edits(font: &Arc<Font>, max_width: f64, seed: u64) {
     let mut text = String::from(
         "fn main() {\n    let x = 1; // a comment that runs on and on past the edge\n}\n\nend",
     );
-    let mut cache = WrapCache::default();
-    let mut cached = Vec::new();
-    cache.update(&font, &text, size, max_width, &mut cached);
+    let mut cache = TestWrap::default();
+    cache.update(&font, &text, size, max_width);
     let mut rng = Lcg(seed);
     for step in 0..300 {
         let a = floor_boundary(&text, rng.below(text.len() + 1));
@@ -105,12 +105,12 @@ fn check_random_edits(font: &Arc<Font>, max_width: f64, seed: u64) {
         } else {
             PIECES[rng.below(PIECES.len())]
         };
-        let old = rows(&cached);
+        let old = rows(&cache.rows());
         text.replace_range(a..b, piece);
-        let (update, _) = cache.update(&font, &text, size, max_width, &mut cached);
+        let (update, _) = cache.update(&font, &text, size, max_width);
         let fresh = wrap_text_indexed(&font, &text, size, max_width);
         assert_eq!(
-            rows(&cached),
+            rows(&cache.rows()),
             rows(&fresh),
             "step {step}: replaced {a}..{b} with {piece:?} in {text:?}"
         );
@@ -160,22 +160,21 @@ fn incremental_wrap_matches_a_full_wrap_after_random_edits() {
 fn a_new_width_rewraps_from_scratch() {
     let font = font();
     let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
-    let mut cache = WrapCache::default();
-    let mut cached = Vec::new();
+    let mut cache = TestWrap::default();
     assert_eq!(
-        cache.update(&font, text, 14.0, 500.0, &mut cached).0,
+        cache.update(&font, text, 14.0, 500.0).0,
         WrapUpdate::Rebuilt
     );
     assert_eq!(
-        cache.update(&font, text, 14.0, 500.0, &mut cached).0,
+        cache.update(&font, text, 14.0, 500.0).0,
         WrapUpdate::Unchanged
     );
     assert_eq!(
-        cache.update(&font, text, 14.0, 100.0, &mut cached).0,
+        cache.update(&font, text, 14.0, 100.0).0,
         WrapUpdate::Rebuilt
     );
     assert_eq!(
-        rows(&cached),
+        rows(&cache.rows()),
         rows(&wrap_text_indexed(&font, text, 14.0, 100.0))
     );
 }
@@ -239,7 +238,7 @@ fn a_keystroke_wraps_and_shapes_only_the_edited_line() {
         area.font_size,
         area.wrap_width(area.inner_width()),
     );
-    assert_eq!(rows(&area.cached_lines), rows(&fresh));
+    assert_eq!(rows(&area.cached_lines()), rows(&fresh));
 }
 
 /// [`PenShaper::surely_fits`](crate::text::PenShaper::surely_fits) only
@@ -328,7 +327,7 @@ fn a_rebuild_after_a_typography_change_rewraps() {
     };
     let mut first = TextArea::new(Arc::clone(&font)).with_history(history.clone());
     paint(&mut first);
-    let before = rows(&first.cached_lines);
+    let before = rows(&first.cached_lines());
     drop(first);
 
     let spacing = crate::font_settings::current_interval();
@@ -342,7 +341,7 @@ fn a_rebuild_after_a_typography_change_rewraps() {
         rebuilt.font_size,
         width,
     ));
-    let got = rows(&rebuilt.cached_lines);
+    let got = rows(&rebuilt.cached_lines());
     crate::font_settings::set_interval(spacing);
     assert_ne!(
         expected, before,

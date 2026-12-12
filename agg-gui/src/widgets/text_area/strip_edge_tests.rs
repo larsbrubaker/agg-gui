@@ -126,13 +126,13 @@ fn edit_against_full(
 /// The row partly cut off by the bottom of the viewport.
 fn bottom_visible_row(ta: &TextArea) -> usize {
     let rows = (ta.scroll_offset() + ta.inner_height()) / ta.cached_line_h;
-    (rows.floor() as usize).min(ta.cached_lines.len() - 1)
+    (rows.floor() as usize).min(ta.cached_lines().len() - 1)
 }
 
 #[test]
 fn a_strip_edit_on_the_bottom_visible_row_matches_a_full_raster() {
     let (did_strip, diff) = strip_against_full(
-        |ta| ta.cached_lines[bottom_visible_row(ta)].start,
+        |ta| ta.cached_lines()[bottom_visible_row(ta)].start,
         "X",
         0.0,
         1.0,
@@ -150,7 +150,7 @@ fn a_strip_edit_on_the_bottom_visible_row_matches_a_full_raster() {
 fn a_strip_that_reaches_the_band_bottom_matches_a_full_raster() {
     // A new line near the top shifts every row below it, so the strip runs to
     // the bottom of the band.
-    let (did_strip, diff) = strip_against_full(|ta| ta.cached_lines[2].start, "new\n", 0.0, 1.0);
+    let (did_strip, diff) = strip_against_full(|ta| ta.cached_lines()[2].start, "new\n", 0.0, 1.0);
     assert!(did_strip, "setup: the edit takes the strip path");
     assert!(
         diff.is_empty(),
@@ -165,7 +165,7 @@ fn a_strip_at_the_end_of_the_document_matches_a_full_raster() {
     // Scrolled to the end the band has no over-scan below, so the strip's
     // bottom is the viewport's.
     let (did_strip, diff) = strip_against_full(
-        |ta| ta.cached_lines[ta.cached_lines.len() - 1].start,
+        |ta| ta.cached_lines()[ta.cached_lines().len() - 1].start,
         "X",
         f64::MAX,
         1.0,
@@ -188,7 +188,7 @@ fn a_strip_matches_a_full_raster_at_fractional_device_scales() {
     for scale in [1.25, 1.5, 1.1] {
         for (at_row, s) in (0..6usize).flat_map(|r| [(r, "X"), (r, "new\n")]) {
             let (did_strip, diff) =
-                strip_against_full(|ta| ta.cached_lines[at_row].start, s, 0.0, scale);
+                strip_against_full(|ta| ta.cached_lines()[at_row].start, s, 0.0, scale);
             assert!(did_strip, "setup: the edit takes the strip path at {scale}");
             assert!(
                 diff.is_empty(),
@@ -207,7 +207,7 @@ fn a_strip_matches_a_full_raster_at_fractional_device_scales() {
 #[test]
 fn an_edit_whose_planes_cannot_be_reused_repaints_everything() {
     let (did_strip, diff) = edit_against_full(
-        |ta| ta.cached_lines[2].start,
+        |ta| ta.cached_lines()[2].start,
         "new\n",
         0.0,
         1.0,

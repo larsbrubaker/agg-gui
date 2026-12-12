@@ -17,6 +17,14 @@ fn font() -> Arc<Font> {
     Arc::new(Font::from_slice(FONT_BYTES).expect("font"))
 }
 
+/// The first row of every source line, read through the watch's row
+/// queries: the map a gutter numbers rows by.
+pub(super) fn source_line_rows(watch: &TextAreaScrollInfo) -> Vec<usize> {
+    (0..watch.line_count())
+        .map(|line| watch.first_row_of_line(line))
+        .collect()
+}
+
 fn watch() -> Rc<RefCell<TextAreaScrollInfo>> {
     Rc::new(RefCell::new(TextAreaScrollInfo::default()))
 }
@@ -63,7 +71,7 @@ fn scroll_watch_offset_mirrors_live_offset() {
     );
 }
 
-/// `source_line_rows` must account for soft-wrapping: a source line that wraps
+/// The row queries ([`TextAreaScrollInfo::first_row_of_line`]) must account for soft-wrapping: a source line that wraps
 /// into several visual rows pushes every later source line's first-row index
 /// down by the extra rows. This is what the gutter needs to number wrapped
 /// files correctly — the follow-up regression.
@@ -79,7 +87,7 @@ fn source_line_rows_maps_wrapped_lines() {
         .with_scroll_watch(Rc::clone(&w));
     ta.layout(Size::new(70.0, 400.0));
 
-    let rows = w.borrow().source_line_rows.clone();
+    let rows = source_line_rows(&w.borrow());
     assert_eq!(rows.len(), 3, "three source lines");
     assert_eq!(rows[0], 0, "line 1 starts at row 0");
     assert_eq!(
@@ -109,7 +117,7 @@ fn source_line_rows_update_after_edit_changes_wrapping() {
         .with_scroll_watch(Rc::clone(&w));
     ta.layout(Size::new(70.0, 400.0));
     assert!(
-        w.borrow().source_line_rows[2] > 2,
+        w.borrow().first_row_of_line(2) > 2,
         "precondition: the middle line wraps before the edit"
     );
 
@@ -126,7 +134,7 @@ fn source_line_rows_update_after_edit_changes_wrapping() {
     ta.layout(Size::new(70.0, 400.0));
 
     assert_eq!(
-        w.borrow().source_line_rows,
+        source_line_rows(&w.borrow()),
         vec![0, 1, 2],
         "with no wrapping the map degenerates to rows[i]==i"
     );
@@ -153,17 +161,17 @@ fn a_watch_shared_with_another_area_gets_the_editing_areas_map() {
         .with_text(&plain_text)
         .with_scroll_watch(Rc::clone(&w));
     b.layout(size);
-    assert_eq!(w.borrow().source_line_rows, (0..10).collect::<Vec<_>>());
+    assert_eq!(source_line_rows(&w.borrow()), (0..10).collect::<Vec<_>>());
     // Enter at the start of line 3 of the wrapped area.
     let at = wrapped_text.find("l2").expect("line 3");
     a.set_anchor_and_caret(at, at);
     a.insert_str("\n");
     a.layout(size);
     let mut want = vec![0];
-    for (i, row) in a.cached_lines.iter().enumerate() {
+    for (i, row) in a.cached_lines().iter().enumerate() {
         if row.hard_break {
             want.push(i + 1);
         }
     }
-    assert_eq!(w.borrow().source_line_rows, want);
+    assert_eq!(source_line_rows(&w.borrow()), want);
 }

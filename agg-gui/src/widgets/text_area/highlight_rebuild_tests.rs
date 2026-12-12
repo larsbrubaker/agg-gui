@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::highlight_cache_tests::{block_comment_spans, BlockComments, COMMENT};
+use super::scroll_watch_tests::source_line_rows;
 use super::*;
 use crate::color::Color;
 use crate::framebuffer::Framebuffer;
@@ -61,13 +62,12 @@ fn assert_painted_rows_match(ta: &TextArea, text: &str) {
     let reference = reference_spans(text);
     let top = (ta.vbar.offset / ta.cached_line_h).floor() as usize;
     let shown = (ta.inner_height() / ta.cached_line_h).ceil() as usize;
-    let last = (top + shown).min(ta.cached_lines.len() - 1);
-    let rows = ta.cached_lines[top..=last]
-        .iter()
-        .zip(&reference[top..=last]);
+    let lines = ta.cached_lines();
+    let last = (top + shown).min(lines.len() - 1);
+    let rows = lines[top..=last].iter().zip(&reference[top..=last]);
     for (row, (line, expected)) in (top..).zip(rows) {
         assert_eq!(
-            ta.row_spans(line),
+            ta.row_spans(&line.as_row()),
             Some(expected.clone()),
             "row {row} ({:?})",
             line.text
@@ -124,8 +124,8 @@ fn a_rebuild_after_an_edit_highlights_the_edit_and_colours_follow_it() {
     let text = rebuilt.text();
     assert_painted_rows_match(&rebuilt, &text);
     assert_eq!(
-        rebuilt.row_spans(&rebuilt.cached_lines[3].clone()),
-        Some(vec![(0, rebuilt.cached_lines[3].text.len(), COMMENT)]),
+        rebuilt.row_spans(&rebuilt.cached_lines()[3].clone().as_row()),
+        Some(vec![(0, rebuilt.cached_lines()[3].text.len(), COMMENT)]),
         "the rows below the opener are comment"
     );
 }
@@ -160,14 +160,17 @@ fn a_rebuild_with_another_highlighter_does_not_take_over_its_colours() {
     // Same type, another revision: a different highlighting.
     let mut blue = build(BLUE, 1);
     layout_and_paint(&mut blue, &mut fb);
-    let row = blue.cached_lines[0].clone();
-    assert_eq!(blue.row_spans(&row), Some(vec![(0, row.text.len(), BLUE)]));
+    let row = blue.cached_lines()[0].clone();
+    assert_eq!(
+        blue.row_spans(&row.as_row()),
+        Some(vec![(0, row.text.len(), BLUE)])
+    );
     drop(blue);
     // Another type altogether.
     let calls = Rc::new(Cell::new(0));
     let mut comments = on_history(&history, &calls);
     layout_and_paint(&mut comments, &mut fb);
-    assert_eq!(comments.row_spans(&row), Some(vec![]));
+    assert_eq!(comments.row_spans(&row.as_row()), Some(vec![]));
 }
 
 #[test]
@@ -188,8 +191,11 @@ fn rows_at_the_bottom_of_a_long_file_are_coloured_as_from_the_top() {
     ta.set_scroll_offset(end);
     layout_and_paint(&mut ta, &mut fb);
     assert_painted_rows_match(&ta, &text);
-    let inside = ta.cached_lines[9_985].clone();
-    assert!(ta.row_spans(&inside).is_some(), "row 9985 is painted");
+    let inside = ta.cached_lines()[9_985].clone();
+    assert!(
+        ta.row_spans(&inside.as_row()).is_some(),
+        "row 9985 is painted"
+    );
 }
 
 /// Count of pixels differing between two framebuffers.
@@ -258,13 +264,13 @@ fn a_rebuild_publishes_the_row_map_to_its_new_scroll_watch() {
     let mut first = build(&first_watch);
     layout_and_paint(&mut first, &mut fb);
     let rows: Vec<usize> = (0..50).collect();
-    assert_eq!(first_watch.borrow().source_line_rows, rows, "setup");
+    assert_eq!(source_line_rows(&first_watch.borrow()), rows, "setup");
     drop(first);
 
     let watch = Rc::new(RefCell::new(TextAreaScrollInfo::default()));
     let mut rebuilt = build(&watch);
     layout_and_paint(&mut rebuilt, &mut fb);
-    assert_eq!(watch.borrow().source_line_rows, rows);
+    assert_eq!(source_line_rows(&watch.borrow()), rows);
 }
 
 /// Parked layouts are kept for the few histories parked most recently

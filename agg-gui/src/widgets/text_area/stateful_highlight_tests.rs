@@ -62,8 +62,8 @@ fn remove(ta: &mut TextArea, at: usize, len: usize) {
 
 /// Whether wrapped row `row` paints wholly in the comment colour.
 fn row_is_comment(ta: &TextArea, row: usize) -> bool {
-    let line = &ta.cached_lines[row];
-    ta.row_spans(line) == Some(vec![(0, line.text.len(), COMMENT)])
+    let line = &ta.cached_lines()[row];
+    ta.row_spans(&line.as_row()) == Some(vec![(0, line.text.len(), COMMENT)])
 }
 
 fn area(text: String, calls: &Rc<Cell<u64>>) -> TextArea {
@@ -189,12 +189,15 @@ fn a_wrapped_comment_line_is_coloured_on_every_row() {
     let mut ta = area(long, &calls);
     let mut fb = Framebuffer::new(200, 300);
     layout_and_paint(&mut ta, &mut fb);
-    let rows = ta.cached_lines.len() - 1;
+    let rows = ta.cached_lines().len() - 1;
     assert!(rows > 2, "the comment wraps over several rows");
     for row in 0..rows {
         assert!(row_is_comment(&ta, row), "row {row} is comment");
     }
-    assert_eq!(ta.row_spans(&ta.cached_lines[rows].clone()), Some(vec![]));
+    assert_eq!(
+        ta.row_spans(&ta.cached_lines()[rows].clone().as_row()),
+        Some(vec![])
+    );
 }
 
 /// A highlighter colouring every line in a colour set from outside, bumping
@@ -221,12 +224,12 @@ fn a_revision_bump_recolours_without_a_text_change() {
         .with_stateful_highlighter(Tinted(Rc::clone(&tint)));
     let mut fb = Framebuffer::new(200, 100);
     layout_and_paint(&mut ta, &mut fb);
-    let line = ta.cached_lines[0].clone();
-    assert_eq!(ta.row_spans(&line), Some(vec![(0, 9, RED)]));
+    let line = ta.cached_lines()[0].clone();
+    assert_eq!(ta.row_spans(&line.as_row()), Some(vec![(0, 9, RED)]));
     let sig = ta.cache_sig();
     tint.set((1, BLUE));
     layout_and_paint(&mut ta, &mut fb);
-    assert_eq!(ta.row_spans(&line), Some(vec![(0, 9, BLUE)]));
+    assert_eq!(ta.row_spans(&line.as_row()), Some(vec![(0, 9, BLUE)]));
     assert!(
         ta.cache_sig() != sig,
         "the revision is in the cache signature"
@@ -245,7 +248,7 @@ fn the_closure_highlighter_still_sees_each_wrapped_row() {
         });
     let mut fb = Framebuffer::new(200, 300);
     layout_and_paint(&mut ta, &mut fb);
-    let rows: Vec<String> = ta.cached_lines.iter().map(|r| r.text.clone()).collect();
+    let rows: Vec<String> = ta.cached_lines().iter().map(|r| r.text.clone()).collect();
     let seen = seen.borrow();
     for row in rows.iter().filter(|r| !r.is_empty()) {
         assert!(seen.contains(row), "the closure is handed the row {row:?}");

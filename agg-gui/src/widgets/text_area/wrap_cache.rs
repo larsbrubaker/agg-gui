@@ -1,40 +1,42 @@
-//! The incremental word wrap behind [`TextArea`](super::TextArea)'s row cache
-//! (`cached_lines`): after an edit, only the source lines the edit touched are
-//! wrapped again, so a keystroke in a 100k-line file costs one line's wrap
-//! rather than the file's.
+//! The incremental word wrap behind [`TextArea`](super::TextArea)'s rows:
+//! after an edit, only the source lines the edit touched are wrapped again,
+//! so a keystroke in a 100k-line file costs one line's wrap rather than the
+//! file's, and no copy of the text is kept to find what changed.
 //!
 //! Each source line (paragraph) wraps on its own (`wrap.rs`,
 //! [`wrap_paragraph`]), so the rows of an unchanged line depend only on its
-//! text and where it starts. The edit is located the way the stateful
-//! highlighter locates it (`highlight_cache.rs`): a [`LineIndex`] holds a
-//! copy of the text last wrapped and diffs the new text against it (a common
-//! prefix and suffix, compared a block at a time), giving the old source lines
-//! that became new ones. Their rows are found by binary search on the rows'
-//! start bytes, re-wrapped and spliced in; the rows after them keep their
-//! text and move by the edit's byte delta. An edit inside one long line
-//! narrows that further to the rows around the edit (`wrap_resume.rs`), so a
-//! keystroke in a megabyte line re-makes a few rows.
+//! text. The rows live in the line index (`line_index.rs`), as byte ranges of
+//! their lines (`line_tree.rs`), so the rows of the lines after an edit do
+//! not move in memory or change at all. The edit is located by the bytes it
+//! changed, which the undo history's edit journal reports from epoch to
+//! epoch of the buffer (`edit_journal.rs`): their covering span names the
+//! old source lines that became new ones, and those are re-wrapped and
+//! replaced. An edit inside one long line narrows that further to the rows
+//! around the edit (`wrap_resume.rs`), so a keystroke in a megabyte line
+//! re-makes a few rows. A change the journal cannot account for (a write
+//! from outside the area the history has not caught up with, text set from
+//! scratch, another buffer) indexes and wraps the text afresh.
 //!
-//! A change of wrap width, font or font size wraps everything again from
-//! scratch. The index is the only copy of the text the area keeps besides
-//! the buffer: the stateful highlighter (`highlight_cache.rs`) reads its lines
-//! from it and is handed each edit's [`LineSplice`], and the area's history
-//! handle answers line and caret queries from it (`line_query.rs`), which is
-//! why it is shared ([`WrapCache::shared_index`]). The result is always the
-//! rows [`wrap_text_indexed`] would make
-//! for the new text (`incremental_wrap_tests.rs` checks that after random
-//! edits).
+//! A change of wrap width, font or font size wraps every line again. The
+//! index is shared ([`WrapCache::shared_index`]): the stateful highlighter
+//! (`highlight_cache.rs`) reads its lines and is handed each edit's
+//! [`LineSplice`], the area's history handle answers line and caret queries
+//! from it (`line_query.rs`), and a scroll watch answers row queries from it
+//! (`scroll.rs`). The result is always the rows a whole wrap of the new text
+//! makes (`incremental_wrap_tests.rs` checks that after random edits).
 
 use std::cell::{Ref, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use super::band::diff_line_range;
-use super::highlight_cache::{LineIndex, LineSplice};
+use super::band::{diff_row_range, RowEdit};
+use super::edit_journal::{cover, Chain, EditJournal};
+use super::line_index::{LineIndex, LineSplice};
+use super::line_tree::{LineRows, Row};
 use super::row_pens::shapes_by_window;
-use super::wrap::{wrap_paragraph, wrap_text_indexed, WrappedLine};
+use super::wrap::{line_rows, wrap_paragraph};
 use super::wrap_resume::{rewrap_from_edit, EditedParagraph, LONG_PARAGRAPH};
-use crate::text::{with_pen_shaper, Font};
+use crate::text::{with_pen_shaper, Font, PenRun, PenShaper};
 
 /// What the rows were wrapped for: a change of any of these re-wraps all.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,13 +60,15 @@ pub(super) enum WrapUpdate {
     /// Every row was wrapped from scratch.
     Rebuilt,
     /// An edit re-wrapped some source lines. The range is
-    /// [`diff_line_range`]'s over the rows: `(first, last, count_changed)`
+    /// [`diff_row_range`]'s over the rows: `(first, last, count_changed)`
     /// in new row indices, `None` when the rows render as before.
     Spliced(Option<(usize, usize, bool)>),
 }
 
 /// Which rows an edit replaced: old rows `lo..old_hi` became new rows
-/// `lo..new_hi`, and the rows after them are the old rows from `old_hi` on.
+/// `lo..new_hi`, and the rows after them are the old rows from `old_hi` on
+/// (test introspection: a keystroke in a long line must replace a few rows).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowSplice {
     pub(super) lo: usize,
@@ -72,19 +76,29 @@ pub(super) struct RowSplice {
     pub(super) new_hi: usize,
 }
 
-/// The source-line index and wrap key the rows were made from; see the
-/// module header.
+/// What the text to wrap is: its bytes, the buffer it is (by address) and
+/// the buffer's content epoch, and the journal of the buffer's edits.
+pub(super) struct WrapSource<'a> {
+    pub(super) text: &'a str,
+    pub(super) buffer: usize,
+    pub(super) epoch: u64,
+    pub(super) journal: Option<&'a EditJournal>,
+}
+
+/// The source-line index with the rows, and the wrap key they were made
+/// for; see the module header.
 #[derive(Default)]
 pub(super) struct WrapCache {
     index: Rc<RefCell<LineIndex>>,
     key: Option<WrapKey>,
+    /// The buffer the index holds the text of, by address.
+    buffer: usize,
     /// The rows the last [`update`](WrapCache::update) re-wrapped, when it
-    /// spliced (for the scroll watch's row map, `scroll.rs`).
+    /// spliced (tests).
+    #[cfg(test)]
     row_splice: Option<RowSplice>,
-    /// Length of the text the index holds, for the byte delta of an edit.
-    text_len: usize,
     /// Pen positions of the paragraph being wrapped, reused between lines.
-    scratch: crate::text::PenRun,
+    scratch: PenRun,
     /// Source lines wrapped so far (test introspection: a keystroke must
     /// wrap the lines it touched, not the file).
     #[cfg(test)]
@@ -95,41 +109,57 @@ pub(super) struct WrapCache {
     pub(super) rows_resumed: u64,
 }
 
+/// An edit inside one long line, re-wrapped from its old rows
+/// (`wrap_resume.rs`): old rows `first..old_end` of the line became `count`
+/// new rows.
+#[derive(Clone, Copy)]
+struct Resumed {
+    first: usize,
+    old_end: usize,
+    count: usize,
+}
+
+/// Wrap `para` at `max_width` into the rows a line entry keeps.
+fn wrap_line(
+    para: &str,
+    max_width: f64,
+    shaper: &mut PenShaper,
+    scratch: &mut PenRun,
+) -> Option<Box<LineRows>> {
+    let mut rows = Vec::new();
+    wrap_paragraph(para, max_width, shaper, scratch, &mut rows);
+    line_rows(para, rows)
+}
+
 impl WrapCache {
-    /// The source lines of the text last wrapped (shared with the stateful
-    /// highlighter, `highlight_cache.rs`).
+    /// The source lines and rows of the text last wrapped.
     pub(super) fn index(&self) -> Ref<'_, LineIndex> {
         self.index.borrow()
     }
 
     /// The index, for a reader that outlives no edit of it: the history
-    /// handle's line queries (`line_query.rs`), which check its epoch.
+    /// handle's line queries (`line_query.rs`) and a scroll watch's row
+    /// queries (`scroll.rs`), which check its epoch.
     pub(super) fn shared_index(&self) -> Weak<RefCell<LineIndex>> {
         Rc::downgrade(&self.index)
     }
 
-    /// Record that the text last given to [`update`](Self::update) is the
-    /// edit state's text at `epoch`.
-    pub(super) fn note_epoch(&self, epoch: u64) {
-        self.index.borrow_mut().set_epoch(epoch);
-    }
-
     /// The rows the last update replaced, if it spliced rather than leaving
     /// the rows as they were or wrapping them all.
+    #[cfg(test)]
     pub(super) fn row_splice(&self) -> Option<RowSplice> {
         self.row_splice
     }
 
-    /// Bring `rows` up to `text` wrapped at `max_width`. Also returns which
-    /// source lines the text changed in since the last update, for the
-    /// stateful highlighter's cache (all of them the first time).
+    /// Bring the rows up to `source` wrapped at `max_width`. Also returns
+    /// which source lines the text changed in since the last update, for the
+    /// stateful highlighter's cache (all of them when the index is built).
     pub(super) fn update(
         &mut self,
         font: &Arc<Font>,
-        text: &str,
+        source: &WrapSource<'_>,
         font_size: f64,
         max_width: f64,
-        rows: &mut Vec<WrappedLine>,
     ) -> (WrapUpdate, Option<LineSplice>) {
         let key = WrapKey {
             max_width_bits: max_width.to_bits(),
@@ -138,115 +168,271 @@ impl WrapCache {
             tabular_digits: font.tabular_digits(),
             typography_epoch: crate::font_settings::current_thread_typography_epoch(),
         };
-        let old_len = self.text_len;
-        let splice = self.index.borrow_mut().apply(text);
-        self.text_len = text.len();
-        self.row_splice = None;
-        if self.key != Some(key) || rows.is_empty() {
-            *rows = wrap_text_indexed(font, text, font_size, max_width);
-            self.key = Some(key);
-            #[cfg(test)]
-            {
-                self.paragraphs_wrapped += self.index.borrow().starts().len() as u64;
-            }
-            return (WrapUpdate::Rebuilt, splice);
-        }
-        let Some(splice) = splice else {
-            return (WrapUpdate::Unchanged, None);
-        };
-        let delta = text.len() as isize - old_len as isize;
-        let index = self.index.borrow();
-        let starts = index.starts();
-        let line_count = starts.len();
-        // Old rows of the replaced source lines: from the first row of line
-        // `first` (whose start did not move) to the first row of the first
-        // kept line, at its old start.
-        let row_lo = rows.partition_point(|r| r.start < starts[splice.first]);
-        let row_hi = match starts.get(splice.new_end) {
-            Some(&kept_start) => {
-                let old_start = (kept_start as isize - delta) as usize;
-                rows.partition_point(|r| r.start < old_start)
-            }
-            None => rows.len(),
-        };
-        let mut fresh = Vec::new();
-        let scratch = &mut self.scratch;
-        // An edit inside one long line re-makes only the rows around it
-        // (`wrap_resume.rs`); the rows of the line before and after them
-        // stay, so the replaced range narrows to those rows.
-        let (s, e) = index.line_range(splice.first);
-        let resumable = splice.old_end == splice.first + 1
-            && splice.new_end == splice.first + 1
-            && max_width.is_finite()
-            && e - s >= LONG_PARAGRAPH
-            && row_hi - row_lo >= 2
-            && shapes_by_window(&text[s..e]);
-        let (row_lo, row_hi) = match index.last_edit().filter(|_| resumable) {
-            Some(edit) => {
-                let para = EditedParagraph {
-                    para: &text[s..e],
-                    abs_start: s,
-                    hard_break: splice.first + 1 < line_count,
-                    edit,
-                };
-                let resumed = with_pen_shaper(font, font_size, |shaper| {
-                    rewrap_from_edit(&para, max_width, shaper, scratch, &rows[row_lo..row_hi])
-                });
-                #[cfg(test)]
-                {
-                    self.rows_resumed += resumed.rows.len() as u64;
-                }
-                fresh = resumed.rows;
-                (row_lo + resumed.first, row_lo + resumed.old_end)
-            }
-            None => {
-                with_pen_shaper(font, font_size, |shaper| {
-                    for line in splice.first..splice.new_end {
-                        let (s, e) = index.line_range(line);
-                        wrap_paragraph(
-                            &text[s..e],
-                            s,
-                            line + 1 < line_count,
-                            max_width,
-                            shaper,
-                            scratch,
-                            &mut fresh,
-                        );
-                    }
-                });
-                (row_lo, row_hi)
-            }
-        };
         #[cfg(test)]
         {
-            self.paragraphs_wrapped += (splice.new_end - splice.first) as u64;
+            self.row_splice = None;
         }
-        for row in &mut rows[row_hi..] {
-            row.start = (row.start as isize + delta) as usize;
-            row.end = (row.end as isize + delta) as usize;
-        }
-        // An edited unwrapped line keeps its pen checkpoints before the edit
-        // and moves those after it (`row_pens.rs`): a long line measured
-        // to its end is not measured again from its start.
-        if let ([old], [new], Some(edit)) = (&rows[row_lo..row_hi], &fresh[..], index.last_edit()) {
-            if let Some(pens) = old.pens.take() {
-                if old.start == new.start && edit.0 >= new.start {
-                    let rel = (edit.0 - new.start, edit.1 - new.start, edit.2 - new.start);
-                    let moved = with_pen_shaper(font, font_size, |shaper| {
-                        pens.follow_edit(&new.text, rel, shaper)
+        let index_rc = Rc::clone(&self.index);
+        let mut index = index_rc.borrow_mut();
+        let text = source.text;
+        // The edits from the indexed text to `text`, when they are known.
+        let chain = match index.epoch() {
+            _ if !index.is_built() || self.buffer != source.buffer => None,
+            Some(e) if e == source.epoch => Some(Chain {
+                spans: Vec::new(),
+                removed: None,
+            }),
+            Some(e) => source.journal.and_then(|j| j.chain(e, source.epoch)),
+            None => None,
+        };
+        let span = chain.as_ref().map(|c| cover(&c.spans));
+        let removed = chain.and_then(|c| c.removed);
+        let rewrap_all = self.key != Some(key);
+        self.key = Some(key);
+        self.buffer = source.buffer;
+        let scratch = &mut self.scratch;
+        #[cfg(test)]
+        let mut counts = (0u64, 0u64);
+        let result = with_pen_shaper(font, font_size, |shaper| {
+            let mut wrap = |_: usize, para: &str, _: bool| {
+                #[cfg(test)]
+                {
+                    counts.0 += 1;
+                }
+                wrap_line(para, max_width, shaper, scratch)
+            };
+            match span {
+                // The text is the indexed one.
+                Some(None) if index.text_len() == text.len() => {
+                    if rewrap_all {
+                        index.rewrap_all(text, &mut wrap);
+                        (WrapUpdate::Rebuilt, None)
+                    } else {
+                        (WrapUpdate::Unchanged, None)
+                    }
+                }
+                // An edit, and a new wrap: the lines follow the edit, then
+                // every line is wrapped again.
+                Some(Some(span)) if rewrap_all => {
+                    let old = index.line_count();
+                    let splice = index.apply_span(text, span, &mut |_, _, _| None);
+                    index.rewrap_all(text, &mut wrap);
+                    let splice = splice.unwrap_or(LineSplice {
+                        first: 0,
+                        old_end: old,
+                        new_end: index.line_count(),
                     });
-                    new.pens.put(Box::new(moved));
+                    (WrapUpdate::Rebuilt, Some(splice))
+                }
+                Some(Some(span)) => {
+                    let edit = RowEdit {
+                        text,
+                        span,
+                        removed: removed.as_deref(),
+                    };
+                    let done = splice_edit(&mut index, &edit, max_width, shaper, scratch);
+                    #[cfg(test)]
+                    {
+                        self.row_splice =
+                            done.rows
+                                .map(|(lo, old_hi, new_hi)| RowSplice { lo, old_hi, new_hi });
+                        if let Some(s) = done.lines {
+                            counts.0 += (s.new_end - s.first) as u64;
+                        }
+                        counts.1 += done.resumed_rows as u64;
+                    }
+                    (done.update, done.lines)
+                }
+                // Not known: index and wrap the text afresh.
+                _ => {
+                    let old = index.line_count();
+                    index.reset_with(text, &mut wrap);
+                    let splice = LineSplice {
+                        first: 0,
+                        old_end: old,
+                        new_end: index.line_count(),
+                    };
+                    (WrapUpdate::Rebuilt, Some(splice))
                 }
             }
-        }
-        let change = diff_line_range(&rows[row_lo..row_hi], &fresh)
-            .map(|(first, last, count)| (row_lo + first, row_lo + last, count));
-        self.row_splice = Some(RowSplice {
-            lo: row_lo,
-            old_hi: row_hi,
-            new_hi: row_lo + fresh.len(),
         });
-        rows.splice(row_lo..row_hi, fresh);
-        (WrapUpdate::Spliced(change), Some(splice))
+        index.set_epoch(source.epoch);
+        #[cfg(test)]
+        {
+            self.paragraphs_wrapped += counts.0;
+            self.rows_resumed += counts.1;
+        }
+        result
     }
+}
+
+/// What [`splice_edit`] did.
+struct Spliced {
+    /// How the rows changed.
+    update: WrapUpdate,
+    /// Which source lines changed.
+    lines: Option<LineSplice>,
+    /// Rows re-made from the edit inside a long line (`wrap_resume.rs`).
+    #[cfg_attr(not(test), allow(dead_code))]
+    resumed_rows: usize,
+    /// The rows replaced, `(lo, old_hi, new_hi)` (see [`RowSplice`]).
+    #[cfg_attr(not(test), allow(dead_code))]
+    rows: Option<(usize, usize, usize)>,
+}
+
+/// Re-wrap the lines an edit touched (`edit`: old bytes `span.0..span.1`
+/// became `span.0..span.2` of the new text), returning how the rows changed,
+/// which lines did, and how many rows were re-made from the edit inside a
+/// long line.
+fn splice_edit(
+    index: &mut LineIndex,
+    edit: &RowEdit<'_>,
+    max_width: f64,
+    shaper: &mut PenShaper,
+    scratch: &mut PenRun,
+) -> Spliced {
+    let (text, span) = (edit.text, edit.span);
+    let (a, old_end, new_end) = span;
+    let old_lines = index.line_count();
+    let first = index.line_of(a);
+    let last = index.line_of(old_end);
+    let lo = index.line_start(first);
+    let row_lo = index.first_row_of_line(first);
+    let row_hi = index.first_row_of_line(last + 1);
+    let delta = new_end as isize - old_end as isize;
+    // One line edited within itself: it may re-wrap from the edit
+    // (`wrap_resume.rs`) or carry its pen checkpoints over the edit
+    // (`row_pens.rs`), from its old rows.
+    let in_line = first == last && !text.get(a..new_end).unwrap_or("\n").contains('\n');
+    let old_line: Option<Box<LineRows>> = if in_line {
+        index.take_rows(first)
+    } else {
+        None
+    };
+    // The old rows' byte ranges, for the repaint range: those of the touched
+    // lines, or, when the edit re-wraps a long line from the edit, those it
+    // re-makes (filled in by the wrap below).
+    let mut old_ranges: Vec<(usize, usize)> = match &old_line {
+        Some(_) => Vec::new(),
+        None => line_row_ranges(index, first, last + 1),
+    };
+    let rel = (a - lo, old_end - lo, new_end - lo);
+    let mut resumed: Option<Resumed> = None;
+    let mut resumed_rows = 0;
+    let splice = {
+        let mut old_line = old_line;
+        let old_ranges = &mut old_ranges;
+        let mut wrap = |start: usize, para: &str, _: bool| -> Option<Box<LineRows>> {
+            // The old rows are those of the line starting at `lo`, the one
+            // line the edit left.
+            let Some(old) = old_line.take_if(|_| start == lo) else {
+                return wrap_line(para, max_width, shaper, scratch);
+            };
+            let resumable = max_width.is_finite()
+                && para.len() >= LONG_PARAGRAPH
+                && old.0.len() >= 2
+                && shapes_by_window(para);
+            if resumable {
+                let edited = EditedParagraph { para, edit: rel };
+                let r = rewrap_from_edit(&edited, max_width, shaper, scratch, &old.0);
+                resumed_rows = r.rows.len();
+                resumed = Some(Resumed {
+                    first: r.first,
+                    old_end: r.old_end,
+                    count: r.rows.len(),
+                });
+                let mut rows = old.0;
+                old_ranges.extend(
+                    rows[r.first..r.old_end]
+                        .iter()
+                        .map(|row| (lo + row.start, lo + row.end)),
+                );
+                for row in &mut rows[r.old_end..] {
+                    row.start = (row.start as isize + delta) as usize;
+                    row.end = (row.end as isize + delta) as usize;
+                }
+                rows.splice(r.first..r.old_end, r.rows);
+                return line_rows(para, rows);
+            }
+            old_ranges.extend(old.0.iter().map(|row| (lo + row.start, lo + row.end)));
+            let mut rows = Vec::new();
+            wrap_paragraph(para, max_width, shaper, scratch, &mut rows);
+            // An edited unwrapped line keeps its pen checkpoints before the
+            // edit and moves those after it (`row_pens.rs`): a long line
+            // measured to its end is not measured again from its start.
+            if let ([old], [new]) = (&old.0[..], &mut rows[..]) {
+                if old.start == 0 && new.start == 0 {
+                    if let Some(pens) = old.pens.take() {
+                        let row_text = para.get(..new.end).unwrap_or("").trim_end();
+                        new.pens
+                            .put(Box::new(pens.follow_edit(row_text, rel, shaper)));
+                    }
+                }
+            }
+            line_rows(para, rows)
+        };
+        index.apply_span(text, span, &mut wrap)
+    };
+    let Some(splice) = splice else {
+        // The span did not describe the text: the index was built afresh,
+        // and every line may have changed.
+        let all = LineSplice {
+            first: 0,
+            old_end: old_lines,
+            new_end: index.line_count(),
+        };
+        return Spliced {
+            update: WrapUpdate::Rebuilt,
+            lines: Some(all),
+            resumed_rows,
+            rows: None,
+        };
+    };
+    // The rows replaced: those of the touched lines, or of a resumed edit
+    // those it re-made.
+    let (lo_row, old_hi, new_ranges) = match resumed {
+        Some(r) => {
+            let rows = line_row_ranges(index, first, first + 1);
+            let made = rows.get(r.first..r.first + r.count).unwrap_or(&[]).to_vec();
+            (row_lo + r.first, row_lo + r.old_end, made)
+        }
+        None => (
+            row_lo,
+            row_hi,
+            line_row_ranges(index, first, splice.new_end),
+        ),
+    };
+    let change = diff_row_range(&old_ranges, &new_ranges, edit)
+        .map(|(f, l, count)| (lo_row + f, lo_row + l, count));
+    let rows = (lo_row, old_hi, lo_row + new_ranges.len());
+    Spliced {
+        update: WrapUpdate::Spliced(change),
+        lines: Some(splice),
+        resumed_rows,
+        rows: Some(rows),
+    }
+}
+
+/// The byte ranges of the rows of lines `first..end` of `index`, in order.
+fn line_row_ranges(index: &LineIndex, first: usize, end: usize) -> Vec<(usize, usize)> {
+    let count = index.line_count();
+    let tree = index.tree();
+    let mut out = Vec::new();
+    let Some(at) = tree.line(first) else {
+        return out;
+    };
+    for (at, entry) in tree.iter_from(at).take(end.saturating_sub(first)) {
+        match entry.rows.as_deref() {
+            Some(rows) => out.extend(
+                rows.0
+                    .iter()
+                    .map(|row: &Row| (at.start + row.start, at.start + row.end)),
+            ),
+            None => {
+                let newline = usize::from(at.line + 1 < count);
+                out.push((at.start, at.start + entry.len.saturating_sub(newline)));
+            }
+        }
+    }
+    out
 }

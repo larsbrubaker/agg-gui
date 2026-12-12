@@ -8,8 +8,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::highlight_cache::{HighlightEngine, LineIndex, StateCache};
+use super::highlight_cache::{HighlightEngine, StateCache};
+use super::line_index::{LineIndex, LineSplice};
 use super::stateful_highlight::{HighlightSpan, StatefulHighlighter};
+use super::text_edit::diff;
 use crate::color::Color;
 
 pub(super) const COMMENT: Color = Color::rgb(0.4, 0.5, 0.6);
@@ -67,10 +69,34 @@ fn merge_adjacent(spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
     out
 }
 
-/// A cache with the line index it follows, as the widget pairs them (the
-/// index being the word wrap's there, `wrap_cache.rs`).
+/// Move `index`, which holds `old` (or nothing yet), to `new` by the bytes
+/// that changed, as the word wrap moves it by the edits it is told of
+/// (`wrap_cache.rs`). Returns which lines changed (all of them when the
+/// index is built), `None` when the text is the same.
+fn apply(index: &mut LineIndex, old: &str, new: &str) -> Option<LineSplice> {
+    if !index.is_built() {
+        index.reset(new);
+        return Some(LineSplice {
+            first: 0,
+            old_end: 0,
+            new_end: index.line_count(),
+        });
+    }
+    let edit = diff(old, new)?;
+    let span = (
+        edit.at,
+        edit.at + edit.removed.len(),
+        edit.at + edit.inserted.len(),
+    );
+    index.apply_span(new, span, &mut |_, _, _| None)
+}
+
+/// A cache with the line index it follows and the text indexed, as the
+/// widget pairs them (the index being the word wrap's there,
+/// `wrap_cache.rs`, and the text the buffer).
 struct Indexed {
     index: LineIndex,
+    text: String,
     cache: StateCache<BlockComments>,
 }
 
@@ -78,12 +104,13 @@ impl Indexed {
     /// Move the index to `text` and hand the cache the edit.
     fn sync(&mut self, text: &str) {
         self.cache.check_made_under();
-        if let Some(splice) = self.index.apply(text) {
+        if let Some(splice) = apply(&mut self.index, &self.text, text) {
             self.cache.follow(splice);
         }
+        self.text = text.to_string();
     }
     fn highlight_through(&mut self, upto: usize) -> Option<(usize, usize)> {
-        self.cache.highlight_through(&self.index, upto)
+        self.cache.highlight_through(&self.index, &self.text, upto)
     }
     fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
         self.cache.spans(i)
@@ -91,11 +118,16 @@ impl Indexed {
     fn index(&self) -> &LineIndex {
         &self.index
     }
+    /// Source line `i` of the text.
+    fn line(&self, i: usize) -> &str {
+        self.index.line(&self.text, i)
+    }
 }
 
 fn cache(calls: &Rc<Cell<u64>>) -> Indexed {
     Indexed {
         index: LineIndex::default(),
+        text: String::new(),
         cache: StateCache::new(BlockComments(Rc::clone(calls))),
     }
 }
@@ -108,7 +140,7 @@ fn sync_all(cache: &mut Indexed, text: &str, _epoch: u64) {
 
 /// Every line's spans, as the cache has them.
 fn cached_spans(cache: &Indexed) -> Vec<Vec<HighlightSpan>> {
-    (0..cache.index().starts().len())
+    (0..cache.index().line_count())
         .map(|i| cache.spans(i).expect("highlighted").to_vec())
         .collect()
 }
@@ -126,7 +158,7 @@ fn reference_spans(text: &str) -> Vec<Vec<HighlightSpan>> {
 }
 
 fn is_comment(cache: &Indexed, line: usize) -> bool {
-    let len = cache.index().line(line).len();
+    let len = cache.line(line).len();
     cache.spans(line) == Some(&[(0, len, COMMENT)][..])
 }
 
@@ -153,7 +185,7 @@ fn line_index_follows_edits_like_a_fresh_index() {
     for &(old, new) in edits {
         let mut index = LineIndex::default();
         index.reset(old);
-        let splice = index.apply(new);
+        let splice = apply(&mut index, old, new);
         let mut fresh = LineIndex::default();
         fresh.reset(new);
         assert_eq!(
@@ -163,8 +195,8 @@ fn line_index_follows_edits_like_a_fresh_index() {
         );
         for i in 0..fresh.starts().len() {
             assert_eq!(
-                index.line(i),
-                fresh.line(i),
+                index.line(new, i),
+                fresh.line(new, i),
                 "line {i} after {old:?} -> {new:?}"
             );
         }

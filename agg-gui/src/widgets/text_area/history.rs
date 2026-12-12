@@ -35,7 +35,7 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
-use super::highlight_cache::LineIndex;
+use super::line_index::LineIndex;
 use super::line_query::LineQueries;
 use super::undo_stack::TextAreaUndoHistory;
 use super::TextArea;
@@ -223,6 +223,16 @@ impl TextAreaHistory {
     pub(super) fn inner(&self) -> Ref<'_, HistoryInner> {
         self.0.borrow()
     }
+
+    /// [`inner`](Self::inner), or `None` while it is borrowed for writing.
+    pub(super) fn try_inner(&self) -> Option<Ref<'_, HistoryInner>> {
+        self.0.try_borrow().ok()
+    }
+
+    /// [`inner_mut`](Self::inner_mut), or `None` while it is borrowed.
+    pub(super) fn try_inner_mut(&self) -> Option<RefMut<'_, HistoryInner>> {
+        self.0.try_borrow_mut().ok()
+    }
 }
 
 impl TextArea {
@@ -257,13 +267,17 @@ impl TextArea {
     /// otherwise overwrite the saved place with the top), or there are no
     /// wrapped rows to name a place by.
     pub(super) fn save_scroll(&self) {
-        if self.restore_scroll || self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+        let n = self.row_count();
+        if self.restore_scroll || n == 0 || self.cached_line_h <= 0.0 {
             return;
         }
         let rows = (self.vbar.offset / self.cached_line_h).max(0.0);
-        let row = (rows.floor() as usize).min(self.cached_lines.len() - 1);
+        let row = (rows.floor() as usize).min(n - 1);
+        let Some(top_byte) = self.rows().get(row).map(|r| r.start) else {
+            return;
+        };
         self.history.inner_mut().scroll = ScrollPlace {
-            top_byte: self.cached_lines[row].start,
+            top_byte,
             row_fraction: (rows - row as f64).clamp(0.0, 1.0),
             h_offset: self.h_offset,
         };
@@ -280,13 +294,13 @@ impl TextArea {
             return;
         }
         self.restore_scroll = false;
-        if self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+        if self.row_count() == 0 || self.cached_line_h <= 0.0 {
             return;
         }
         let place = self.history.inner().scroll;
         let row = self
-            .cached_lines
-            .partition_point(|line| line.start <= place.top_byte)
+            .rows()
+            .first_starting_after(place.top_byte)
             .saturating_sub(1);
         let offset = (row as f64 + place.row_fraction) * self.cached_line_h;
         self.vbar.offset = self.settled_offset(offset);
@@ -311,26 +325,19 @@ impl TextArea {
         }
         let needed = h_offset + self.inner_width();
         let mut widest: f64 = 0.0;
-        for line in self
-            .cached_lines
-            .iter()
-            .filter(|l| super::long_row::is_long(l))
-        {
-            widest = widest.max(self.row_width(line));
+        let rows = self.rows();
+        for line in rows.iter_from(0).filter(super::long_row::is_long) {
+            widest = widest.max(self.row_width(&line));
             if widest >= needed {
                 return h_offset;
             }
         }
         let wide_enough = with_pen_shaper(&self.font, self.font_size, |shaper| {
-            for line in self
-                .cached_lines
-                .iter()
-                .filter(|l| !super::long_row::is_long(l))
-            {
-                if shaper.surely_fits(&line.text, widest) {
+            for line in rows.iter_from(0).filter(|l| !super::long_row::is_long(l)) {
+                if shaper.surely_fits(line.text, widest) {
                     continue;
                 }
-                widest = widest.max(shaper.advance(&line.text));
+                widest = widest.max(shaper.advance(line.text));
                 if widest >= needed {
                     return true;
                 }

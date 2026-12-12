@@ -125,15 +125,15 @@ fn long_row_positions_are_the_whole_prefix_measure() {
         let line = row(&text);
         for col in boundaries(&text, 40, 2) {
             let want = measure_advance(&font, &text[..col], size);
-            let got = ta.row_prefix_x(&line, &text[..col]);
+            let got = ta.row_prefix_x(&line.as_row(), &text[..col]);
             assert_close(got, want, &format!("{name} at byte {col}"));
         }
         let want = measure_advance(&font, &text, size);
-        assert_close(ta.row_width(&line), want, &format!("{name} width"));
+        assert_close(ta.row_width(&line.as_row()), want, &format!("{name} width"));
         // Past the row's text, into whitespace its text leaves out.
         let longer = format!("{text}   ");
         let want = measure_advance(&font, &longer, size);
-        assert_close(ta.row_prefix_x(&line, &longer), want, name);
+        assert_close(ta.row_prefix_x(&line.as_row(), &longer), want, name);
     }
 }
 
@@ -201,7 +201,11 @@ fn a_click_on_a_long_row_picks_the_boundary_the_character_walk_picks() {
         xs.extend([0.0, width, width + 100.0]);
         for x in xs {
             let want = nearest_by_walking(&font, size, &text, x);
-            assert_eq!(ta.row_nearest_boundary(&line, x), want, "{name} at x {x}");
+            assert_eq!(
+                ta.row_nearest_boundary(&line.as_row(), x),
+                want,
+                "{name} at x {x}"
+            );
         }
     }
 }
@@ -297,8 +301,8 @@ fn a_long_unwrapped_line_scrolled_sideways_paints_what_is_in_view_where_it_was()
             assert!(ta.h_offset > 1000.0, "{name}: scrolled sideways");
             let mut rec = PaintRecorder::new();
             ta.paint(&mut rec);
-            let line = &ta.cached_lines[0];
-            let x0 = ta.line_x_start(line);
+            let line = &ta.cached_lines()[0];
+            let x0 = ta.line_x_start(&line.as_row());
             let drawn: Vec<_> = rec.texts.iter().filter(|(t, _, _)| t != "short").collect();
             assert!(
                 !drawn.is_empty() && drawn.len() < 200,
@@ -361,8 +365,8 @@ fn caret_and_click_on_a_long_unwrapped_line_after_typing() {
         }
         let now = ta.edit.borrow().text.clone();
         let cursor = ta.edit.borrow().cursor;
-        let line = ta.cached_lines[0].clone();
-        let x0 = ta.line_x_start(&line);
+        let line = ta.cached_lines()[0].clone();
+        let x0 = ta.line_x_start(&line.as_row());
         for b in boundaries(&now, 10, 3).into_iter().chain([cursor]) {
             let want = x0 + measure_advance(&font, &now[..b], 14.0);
             assert_close(
@@ -398,16 +402,24 @@ fn a_muted_part_of_a_long_row_paints_in_the_muted_colour() {
         .with_stateful_highlighter(Words)
         .with_muted_range(Rc::clone(&range));
     ta.layout(Size::new(400.0, 120.0));
-    let line = ta.cached_lines[0].clone();
+    let line = ta.cached_lines()[0].clone();
     let base = Color::rgb(0.1, 0.1, 0.1);
     let muted = Color::rgb(0.5, 0.5, 0.5);
     let whole = super::highlight::segment_highlight(
         &line.text,
-        &ta.line_spans(&line, muted).expect("highlighted"),
+        &ta.line_spans(&line.as_row(), muted).expect("highlighted"),
         base,
     );
     let mut rec = PaintRecorder::new();
-    ta.paint_long_row(&mut rec, &line, 8.0, 20.0, base, muted, (8.0, 392.0));
+    ta.paint_long_row(
+        &mut rec,
+        &line.as_row(),
+        8.0,
+        20.0,
+        base,
+        muted,
+        (8.0, 392.0),
+    );
     // Each drawn text is a piece of one whole-row segment.
     let mut from = 0;
     for (t, _, _) in &rec.texts {
@@ -434,8 +446,8 @@ fn row_spans_of_a_long_line_are_found_by_binary_search() {
         .with_stateful_highlighter(Words);
     ta.layout(Size::new(300.0, 30_000.0));
     let spans = Words.highlight_line(&text, &()).0;
-    assert!(ta.cached_lines.len() > 50, "setup: the line wraps");
-    for row in &ta.cached_lines {
+    assert!(ta.cached_lines().len() > 50, "setup: the line wraps");
+    for row in &ta.cached_lines() {
         let (off, end) = (row.start, row.start + row.text.len());
         let want: Vec<HighlightSpan> = spans
             .iter()
@@ -444,6 +456,6 @@ fn row_spans_of_a_long_line_are_found_by_binary_search() {
                 (s < e).then(|| (s - off, e - off, c))
             })
             .collect();
-        assert_eq!(ta.row_spans(row), Some(want), "row at {off}");
+        assert_eq!(ta.row_spans(&row.as_row()), Some(want), "row at {off}");
     }
 }

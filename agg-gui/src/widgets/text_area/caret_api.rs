@@ -63,17 +63,17 @@ impl TextArea {
     /// `y` is `0` on the first line and minus one line advance per line
     /// below it. Independent of padding, alignment and scrolling.
     pub fn insert_bar_position(&self) -> Point {
-        if self.cached_lines.is_empty() {
+        let cursor = self.edit.borrow().cursor;
+        let rows = self.rows();
+        let line_idx = rows.row_for_byte(cursor);
+        let Some(line) = rows.get(line_idx) else {
             return Point::ORIGIN;
-        }
-        let st = self.edit.borrow();
-        let line_idx = self.line_for_cursor(st.cursor);
-        let line = &self.cached_lines[line_idx];
-        let seg_end = st.cursor.clamp(line.start, line.end);
-        let x = st
-            .text
+        };
+        let seg_end = cursor.clamp(line.start, line.end);
+        let x = rows
+            .text()
             .get(line.start..seg_end)
-            .map_or(0.0, |seg| self.row_prefix_x(line, seg));
+            .map_or(0.0, |seg| self.row_prefix_x(&line, seg));
         Point::new(x, -(line_idx as f64) * self.cached_line_h)
     }
 

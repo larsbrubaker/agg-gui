@@ -170,18 +170,18 @@ impl Widget for TextArea {
         // even when this widget sits in a flex-fill slot whose
         // `layout` would otherwise just return the available area.
         //
-        // Cheap: `wrap_text_indexed` is the same function `layout`
-        // already calls; it doesn't mutate any cache.  Always at
-        // least one line so the cursor has somewhere to sit.
+        // The same wrap `layout` makes (`wrap.rs`), counted rather than
+        // kept: it doesn't mutate any cache.  Always at least one line so
+        // the cursor has somewhere to sit.
         let inner_w = (available_w - self.padding * 2.0).max(1.0);
-        let lines = wrap_text_indexed(
+        let lines = wrap::count_rows(
             &self.font,
             &self.edit.borrow().text,
             self.font_size,
             inner_w,
         );
         let line_h = self.line_advance();
-        (lines.len().max(1) as f64) * line_h + self.padding * 2.0
+        (lines.max(1) as f64) * line_h + self.padding * 2.0
     }
 
     fn scroll_rect_into_view(&mut self, rect: Rect) -> bool {
@@ -378,11 +378,9 @@ impl Widget for TextArea {
             };
             ctx.set_fill_color(hl_color);
             let near = self.rows_near_clip(clip_lo, clip_hi);
-            for (i, line) in self.cached_lines[near.clone()]
-                .iter()
-                .enumerate()
-                .map(|(j, line)| (near.start + j, line))
-            {
+            let rows = self.rows();
+            for line in rows.range(near) {
+                let i = line.index;
                 if line.end < lo || line.start > hi {
                     continue;
                 }
@@ -400,11 +398,15 @@ impl Widget for TextArea {
                 if sel_e <= sel_s {
                     continue;
                 }
-                let line_x = self.line_x_start(line);
+                let line_x = self.line_x_start(&line);
                 // Measured through the row's checkpoints when it is long
                 // (`long_row.rs`): an unwrapped line can be megabytes.
-                let x0 = line_x + self.row_prefix_x(line, &line.text[..sel_s]);
-                let x1 = line_x + self.row_prefix_x(line, &line.text[..sel_e]);
+                let (Some(to_s), Some(to_e)) = (line.text.get(..sel_s), line.text.get(..sel_e))
+                else {
+                    continue;
+                };
+                let x0 = line_x + self.row_prefix_x(&line, to_s);
+                let x1 = line_x + self.row_prefix_x(&line, to_e);
                 let line_bottom = line_top - self.cached_line_h;
                 ctx.begin_path();
                 ctx.rect(x0, line_bottom, x1 - x0, self.cached_line_h);
@@ -423,11 +425,9 @@ impl Widget for TextArea {
         // (`reach`, zero outside a strip), so a line whose ink falls into a
         // strip from many rows away at a tight spacing is still drawn.
         let near = self.rows_near_clip(clip_lo - reach.0, clip_hi + reach.1);
-        for (i, line) in self.cached_lines[near.clone()]
-            .iter()
-            .enumerate()
-            .map(|(j, line)| (near.start + j, line))
-        {
+        let rows = self.rows();
+        for line in rows.range(near) {
+            let i = line.index;
             if line.text.is_empty() {
                 continue;
             }
@@ -442,12 +442,12 @@ impl Widget for TextArea {
             }
             tt.painted_lines += 1;
             let baseline_y = self.line_baseline_y(i);
-            let x0 = self.line_x_start(line);
+            let x0 = self.line_x_start(&line);
             // A long row draws only the clusters in view (`long_row.rs`).
-            if long_row::is_long(line) {
+            if long_row::is_long(&line) {
                 self.paint_long_row(
                     ctx,
-                    line,
+                    &line,
                     x0,
                     baseline_y,
                     text_color,
@@ -456,7 +456,7 @@ impl Widget for TextArea {
                 );
                 continue;
             }
-            match self.line_spans(line, muted_color) {
+            match self.line_spans(&line, muted_color) {
                 // Highlighted or muted path (`muted.rs`): paint each coloured
                 // run at its measured x offset; gaps stay in the ambient
                 // text colour. Runs outside the clip's sideways extent are
@@ -465,7 +465,7 @@ impl Widget for TextArea {
                     let th = pt::start();
                     self.paint_highlighted_line(
                         ctx,
-                        &line.text,
+                        line.text,
                         &spans,
                         x0,
                         baseline_y,
@@ -475,10 +475,11 @@ impl Widget for TextArea {
                     tt.hl_ms += pt::ms(&th);
                 }
                 None => {
-                    ctx.fill_text(&line.text, x0, baseline_y);
+                    ctx.fill_text(line.text, x0, baseline_y);
                 }
             }
         }
+        drop(rows);
         tt.text_loop_ms = pt::ms(&t);
 
         // ── Hint / placeholder when empty ──────────────────────────
@@ -598,7 +599,7 @@ impl Widget for TextArea {
         vec![
             ("len", st.text.len().to_string()),
             ("cursor", st.cursor.to_string()),
-            ("lines", self.cached_lines.len().to_string()),
+            ("lines", self.row_count().to_string()),
             ("focused", self.focused.to_string()),
         ]
     }

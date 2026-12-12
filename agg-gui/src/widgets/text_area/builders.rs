@@ -139,6 +139,6 @@ impl TextArea {
 
     /// Count of visual lines at the last layout pass (cache).
     pub fn visual_line_count(&self) -> usize {
-        self.cached_lines.len()
+        self.row_count()
     }
 }

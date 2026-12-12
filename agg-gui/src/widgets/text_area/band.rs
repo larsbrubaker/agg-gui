@@ -105,6 +105,9 @@ use crate::widgets::scrollbar::settle_scroll_offset;
 /// `count_changed` is true when the edit added or removed visual lines, in
 /// which case every line from `first` down shifts position and the caller must
 /// repaint through the band bottom. `None` when the two wraps render identically.
+/// The wrap reports the same from row ranges, [`diff_row_range`]; the tests
+/// compare the two.
+#[cfg(test)]
 pub(super) fn diff_line_range(
     old: &[WrappedLine],
     new: &[WrappedLine],
@@ -120,6 +123,90 @@ pub(super) fn diff_line_range(
     }
     let mut back = 0;
     while back < min_len - first && old[old.len() - 1 - back].text == new[new.len() - 1 - back].text
+    {
+        back += 1;
+    }
+    let last = new.len().saturating_sub(1).saturating_sub(back);
+    Some((first, last.max(first), count_changed))
+}
+
+/// An edit's change to some rows, for [`diff_row_range`]: old bytes
+/// `span.0..span.1` became bytes `span.0..span.2` of `text`, the new text,
+/// and `removed` is what the old bytes were, when known.
+pub(super) struct RowEdit<'a> {
+    pub(super) text: &'a str,
+    pub(super) span: (usize, usize, usize),
+    pub(super) removed: Option<&'a str>,
+}
+
+impl RowEdit<'_> {
+    /// The painted text (trailing whitespace trimmed) of an old row over old
+    /// bytes `start..end`: read from the new text where the edit left the
+    /// bytes, and from `removed` where it took them out. `None` when the
+    /// removed bytes are not known.
+    fn old_row_text(&self, start: usize, end: usize) -> Option<std::borrow::Cow<'_, str>> {
+        let (a, old_end, new_end) = self.span;
+        let moved = |x: usize| x + new_end - old_end;
+        if end <= a {
+            return self.text.get(start..end).map(|t| t.trim_end().into());
+        }
+        if start >= old_end {
+            return self
+                .text
+                .get(moved(start)..moved(end))
+                .map(|t| t.trim_end().into());
+        }
+        let removed = self.removed?;
+        let mut out = String::new();
+        out.push_str(self.text.get(start.min(a)..a.min(end))?);
+        out.push_str(removed.get(start.max(a) - a..end.min(old_end) - a)?);
+        if end > old_end {
+            out.push_str(self.text.get(moved(old_end.max(start))..moved(end))?);
+        }
+        out.truncate(out.trim_end().len());
+        Some(out.into())
+    }
+
+    /// Whether old row `o` paints the text new row `n` does.
+    fn same(&self, o: (usize, usize), n: (usize, usize)) -> bool {
+        let (a, old_end, new_end) = self.span;
+        // Bytes the edit did not reach, where they were: the same text.
+        if (o == n && o.1 <= a)
+            || (o.0 >= old_end && n == (o.0 + new_end - old_end, o.1 + new_end - old_end))
+        {
+            return true;
+        }
+        let new_text = self.text.get(n.0..n.1).map(str::trim_end);
+        match (self.old_row_text(o.0, o.1), new_text) {
+            (Some(old), Some(new)) => old == new,
+            _ => false,
+        }
+    }
+}
+
+/// The rows an edit changed, so an in-place edit can re-raster just that
+/// strip: `old` rows (byte ranges of the old text) became `new` rows (of the
+/// new text). Returns `(first, last, count_changed)` in indices of `new`, as
+/// [`diff_line_range`] does comparing the rows' painted texts: a common
+/// prefix and suffix of rows that paint the same text is trimmed. A row
+/// whose old text is not known (the edit's removed text was not kept) counts
+/// as changed. `None` when the rows paint as before.
+pub(super) fn diff_row_range(
+    old: &[(usize, usize)],
+    new: &[(usize, usize)],
+    edit: &RowEdit<'_>,
+) -> Option<(usize, usize, bool)> {
+    let count_changed = old.len() != new.len();
+    let min_len = old.len().min(new.len());
+    let mut first = 0;
+    while first < min_len && edit.same(old[first], new[first]) {
+        first += 1;
+    }
+    if !count_changed && first == new.len() {
+        return None;
+    }
+    let mut back = 0;
+    while back < min_len - first && edit.same(old[old.len() - 1 - back], new[new.len() - 1 - back])
     {
         back += 1;
     }
@@ -437,7 +524,7 @@ impl TextArea {
             self.pending_repaint = self.pending_repaint.widen(first, last, false);
         }
         let stable = self.band.active
-            && !self.cached_lines.is_empty()
+            && self.row_count() > 0
             && self
                 .last_sig
                 .as_ref()
@@ -454,7 +541,7 @@ impl TextArea {
         else {
             return;
         };
-        let n = self.cached_lines.len();
+        let n = self.row_count();
         // A wrap-count change shifts every line from `first` down, so repaint
         // through the last line (the band clip + per-line culling keep the
         // actual work to the band-visible rows).
@@ -483,7 +570,7 @@ impl TextArea {
         // Line cells stack top-to-bottom in Y-up: `first` (smaller index) is
         // higher (larger Y).
         let hi = (self.line_baseline_y(first) + above).min(clip_hi);
-        let lo = if last + 1 >= self.cached_lines.len() {
+        let lo = if last + 1 >= self.row_count() {
             clip_lo
         } else {
             (self.line_baseline_y(last) - below).max(clip_lo)

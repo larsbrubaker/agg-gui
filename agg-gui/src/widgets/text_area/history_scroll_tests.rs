@@ -52,8 +52,8 @@ fn paragraphs() -> String {
 /// that row scrolled past.
 fn top(ta: &TextArea) -> (usize, f64) {
     let rows = ta.scroll_offset() / ta.cached_line_h;
-    let row = (rows.floor() as usize).min(ta.cached_lines.len() - 1);
-    (ta.cached_lines[row].start, rows - row as f64)
+    let row = (rows.floor() as usize).min(ta.cached_lines().len() - 1);
+    (ta.cached_lines()[row].start, rows - row as f64)
 }
 
 fn assert_same_top(a: (usize, f64), b: (usize, f64)) {
@@ -114,12 +114,12 @@ fn the_same_text_is_on_top_after_a_wrap_width_change() {
     let narrow = area_on(&history, 13.0, Size::new(250.0, 200.0));
     let (row_start, row_fraction) = top(&narrow);
     let row = narrow
-        .cached_lines
+        .cached_lines()
         .iter()
         .position(|l| l.start == row_start)
         .expect("a row");
     let next = narrow
-        .cached_lines
+        .cached_lines()
         .get(row + 1)
         .map_or(usize::MAX, |l| l.start);
     assert!(

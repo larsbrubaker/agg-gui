@@ -65,22 +65,24 @@ impl TextArea {
     /// (agg-sharp `TextEditWidget.InternalTextEditWidget_InsertBarPositionChanged`'s
     /// horizontal half). A wrapping area never scrolls sideways.
     pub(super) fn scroll_caret_into_view_sideways(&mut self) {
-        if self.word_wrap || self.cached_lines.is_empty() {
+        if self.word_wrap || self.row_count() == 0 {
             self.h_offset = 0.0;
             return;
         }
         let inner_w = self.inner_width();
         let cursor = self.edit.borrow().cursor;
-        let line = &self.cached_lines[self.line_for_cursor(cursor)];
-        let seg_end = cursor.clamp(line.start, line.end);
         // The caret's advance from its line's start, the same measure the
         // caret is drawn at (`pos_for_cursor`) before the scroll is applied.
-        let caret_x = self
-            .edit
-            .borrow()
-            .text
-            .get(line.start..seg_end)
-            .map_or(0.0, |seg| self.row_prefix_x(line, seg));
+        let caret_x = {
+            let rows = self.rows();
+            let Some(line) = rows.get(rows.row_for_byte(cursor)) else {
+                return;
+            };
+            let seg_end = cursor.clamp(line.start, line.end);
+            rows.text()
+                .get(line.start..seg_end)
+                .map_or(0.0, |seg| self.row_prefix_x(&line, seg))
+        };
         if caret_x < self.h_offset {
             self.h_offset = caret_x;
         } else if caret_x > self.h_offset + inner_w - CARET_ROOM {

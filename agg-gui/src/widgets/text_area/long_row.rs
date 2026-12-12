@@ -18,7 +18,8 @@
 //! to the range.
 
 use super::highlight::segment_highlight;
-use super::row_pens::LONG_ROW;
+use super::row_pens::{PensSlot, LONG_ROW};
+use super::rows::RowRef;
 use super::*;
 use crate::color::Color;
 use crate::text::with_pen_shaper;
@@ -27,8 +28,16 @@ use crate::text::with_pen_shaper;
 /// its text shapes the same a window at a time (`row_pens.rs`,
 /// [`shapes_by_window`](super::row_pens::shapes_by_window)); a long row of
 /// right-to-left or complex-script text is measured and painted whole.
-pub(super) fn is_long(line: &WrappedLine) -> bool {
-    line.text.len() >= LONG_ROW && line.pens.with(|p| p.by_window(&line.text))
+pub(super) fn is_long(line: &RowRef<'_>) -> bool {
+    long_pens(line).is_some()
+}
+
+/// The pen checkpoints of `line` when it is measured through them
+/// ([`is_long`]). Every row that long keeps a slot of its own (`wrap.rs`,
+/// `line_rows`).
+pub(super) fn long_pens<'a>(line: &RowRef<'a>) -> Option<&'a PensSlot> {
+    line.pens
+        .filter(|pens| line.text.len() >= LONG_ROW && pens.with(|p| p.by_window(line.text)))
 }
 
 /// Bytes a long row's drawn cut reaches past the view on either side
@@ -54,22 +63,22 @@ impl TextArea {
     /// The advance of `seg`, a prefix of `line` (its text up to some byte,
     /// or its source bytes on into the trailing whitespace its text leaves
     /// out): the x of the byte `seg` ends at, from the row's start.
-    pub(super) fn row_prefix_x(&self, line: &WrappedLine, seg: &str) -> f64 {
-        if !is_long(line) {
+    pub(super) fn row_prefix_x(&self, line: &RowRef<'_>, seg: &str) -> f64 {
+        let Some(pens) = long_pens(line) else {
             return measure_advance(&self.font, seg, self.font_size);
-        }
+        };
         with_pen_shaper(&self.font, self.font_size, |shaper| {
-            line.pens.with(|p| p.prefix_x(&line.text, seg, shaper))
+            pens.with(|p| p.prefix_x(line.text, seg, shaper))
         })
     }
 
     /// The advance of `line`'s text.
-    pub(super) fn row_width(&self, line: &WrappedLine) -> f64 {
-        if !is_long(line) {
-            return measure_advance(&self.font, &line.text, self.font_size);
-        }
+    pub(super) fn row_width(&self, line: &RowRef<'_>) -> f64 {
+        let Some(pens) = long_pens(line) else {
+            return measure_advance(&self.font, line.text, self.font_size);
+        };
         with_pen_shaper(&self.font, self.font_size, |shaper| {
-            line.pens.with(|p| p.width(&line.text, shaper))
+            pens.with(|p| p.width(line.text, shaper))
         })
     }
 
@@ -77,14 +86,13 @@ impl TextArea {
     /// nearest `rel_x` from the row's start, by summing each character's
     /// own advance; the first of equals. A click (`byte_offset_at`) and a
     /// vertical caret move (`move_lines`) place the caret with it.
-    pub(super) fn row_nearest_boundary(&self, line: &WrappedLine, rel_x: f64) -> usize {
-        if is_long(line) {
+    pub(super) fn row_nearest_boundary(&self, line: &RowRef<'_>, rel_x: f64) -> usize {
+        if let Some(pens) = long_pens(line) {
             return with_pen_shaper(&self.font, self.font_size, |shaper| {
-                line.pens
-                    .with(|p| p.nearest_by_char_sums(&line.text, rel_x, shaper))
+                pens.with(|p| p.nearest_by_char_sums(line.text, rel_x, shaper))
             });
         }
-        let txt = &line.text;
+        let txt = line.text;
         let mut best_byte = 0usize;
         let mut best_delta = f64::INFINITY;
         let mut acc = 0.0_f64;
@@ -113,15 +121,16 @@ impl TextArea {
     /// the end one at or past its right (the cut's that many bytes after).
     fn row_bytes_in_view(
         &self,
-        line: &WrappedLine,
+        line: &RowRef<'_>,
+        pens: &PensSlot,
         x0: f64,
         visible_x: (f64, f64),
     ) -> ((usize, usize), (usize, f64, usize)) {
         let slack = self.font_size.abs();
         let (left, right) = (visible_x.0 - slack - x0, visible_x.1 + slack - x0);
-        let text = &line.text;
+        let text = line.text;
         with_pen_shaper(&self.font, self.font_size, |shaper| {
-            line.pens.with(|p| {
+            pens.with(|p| {
                 let first = if left > 0.0 {
                     p.cluster_at_or_before(text, left, shaper).0
                 } else {
@@ -147,15 +156,20 @@ impl TextArea {
     pub(super) fn paint_long_row(
         &self,
         ctx: &mut dyn DrawCtx,
-        line: &WrappedLine,
+        line: &RowRef<'_>,
         x0: f64,
         baseline_y: f64,
         base_color: Color,
         muted_color: Color,
         visible_x: (f64, f64),
     ) {
-        let ((first, end), (cut_first, pen, cut_end)) = self.row_bytes_in_view(line, x0, visible_x);
-        let text = &line.text;
+        let text = line.text;
+        let Some(pens) = long_pens(line) else {
+            ctx.fill_text(text, x0, baseline_y);
+            return;
+        };
+        let ((first, end), (cut_first, pen, cut_end)) =
+            self.row_bytes_in_view(line, pens, x0, visible_x);
         let Some(mut segments) =
             self.row_segments_in(line, muted_color, base_color, cut_first, cut_end)
         else {
@@ -172,7 +186,7 @@ impl TextArea {
         let cut_inside = segments.first().is_some_and(|seg| seg.0 == cut_first)
             && !self.colour_boundary(line, cut_first);
         let starts: Vec<f64> = with_pen_shaper(&self.font, self.font_size, |shaper| {
-            line.pens.with(|p| {
+            pens.with(|p| {
                 segments
                     .iter()
                     .enumerate()
@@ -195,7 +209,7 @@ impl TextArea {
     /// Whether a colour run of `line`'s highlighting starts or ends at byte
     /// `at`, so a segment starting there is placed at the measure of the
     /// text before it.
-    fn colour_boundary(&self, line: &WrappedLine, at: usize) -> bool {
+    fn colour_boundary(&self, line: &RowRef<'_>, at: usize) -> bool {
         at == 0
             || self
                 .row_segments_in(line, Color::default(), Color::default(), at - 1, at + 1)
@@ -207,7 +221,7 @@ impl TextArea {
     /// when the row has no highlighting and no muted part.
     fn row_segments_in(
         &self,
-        line: &WrappedLine,
+        line: &RowRef<'_>,
         muted_color: Color,
         base_color: Color,
         lo: usize,
@@ -218,7 +232,7 @@ impl TextArea {
         }
         let spans = self.line_spans(line, muted_color)?;
         Some(cut_segments(
-            &segment_highlight(&line.text, &spans, base_color),
+            &segment_highlight(line.text, &spans, base_color),
             lo,
             hi,
         ))
@@ -230,7 +244,7 @@ impl TextArea {
     /// whole row's segmentation is needed instead.
     fn ordered_segments_in(
         &self,
-        line: &WrappedLine,
+        line: &RowRef<'_>,
         muted_color: Color,
         base_color: Color,
         lo: usize,
@@ -239,7 +253,7 @@ impl TextArea {
         if self.highlighter.is_some() {
             return None;
         }
-        let text = &line.text;
+        let text = line.text;
         let muted = self.muted_range().and_then(|(start, end)| {
             let a = start.max(line.start).saturating_sub(line.start);
             let b = end.min(line.end).saturating_sub(line.start).min(text.len());
@@ -254,7 +268,7 @@ impl TextArea {
             Some(engine) => {
                 let index = self.wrap_cache.index();
                 let source = index.line_of(line.start);
-                let off = line.start - index.starts()[source];
+                let off = line.start - index.line_start(source);
                 match engine.spans_ordered(source) {
                     Some((_, false)) => return None,
                     Some((spans, true)) => {

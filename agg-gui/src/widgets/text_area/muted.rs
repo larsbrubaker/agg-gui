@@ -16,19 +16,20 @@
 //! repaint ([`muted_rows`], `band.rs`).
 //! Split out of `text_area.rs` (800-line cap).
 
+use super::rows::Rows;
 use super::*;
 use crate::color::Color;
 
 /// The shared cell holding a [`TextArea`]'s muted byte range.
 pub type MutedRange = Rc<Cell<Option<(usize, usize)>>>;
 
-/// The inclusive range of `lines` the absolute muted byte `range` can fall
+/// The inclusive range of `rows` the absolute muted byte `range` can fall
 /// on: every row whose bytes meet it, by its start and end offsets (a row
 /// it only touches at an edge is included). `None` when it falls on none.
-pub(super) fn muted_rows(lines: &[WrappedLine], range: (usize, usize)) -> Option<(usize, usize)> {
+pub(super) fn muted_rows(rows: &Rows<'_>, range: (usize, usize)) -> Option<(usize, usize)> {
     let (start, end) = range;
-    let first = lines.partition_point(|l| l.end < start);
-    let past = lines.partition_point(|l| l.start < end);
+    let first = rows.first_ending_at_or_after(start);
+    let past = rows.first_starting_at_or_after(end);
     (first < past).then(|| (first, past - 1))
 }
 
@@ -55,7 +56,7 @@ impl TextArea {
     /// `muted_color` over them. `None` when the line is plain.
     pub(super) fn line_spans(
         &self,
-        line: &WrappedLine,
+        line: &RowRef<'_>,
         muted_color: Color,
     ) -> Option<Vec<(usize, usize, Color)>> {
         let muted = self.muted_range().and_then(|(start, end)| {
@@ -67,7 +68,7 @@ impl TextArea {
             (a < b).then_some((a, b))
         });
         let highlighted = match &self.highlighter {
-            Some(highlighter) => Some(highlighter(&line.text)),
+            Some(highlighter) => Some(highlighter(line.text)),
             None => self.row_spans(line),
         };
         let mut spans = match highlighted {

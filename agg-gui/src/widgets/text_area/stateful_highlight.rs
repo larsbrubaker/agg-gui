@@ -89,7 +89,7 @@ impl TextArea {
     /// Index of the last wrapped row the next raster paints: the bottom of the
     /// band (or of the inner rect without one), clamped to the text.
     fn last_painted_row(&self) -> usize {
-        let n = self.cached_lines.len();
+        let n = self.row_count();
         if n == 0 || self.cached_line_h <= 0.0 {
             return 0;
         }
@@ -117,13 +117,14 @@ impl TextArea {
         // (`refresh_wrap`); one installed after the index was built starts
         // from scratch at its size.
         let index = self.wrap_cache.index();
-        if engine.line_count() != index.starts().len() {
-            engine.reset(index.starts().len());
+        if engine.line_count() != index.line_count() {
+            engine.reset(index.line_count());
         }
         engine.check_made_under();
-        let row_start = self.cached_lines.get(last_row).map_or(0, |r| r.start);
-        let upto = index.line_of(row_start) + LOOKAHEAD_LINES;
-        let changed = engine.highlight_through(&index, upto);
+        let upto = index.line_of_row(last_row) + LOOKAHEAD_LINES;
+        let st = self.edit.borrow();
+        let changed = engine.highlight_through(&index, &st.text, upto);
+        drop(st);
         self.highlight_change = changed.map(|(a, b)| self.rows_of_source_lines(a, b));
     }
 
@@ -133,25 +134,21 @@ impl TextArea {
             return (0, 0);
         }
         let index = self.wrap_cache.index();
-        let starts = index.starts();
-        let lo = starts.get(first).copied().unwrap_or(usize::MAX);
-        let hi = starts.get(last + 1).copied().unwrap_or(usize::MAX);
-        let rows = &self.cached_lines;
-        let a = rows.partition_point(|r| r.start < lo);
-        let b = rows.partition_point(|r| r.start < hi).saturating_sub(1);
-        let n = rows.len().saturating_sub(1);
+        let a = index.first_row_of_line(first);
+        let b = index.first_row_of_line(last + 1).saturating_sub(1);
+        let n = index.row_count().saturating_sub(1);
         (a.min(n), b.max(a).min(n))
     }
 
     /// The stateful highlighter's spans for one wrapped row, relative to the
     /// row's text; `None` without a stateful highlighter or before its line is
     /// highlighted.
-    pub(super) fn row_spans(&self, row: &WrappedLine) -> Option<Vec<HighlightSpan>> {
+    pub(super) fn row_spans(&self, row: &RowRef<'_>) -> Option<Vec<HighlightSpan>> {
         let engine = self.stateful.as_ref()?;
         let index = self.wrap_cache.index();
         let line = index.line_of(row.start);
         let (spans, ordered) = engine.spans_ordered(line)?;
-        let off = row.start - index.starts()[line];
+        let off = row.start - index.line_start(line);
         let end = off + row.text.len();
         // Spans in order and apart that meet the row are a run of them, found
         // by binary search: a megabyte line has hundreds of thousands, and

@@ -87,7 +87,7 @@ fn a_left_aligned_line_starts_at_the_padding_without_measuring_it() {
         pens: Default::default(),
     };
     let before = crate::text::shaping_count();
-    let x = ta.line_x_start(&line);
+    let x = ta.line_x_start(&line.as_row());
     assert_eq!(crate::text::shaping_count(), before, "the line was shaped");
     assert_eq!(x, -ta.h_offset);
 }

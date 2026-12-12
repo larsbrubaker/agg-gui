@@ -42,6 +42,7 @@
 //! The TextArea-facing half (the edit funnels, `undo`, `redo`, baselines)
 //! lives in `undo.rs`.
 
+use super::edit_journal::{EditJournal, Span};
 use super::text_edit::{diff, Edit};
 use super::undo_baseline::Baseline;
 use super::undo_group::{EditKind, OpenGroup};
@@ -323,6 +324,31 @@ impl TextAreaUndoHistory {
         self.baseline.reset(st);
     }
 
+    /// The edits the baseline moved along, by content epoch, for the line
+    /// index and word wrap to follow (`edit_journal.rs`).
+    pub(super) fn journal(&self) -> &EditJournal {
+        &self.baseline.journal
+    }
+
+    /// Journal an outside change to `st` the history has not recorded yet
+    /// (see [`Baseline::journal_outside_change`]).
+    pub(super) fn journal_outside_change(&mut self, st: &TextEditState) {
+        self.baseline.journal_outside_change(st);
+    }
+
+    /// Record that `spans` turned the buffer's text at epoch `from` into its
+    /// text at `to`, for a change the history does not record (an input
+    /// method's composition, `ime.rs`).
+    pub(super) fn journal_edit(
+        &mut self,
+        from: u64,
+        to: u64,
+        spans: Vec<Span>,
+        removed: Option<&str>,
+    ) {
+        self.baseline.journal.push(from, to, spans, removed);
+    }
+
     /// Whether undo has a step to take back, counting an outside change
     /// that becomes one at the next undo.
     pub(super) fn can_undo(&self, st: &TextEditState) -> bool {
@@ -419,7 +445,13 @@ fn run(st: &mut TextEditState, baseline: &mut Baseline, ops: &[(&Edit, Way)], ca
             Way::Apply => (e.at, e.removed.len(), e.inserted.len()),
             Way::Revert => (e.at, e.inserted.len(), e.removed.len()),
         });
-        baseline.follow(spans, st);
+        // The text a lone op took out, for the edit journal.
+        let removed = match ops {
+            [(e, Way::Apply)] => Some(e.removed.as_str()),
+            [(e, Way::Revert)] => Some(e.inserted.as_str()),
+            _ => None,
+        };
+        baseline.follow(spans, removed, st);
     } else {
         baseline.reset(st);
     }

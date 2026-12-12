@@ -29,12 +29,13 @@ impl TextArea {
 
     /// The visual line under the widget-local `y`, `None` below the last.
     fn line_at_y(&self, y: f64) -> Option<usize> {
-        if self.cached_lines.is_empty() || self.cached_line_h <= 0.0 {
+        let n = self.row_count();
+        if n == 0 || self.cached_line_h <= 0.0 {
             return None;
         }
         let from_top = ((self.content_top_y() - y) / self.cached_line_h).floor();
         let idx = from_top.max(0.0) as usize;
-        (idx < self.cached_lines.len()).then_some(idx)
+        (idx < n).then_some(idx)
     }
 }
 
@@ -71,8 +72,10 @@ impl TouchSelectable for TextArea {
         let Some(idx) = self.line_at_y(local.y) else {
             return false;
         };
-        let line = &self.cached_lines[idx];
-        line.end > line.start && local.x <= self.pos_for_cursor(line.end).x
+        let Some((start, end)) = self.rows().get(idx).map(|line| (line.start, line.end)) else {
+            return false;
+        };
+        end > start && local.x <= self.pos_for_cursor(end).x
     }
 
     fn ts_caret_line(&self, offset: usize) -> CaretLine {

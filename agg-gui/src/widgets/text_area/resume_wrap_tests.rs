@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use super::wrap::{wrap_text_indexed, WrappedLine};
-use super::wrap_cache::{WrapCache, WrapUpdate};
+use super::wrap_cache::WrapUpdate;
+use super::wrap_harness::TestWrap;
 use super::wrap_resume::LONG_PARAGRAPH;
 use super::*;
 use crate::widgets::text_field_core::floor_char_boundary;
@@ -139,9 +140,8 @@ fn check_long_line_edits_at(name: &str, font: &Arc<Font>, size: f64, max_width: 
             &["日本語 ", "é", "e\u{301}x ", "AV To "]
         ),
     );
-    let mut cache = WrapCache::default();
-    let mut cached = Vec::new();
-    cache.update(font, &text, size, max_width, &mut cached);
+    let mut cache = TestWrap::default();
+    cache.update(font, &text, size, max_width);
     for step in 0..60 {
         // Edit inside a long line: a few bytes replaced by a piece or
         // nothing, now and then a newline that splits it.
@@ -153,11 +153,11 @@ fn check_long_line_edits_at(name: &str, font: &Arc<Font>, size: f64, max_width: 
             _ => ltr[rng.below(ltr.len())],
         };
         text.replace_range(a..b, piece);
-        let (update, _) = cache.update(font, &text, size, max_width, &mut cached);
+        let (update, _) = cache.update(font, &text, size, max_width);
         assert_ne!(update, WrapUpdate::Rebuilt, "{name} step {step}");
         let fresh = wrap_text_indexed(font, &text, size, max_width);
         assert_eq!(
-            rows(&cached),
+            rows(&cache.rows()),
             rows(&fresh),
             "{name} at {max_width} px, seed {seed}, step {step}: replaced {a}..{b} with {piece:?}"
         );
@@ -188,15 +188,14 @@ fn a_long_line_with_right_to_left_text_wraps_as_a_full_wrap() {
         let mut rng = Lcg(41);
         let mut text = long_line(&mut rng, LONG_PARAGRAPH + 2000, PIECES);
         text.push_str(RTL_PIECES[0]);
-        let mut cache = WrapCache::default();
-        let mut cached = Vec::new();
-        cache.update(&font, &text, 14.0, 300.0, &mut cached);
+        let mut cache = TestWrap::default();
+        cache.update(&font, &text, 14.0, 300.0);
         for step in 0..10 {
             let at = floor_char_boundary(&text, 100 + rng.below(text.len() - 200));
             text.insert_str(at, PIECES[rng.below(PIECES.len())]);
-            cache.update(&font, &text, 14.0, 300.0, &mut cached);
+            cache.update(&font, &text, 14.0, 300.0);
             assert_eq!(
-                rows(&cached),
+                rows(&cache.rows()),
                 rows(&wrap_text_indexed(&font, &text, 14.0, 300.0)),
                 "{name} step {step}"
             );
@@ -227,15 +226,14 @@ fn a_keystroke_in_a_long_line_remakes_a_few_rows() {
     for (name, font) in fonts() {
         let mut rng = Lcg(5);
         let mut text = long_line(&mut rng, 200_000, &ltr_pieces());
-        let mut cache = WrapCache::default();
-        let mut cached = Vec::new();
-        cache.update(&font, &text, 14.0, 600.0, &mut cached);
-        let total = cached.len();
+        let mut cache = TestWrap::default();
+        cache.update(&font, &text, 14.0, 600.0);
+        let total = cache.rows().len();
         assert!(total > 1000, "{name}: setup, {total} rows");
         let at = floor_char_boundary(&text, text.len() / 2);
         text.insert(at, 'x');
         let before = cache.rows_resumed;
-        let (update, _) = cache.update(&font, &text, 14.0, 600.0, &mut cached);
+        let (update, _) = cache.update(&font, &text, 14.0, 600.0);
         let remade = cache.rows_resumed - before;
         assert!(remade > 0 && remade < 20, "{name}: {remade} rows re-made");
         let splice = cache.row_splice().expect("spliced");
@@ -247,7 +245,7 @@ fn a_keystroke_in_a_long_line_remakes_a_few_rows() {
             other => panic!("{name}: {other:?}"),
         }
         assert_eq!(
-            rows(&cached),
+            rows(&cache.rows()),
             rows(&wrap_text_indexed(&font, &text, 14.0, 600.0)),
             "{name}"
         );

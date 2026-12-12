@@ -77,12 +77,12 @@ fn horizontal_align_shifts_line_start() {
         400.0,
         120.0,
     );
-    let l = &left.cached_lines[0];
-    let c = &center.cached_lines[0];
-    let r = &right.cached_lines[0];
-    let lx = left.line_x_start(l);
-    let cx = center.line_x_start(c);
-    let rx = right.line_x_start(r);
+    let l = &left.cached_lines()[0];
+    let c = &center.cached_lines()[0];
+    let r = &right.cached_lines()[0];
+    let lx = left.line_x_start(&l.as_row());
+    let cx = center.line_x_start(&c.as_row());
+    let rx = right.line_x_start(&r.as_row());
     assert!(cx > lx, "center should start right of left ({cx} vs {lx})");
     assert!(rx > cx, "right should start right of center ({rx} vs {cx})");
 }
@@ -670,7 +670,7 @@ fn home_moves_to_visual_line_start_end_to_line_end() {
     let mut ta = multiline(5, 200.0, 300.0); // fits; no scrolling involved
     ta.on_event(&Event::FocusGained);
     let line = 2usize;
-    let (start, end) = (ta.cached_lines[line].start, ta.cached_lines[line].end);
+    let (start, end) = (ta.cached_lines()[line].start, ta.cached_lines()[line].end);
     place_cursor(&ta, start + 2);
     key(&mut ta, Key::Home);
     assert_eq!(ta.cursor(), start, "Home → start of the visual line");
@@ -682,7 +682,7 @@ fn home_moves_to_visual_line_start_end_to_line_end() {
 fn ctrl_home_and_ctrl_end_jump_to_document_bounds() {
     let mut ta = multiline(12, 200.0, 80.0);
     ta.on_event(&Event::FocusGained);
-    place_cursor(&ta, ta.cached_lines[6].start);
+    place_cursor(&ta, ta.cached_lines()[6].start);
     key_mods(&mut ta, Key::Home, ctrl());
     assert_eq!(ta.cursor(), 0, "Ctrl+Home → document start");
     assert_eq!(ta.scroll_offset(), 0.0, "Ctrl+Home scrolls to the top");
@@ -700,7 +700,7 @@ fn shift_home_extends_selection_to_line_start() {
     let mut ta = multiline(5, 200.0, 300.0);
     ta.on_event(&Event::FocusGained);
     let line = 2usize;
-    let start = ta.cached_lines[line].start;
+    let start = ta.cached_lines()[line].start;
     place_cursor(&ta, start + 3);
     key_mods(&mut ta, Key::Home, shift());
     assert_eq!(ta.cursor(), start);

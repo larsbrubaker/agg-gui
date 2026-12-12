@@ -30,7 +30,7 @@ fn line(start: usize, text: &str) -> WrappedLine {
 #[test]
 fn a_line_without_a_muted_range_or_highlighter_is_plain() {
     let ta = area("abc", "", colors());
-    assert!(ta.line_spans(&line(0, "abc"), GREY).is_none());
+    assert!(ta.line_spans(&line(0, "abc").as_row(), GREY).is_none());
 }
 
 #[test]
@@ -39,18 +39,20 @@ fn the_muted_range_is_cut_to_each_wrapped_line() {
     let ta = area("abc defgh ijk", "", colors()).with_muted_range(Rc::clone(&range));
     // "abc defgh " then "ijk": the range covers "defgh " and "ij".
     assert_eq!(
-        ta.line_spans(&line(0, "abc defgh "), GREY),
+        ta.line_spans(&line(0, "abc defgh ").as_row(), GREY),
         Some(vec![(4, 10, GREY)])
     );
     assert_eq!(
-        ta.line_spans(&line(10, "ijk"), GREY),
+        ta.line_spans(&line(10, "ijk").as_row(), GREY),
         Some(vec![(0, 2, GREY)])
     );
     // A range that ends before a line leaves it plain; an empty one is none.
     range.set(Some((0, 2)));
-    assert!(ta.line_spans(&line(10, "ijk"), GREY).is_none());
+    assert!(ta.line_spans(&line(10, "ijk").as_row(), GREY).is_none());
     range.set(Some((3, 3)));
-    assert!(ta.line_spans(&line(0, "abc defgh "), GREY).is_none());
+    assert!(ta
+        .line_spans(&line(0, "abc defgh ").as_row(), GREY)
+        .is_none());
 }
 
 #[test]
@@ -58,7 +60,7 @@ fn a_stale_range_past_the_text_is_clamped_to_the_line() {
     let range = Rc::new(Cell::new(Some((2, 400))));
     let ta = area("abcd", "", colors()).with_muted_range(range);
     assert_eq!(
-        ta.line_spans(&line(0, "abcd"), GREY),
+        ta.line_spans(&line(0, "abcd").as_row(), GREY),
         Some(vec![(2, 4, GREY)])
     );
 }
@@ -70,7 +72,7 @@ fn the_muted_run_wins_over_a_highlighted_run_it_overlaps() {
         .with_highlighter(|_| vec![(1, 8, RED)])
         .with_muted_range(range);
     assert_eq!(
-        ta.line_spans(&line(0, "abcdefgh"), GREY),
+        ta.line_spans(&line(0, "abcdefgh").as_row(), GREY),
         Some(vec![(1, 3, RED), (6, 8, RED), (3, 6, GREY)])
     );
 }
