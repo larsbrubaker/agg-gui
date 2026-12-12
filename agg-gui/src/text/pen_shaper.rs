@@ -34,9 +34,14 @@
 //! [`PenShaper::advance_with`] and [`PenShaper::pen_positions_with`] shape
 //! under the script and direction of [`TextShapeHints`] (`shape_hints.rs`),
 //! for a window of a longer text measured as the whole shapes it. The
-//! one-advance sum serves them too: the reach it is proven over follows
-//! substitutions in every script, and only a right-to-left hint, whose
-//! features (`rtla`, `rtlm`) it does not look at, is shaped.
+//! one-advance sum serves them only for hints shaped left to right under
+//! rustybuzz's default shaper ([`TextShapeHints::default_ltr_shaping`]):
+//! the lookups it is proven over are those of [`DEFAULT_FEATURES`]
+//! ([`default_gsub_lookups`]), in any script of the font, and a
+//! right-to-left shaping adds features (`rtla`, `rtlm`) it does not look at,
+//! as the Arabic, Hangul, Indic and universal shapers add features of their
+//! own (`init`, `ljmo`, `nukt`, `half`, `rphf` and others). Text measured
+//! under any other hints is shaped.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -46,7 +51,7 @@ use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};
 use ttf_parser::GlyphId;
 
 use super::shape_cache::{clustered_glyphs, shaping_features};
-use super::{Font, TextDirection, TextShapeHints};
+use super::{Font, TextShapeHints};
 
 /// Measures texts from one parsed face; made by [`with_pen_shaper`].
 pub(crate) struct PenShaper<'a> {
@@ -490,9 +495,10 @@ impl PenShaper<'_> {
     }
 
     /// [`uniform_step`](Self::uniform_step) for a shaping under `hints`:
-    /// none for a right-to-left one (see the module header).
+    /// none unless they shape left to right under the default shaper
+    /// ([`TextShapeHints::default_ltr_shaping`], see the module header).
     fn uniform_step_with(&self, text: &str, hints: &TextShapeHints) -> Option<f64> {
-        if hints.direction == Some(TextDirection::RightToLeft) {
+        if !hints.default_ltr_shaping() {
             return None;
         }
         self.uniform_step(text)

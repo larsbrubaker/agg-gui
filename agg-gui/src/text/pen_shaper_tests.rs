@@ -225,3 +225,45 @@ fn private_and_required_features_count_as_default() {
     assert!(!is_default_feature(ss01, 4, &[2]), "off by default");
     assert!(is_default_feature(ss01, 4, &[4]), "required");
 }
+
+/// The one-advance sum is proven over the features of the default shaper
+/// for left-to-right text, so text measured under the hints of a
+/// right-to-left script, or of a script whose shaper applies features of its
+/// own (Indic, Arabic, Hangul, the universal shaper), is shaped, even in a
+/// font whose ASCII it would otherwise sum; Latin, Greek, Cyrillic, Han and
+/// no script at all are summed.
+#[test]
+fn only_default_shaper_ltr_hints_measure_without_shaping() {
+    use super::{TextDirection, TextScript, TextShapeHints};
+    let font = Font::from_slice(CASCADIA).expect("font");
+    let ltr = Some(TextDirection::LeftToRight);
+    let shaped = |hints: TextShapeHints| {
+        let before = super::shaping_count();
+        let mut run = PenRun::default();
+        with_pen_shaper(&font, 13.0, |s| {
+            s.advance_with("let x -> y", &hints);
+            s.pen_positions_with("let x -> y", &hints, &mut run);
+        });
+        super::shaping_count() - before
+    };
+    for summed in [
+        TextShapeHints::default(),
+        TextShapeHints::new(None, ltr),
+        TextShapeHints::new(Some(TextScript::LATIN), ltr),
+        TextShapeHints::new(Some(TextScript::GREEK), ltr),
+        TextShapeHints::new(Some(TextScript::CYRILLIC), ltr),
+        TextShapeHints::new(Some(TextScript::HAN), ltr),
+    ] {
+        assert_eq!(shaped(summed), 0, "{summed:?} sums");
+    }
+    for complex in [
+        TextShapeHints::new(None, Some(TextDirection::RightToLeft)),
+        TextShapeHints::new(Some(TextScript::HEBREW), None),
+        TextShapeHints::new(Some(TextScript::ARABIC), ltr),
+        TextShapeHints::new(Some(TextScript::HANGUL), ltr),
+        TextShapeHints::new(Some(TextScript::from_iso15924(*b"Deva")), ltr),
+        TextShapeHints::new(Some(TextScript::from_iso15924(*b"Khmr")), ltr),
+    ] {
+        assert_eq!(shaped(complex), 2, "{complex:?} is shaped");
+    }
+}

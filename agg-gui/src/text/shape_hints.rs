@@ -54,7 +54,8 @@ impl TextScript {
 
     /// The script with ISO 15924 tag `tag`, such as `*b"Cyrl"`. The case is
     /// not significant; a tag the shaper does not know shapes as an unknown
-    /// script.
+    /// script, and an all-zero tag means none: the script is guessed from
+    /// the text, as a `None` script in [`TextShapeHints`] is.
     pub const fn from_iso15924(tag: [u8; 4]) -> Self {
         Self(tag)
     }
@@ -64,7 +65,8 @@ impl TextScript {
         self.0
     }
 
-    /// The shaper's script, `None` for an all-zero tag.
+    /// The shaper's script; `None` for an all-zero tag, which leaves the
+    /// script to the text.
     fn to_rustybuzz(self) -> Option<Script> {
         Script::from_iso15924_tag(ttf_parser::Tag::from_bytes(&self.0))
     }
@@ -148,6 +150,26 @@ impl TextShapeHints {
             }
             None => (Self::new(None, Some(TextDirection::LeftToRight)), None),
         }
+    }
+
+    /// Whether a shaping under these hints is certainly left to right under
+    /// rustybuzz's default shaper, whose features the one-advance sum of
+    /// ASCII text is proven over (`pen_shaper.rs`): the direction is not
+    /// right to left, and the script is none (or an all-zero tag, left to
+    /// the text), or one the default shaper serves left to right (Latin,
+    /// Greek, Cyrillic, Han, kana, Bopomofo, Common, Inherited, Unknown).
+    /// Any other script may take a shaper of its own (Arabic, Hebrew,
+    /// Hangul, the Indic scripts, the universal shaper), which applies
+    /// features of its own, or run right to left.
+    pub(crate) fn default_ltr_shaping(&self) -> bool {
+        const DEFAULT_LTR: [&[u8; 4]; 9] = [
+            b"latn", b"grek", b"cyrl", b"hani", b"hira", b"kana", b"bopo", b"zyyy", b"zinh",
+        ];
+        let script_ok = self.script.is_none_or(|s| {
+            let tag = s.0.map(|b| b.to_ascii_lowercase());
+            tag == [0; 4] || tag == *b"zzzz" || DEFAULT_LTR.contains(&&tag)
+        });
+        script_ok && self.direction != Some(TextDirection::RightToLeft)
     }
 
     /// Whether these hints leave both script and direction to the text.

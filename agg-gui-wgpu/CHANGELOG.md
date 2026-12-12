@@ -12,7 +12,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - `WgpuGfxCtx` implements agg-gui's `DrawCtx::fill_text_with` and `DrawCtx::measure_text_with`:
   text is shaped under the given `TextShapeHints` on the coverage-mask and the outline paths
-  alike. Needs the agg-gui release that adds them.
+  alike. This crate's next release needs the agg-gui release that adds `fill_text_with`: its
+  `agg-gui` version requirement in `Cargo.toml` (still `0.8.0`) must be raised to that release's
+  version when it is released.
 
 ## [0.10.1]
 
