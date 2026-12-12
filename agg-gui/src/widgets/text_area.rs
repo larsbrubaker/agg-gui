@@ -602,7 +602,8 @@ impl TextArea {
     /// megabytes long.
     fn line_x_start(&self, line: &WrappedLine) -> f64 {
         let slack = || {
-            let line_w = measure_advance(&self.font, &line.text, self.font_size);
+            // Kept with a long row once measured (`long_row.rs`).
+            let line_w = self.row_width(line);
             (self.inner_width() - line_w).max(0.0)
         };
         let shift = match self.resolved_h_align() {
@@ -637,9 +638,11 @@ mod ime;
 mod keyboard_hints;
 mod layout_park;
 mod line_query;
+mod long_row;
 mod muted;
 mod no_wrap;
 mod read_only;
+mod row_pens;
 mod scroll;
 mod sig;
 mod stateful_highlight;
@@ -653,6 +656,7 @@ mod undo_stack;
 mod widget_impl;
 mod wrap;
 mod wrap_cache;
+mod wrap_resume;
 
 use sig::TextAreaSig;
 use wrap::{wrap_text_indexed, WrappedLine};
@@ -694,6 +698,8 @@ mod incremental_wrap_tests;
 #[cfg(test)]
 mod line_query_tests;
 #[cfg(test)]
+mod long_row_tests;
+#[cfg(test)]
 mod muted_tests;
 #[cfg(test)]
 mod no_wrap_tests;
@@ -703,6 +709,8 @@ mod read_only_tests;
 mod redraw_tests;
 #[cfg(test)]
 mod repeated_layout_tests;
+#[cfg(test)]
+mod resume_wrap_tests;
 #[cfg(test)]
 mod scroll_settle_tests;
 #[cfg(test)]

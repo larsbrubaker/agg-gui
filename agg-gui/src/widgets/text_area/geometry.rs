@@ -87,30 +87,12 @@ impl TextArea {
         }
         let line = &self.cached_lines[line_idx as usize];
         // X hit test: walk chars in the line's rendered text and pick
-        // the nearest grapheme boundary. The line's x start folds in the
+        // the nearest grapheme boundary (`long_row.rs`, from the row's
+        // checkpoints when it is long). The line's x start folds in the
         // horizontal-alignment shift.
         let pad_x = self.line_x_start(line);
         let rel_x = (local.x - pad_x).max(0.0);
-        let txt = &line.text;
-        let mut best_byte = 0usize;
-        let mut best_delta = f64::INFINITY;
-        let mut acc = 0.0_f64;
-        let mut prev_byte = 0usize;
-        for (i, _c) in txt.char_indices().chain(std::iter::once((txt.len(), ' '))) {
-            let w_here = if i > prev_byte {
-                measure_advance(&self.font, &txt[prev_byte..i], self.font_size)
-            } else {
-                0.0
-            };
-            acc += w_here;
-            let d = (acc - rel_x).abs();
-            if d < best_delta {
-                best_delta = d;
-                best_byte = i;
-            }
-            prev_byte = i;
-        }
-        line.start + best_byte
+        line.start + self.row_nearest_boundary(line, rel_x)
     }
 
     /// Screen position (widget-local, Y-UP) of the given cursor byte
@@ -136,7 +118,7 @@ impl TextArea {
                 let offset = byte_pos.saturating_sub(line.start).min(line.text.len());
                 &line.text[..offset]
             });
-            measure_advance(&self.font, seg, self.font_size)
+            self.row_prefix_x(line, seg)
         };
         // Y-up: line i top-edge folds in the vertical-alignment shift.
         let line_top = self.line_top_y(line_idx);

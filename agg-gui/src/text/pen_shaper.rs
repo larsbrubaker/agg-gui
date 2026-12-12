@@ -20,6 +20,16 @@
 //! tracking, AAT morphing, reachable multiple substitution or other
 //! positioning, and lines with any other character, are shaped. The bound is
 //! worked out once per font (`BOUNDS`), at the first fit check.
+//!
+//! A monospaced code font goes further. When every glyph ASCII text can reach
+//! has the same advance, no substitution ASCII text can reach joins glyphs (a
+//! ligature) or splits one, and none of them is a mark, shaping a line of the
+//! bytes the font maps makes one glyph per byte, each of that advance
+//! ([`AsciiBound::uniform_units`]). [`PenShaper::advance`] and
+//! [`PenShaper::pen_positions`] then sum the advance without shaping: the
+//! same numbers, added in the same order, so the same bits. Cascadia Code is
+//! such a font (its ligatures are contextual alternates of the same width), so
+//! a megabyte line of minified JSON wraps and measures without being shaped.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -64,6 +74,10 @@ pub(crate) fn with_pen_shaper<R>(font: &Font, size: f64, f: impl FnOnce(&mut Pen
 pub(super) struct AsciiBound {
     pub(super) widest_em: f64,
     pub(super) mapped: [bool; 128],
+    /// The advance, in font units, of every glyph text of the `mapped` bytes
+    /// can reach, when shaping such text makes exactly one glyph per byte
+    /// ([`uniform_advance_of`]); `None` otherwise.
+    pub(super) uniform_units: Option<i32>,
 }
 
 thread_local! {
@@ -143,9 +157,7 @@ pub(super) fn ascii_bound_of(face: &ttf_parser::Face<'_>) -> Option<AsciiBound> 
     for (b, slot) in mapped.iter_mut().enumerate() {
         *slot = face.glyph_index(b as u8 as char).is_some_and(|g| g.0 != 0);
     }
-    if ascii_can_multiply(face, &mapped) {
-        return None;
-    }
+    let reached = ascii_reach(face, &mapped)?;
     let upem = face.units_per_em().max(1) as f64;
     let widest = (0..face.number_of_glyphs())
         .filter_map(|g| face.glyph_hor_advance(GlyphId(g)))
@@ -154,7 +166,155 @@ pub(super) fn ascii_bound_of(face: &ttf_parser::Face<'_>) -> Option<AsciiBound> 
     Some(AsciiBound {
         widest_em: widest as f64 / upem,
         mapped,
+        uniform_units: uniform_advance_of(face, &reached),
     })
+}
+
+/// The one advance, in font units, of every glyph in `reached` (the glyphs
+/// ASCII text can reach, [`ascii_reach`]) of a font whose shaping of such
+/// text makes one glyph per byte at that advance; `None` when it might not:
+///
+/// - a ligature substitution of a reachable glyph in a lookup shaping can
+///   apply ([`default_gsub_lookups`]), which makes fewer glyphs than bytes;
+/// - a reachable glyph classed as a mark (shaping zeroes a mark's advance);
+/// - reachable glyphs of different advances.
+///
+/// The caller has already ruled out kerning, positioning beyond marks and
+/// reachable multiple substitutions ([`ascii_bound_of`]). agg-gui shapes
+/// every face at its default instance (it sets no variation coordinates), so
+/// a variable font's advances are its `hmtx` advances, read here.
+pub(super) fn uniform_advance_of(face: &ttf_parser::Face<'_>, reached: &[bool]) -> Option<i32> {
+    let glyphs = || {
+        reached
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| **r)
+            .map(|(g, _)| GlyphId(g as u16))
+    };
+    if let Some(gsub) = face.tables().gsub {
+        let active = default_gsub_lookups(face);
+        for (i, lookup) in gsub.lookups.into_iter().enumerate() {
+            if !active.get(i).copied().unwrap_or(true) {
+                continue;
+            }
+            for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+                if let SubstitutionSubtable::Ligature(lig) = sub {
+                    if glyphs().any(|g| lig.coverage.get(g).is_some()) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(gdef) = face.tables().gdef {
+        if glyphs().any(|g| gdef.glyph_class(g) == Some(ttf_parser::gdef::GlyphClass::Mark)) {
+            return None;
+        }
+    }
+    let mut advances = glyphs().map(|g| face.glyph_hor_advance(g));
+    let first = advances.next()??;
+    advances
+        .all(|a| a == Some(first))
+        .then_some(i32::from(first))
+}
+
+/// Features a shaping of ASCII text in agg-gui may turn on: HarfBuzz's
+/// (and rustybuzz's) defaults for horizontal left-to-right text, the
+/// fraction features (on only around U+2044, listed to stay on the safe
+/// side) and the tabular digits agg-gui asks for (`shaping_features`).
+const DEFAULT_FEATURES: [&[u8; 4]; 23] = [
+    b"rvrn", b"ltra", b"ltrm", b"frac", b"numr", b"dnom", b"abvm", b"blwm", b"ccmp", b"locl",
+    b"mark", b"mkmk", b"rlig", b"calt", b"clig", b"curs", b"dist", b"kern", b"liga", b"rand",
+    b"rclt", b"tnum", b"trak",
+];
+
+/// The GSUB lookups, by index, a shaping with [`DEFAULT_FEATURES`] can
+/// apply: those of every such feature (in any script, and as the feature
+/// variation for the default instance replaces them), and every lookup a
+/// contextual lookup among them calls, transitively. Off-by-default features
+/// (`ordn`, the stylistic sets) are left out, so a ligature only they apply
+/// does not count.
+pub(super) fn default_gsub_lookups(face: &ttf_parser::Face<'_>) -> Vec<bool> {
+    let Some(gsub) = face.tables().gsub else {
+        return Vec::new();
+    };
+    let mut active = vec![false; gsub.lookups.len() as usize];
+    let mut todo: Vec<u16> = Vec::new();
+    let mark = |i: u16, active: &mut Vec<bool>, todo: &mut Vec<u16>| {
+        if let Some(slot) = active.get_mut(i as usize) {
+            if !*slot {
+                *slot = true;
+                todo.push(i);
+            }
+        }
+    };
+    let variation = gsub
+        .variations
+        .and_then(|v| Some((v, v.find_index(face.variation_coordinates())?)));
+    for (fi, feature) in gsub.features.into_iter().enumerate() {
+        if !DEFAULT_FEATURES
+            .iter()
+            .any(|t| feature.tag == ttf_parser::Tag::from_bytes(t))
+        {
+            continue;
+        }
+        for i in feature.lookup_indices {
+            mark(i, &mut active, &mut todo);
+        }
+        if let Some((v, vi)) = variation {
+            if let Some(sub) = v.find_substitute(fi as u16, vi) {
+                for i in sub.lookup_indices {
+                    mark(i, &mut active, &mut todo);
+                }
+            }
+        }
+    }
+    while let Some(i) = todo.pop() {
+        let Some(lookup) = gsub.lookups.get(i) else {
+            continue;
+        };
+        let mut nested = Vec::new();
+        for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
+            nested_lookups(&sub, &mut nested);
+        }
+        for n in nested {
+            mark(n, &mut active, &mut todo);
+        }
+    }
+    active
+}
+
+/// The lookups a contextual substitution `sub` calls, into `out`.
+fn nested_lookups(sub: &SubstitutionSubtable<'_>, out: &mut Vec<u16>) {
+    use ttf_parser::opentype_layout::{ChainedContextLookup, ContextLookup};
+    match sub {
+        SubstitutionSubtable::Context(ctx) => match ctx {
+            ContextLookup::Format1 { sets, .. } | ContextLookup::Format2 { sets, .. } => {
+                for set in *sets {
+                    for rule in set {
+                        out.extend(rule.lookups.into_iter().map(|r| r.lookup_list_index));
+                    }
+                }
+            }
+            ContextLookup::Format3 { lookups, .. } => {
+                out.extend(lookups.into_iter().map(|r| r.lookup_list_index));
+            }
+        },
+        SubstitutionSubtable::ChainContext(ctx) => match ctx {
+            ChainedContextLookup::Format1 { sets, .. }
+            | ChainedContextLookup::Format2 { sets, .. } => {
+                for set in *sets {
+                    for rule in set {
+                        out.extend(rule.lookups.into_iter().map(|r| r.lookup_list_index));
+                    }
+                }
+            }
+            ChainedContextLookup::Format3 { lookups, .. } => {
+                out.extend(lookups.into_iter().map(|r| r.lookup_list_index));
+            }
+        },
+        _ => {}
+    }
 }
 
 /// Whether a GSUB multiple substitution covers a glyph that text of the
@@ -162,10 +322,15 @@ pub(super) fn ascii_bound_of(face: &ttf_parser::Face<'_>) -> Option<AsciiBound> 
 /// substitution regardless of its context or feature (a contextual lookup
 /// applies lookups of the same list, which are followed themselves), so it
 /// over-approximates what shaping can produce: `false` is certain.
+#[cfg(test)]
 pub(super) fn ascii_can_multiply(face: &ttf_parser::Face<'_>, mapped: &[bool; 128]) -> bool {
-    let Some(gsub) = face.tables().gsub else {
-        return false;
-    };
+    ascii_reach(face, mapped).is_none()
+}
+
+/// The glyphs text of the `mapped` ASCII bytes can reach, by glyph id, found
+/// as [`ascii_can_multiply`] describes; `None` when a multiple substitution
+/// covers one of them.
+pub(super) fn ascii_reach(face: &ttf_parser::Face<'_>, mapped: &[bool; 128]) -> Option<Vec<bool>> {
     let mut reached = vec![false; face.number_of_glyphs() as usize];
     let mut todo: Vec<GlyphId> = Vec::new();
     let reach = |g: GlyphId, reached: &mut [bool], todo: &mut Vec<GlyphId>| {
@@ -181,6 +346,9 @@ pub(super) fn ascii_can_multiply(face: &ttf_parser::Face<'_>, mapped: &[bool; 12
             reach(g, &mut reached, &mut todo);
         }
     }
+    let Some(gsub) = face.tables().gsub else {
+        return Some(reached);
+    };
     while let Some(g) = todo.pop() {
         for lookup in gsub.lookups {
             for sub in lookup.subtables.into_iter::<SubstitutionSubtable>() {
@@ -188,7 +356,7 @@ pub(super) fn ascii_can_multiply(face: &ttf_parser::Face<'_>, mapped: &[bool; 12
                     continue;
                 };
                 match sub {
-                    SubstitutionSubtable::Multiple(_) => return true,
+                    SubstitutionSubtable::Multiple(_) => return None,
                     SubstitutionSubtable::Single(SingleSubstitution::Format1 { delta, .. }) => {
                         reach(
                             GlyphId(g.0.wrapping_add(delta as u16)),
@@ -228,7 +396,7 @@ pub(super) fn ascii_can_multiply(face: &ttf_parser::Face<'_>, mapped: &[bool; 12
             }
         }
     }
-    false
+    Some(reached)
 }
 
 impl PenShaper<'_> {
@@ -248,6 +416,23 @@ impl PenShaper<'_> {
                 .all(|b| bound.mapped.get(b as usize).copied().unwrap_or(false))
     }
 
+    /// The pen step of each byte of `text` (a glyph's advance plus the
+    /// letter-spacing interval, as the shaped path adds them), when the font
+    /// shapes it one glyph per byte at one advance (see the module header).
+    pub(crate) fn uniform_step(&self, text: &str) -> Option<f64> {
+        let bound = self
+            .bound
+            .get_or_init(|| cached_ascii_bound(self.font, self.face))
+            .as_ref()?;
+        let units = bound.uniform_units?;
+        let mapped = text
+            .bytes()
+            .all(|b| bound.mapped.get(b as usize).copied().unwrap_or(false));
+        // The scale and the product are those of `clustered_glyphs`.
+        let scale = self.size / self.font.units_per_em() as f64;
+        mapped.then_some(units as f64 * scale + self.interval_px)
+    }
+
     /// The advance of `text`, the same number [`measure_advance`](super::measure_advance)
     /// gives for it to the last bit (the same glyphs, each with the
     /// letter-spacing interval, summed in the same order), without putting
@@ -257,6 +442,9 @@ impl PenShaper<'_> {
     pub(crate) fn advance(&mut self, text: &str) -> f64 {
         if text.is_empty() {
             return std::iter::empty::<f64>().sum();
+        }
+        if let Some(step) = self.uniform_step(text) {
+            return std::iter::repeat_n(step, text.len()).sum();
         }
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
@@ -285,6 +473,15 @@ impl PenShaper<'_> {
         x.clear();
         x.resize(text.len() + 1, 0.0);
         cluster_start.clear();
+        if let Some(step) = self.uniform_step(text) {
+            // One glyph per byte (see the module header): each byte starts a
+            // cluster, and the pen moves by the same sum the shaped path adds.
+            cluster_start.resize(text.len() + 1, true);
+            for b in 1..x.len() {
+                x[b] = x[b - 1] + (0.0 + step);
+            }
+            return;
+        }
         cluster_start.resize(text.len() + 1, false);
         cluster_start[text.len()] = true;
         let mut buffer = rustybuzz::UnicodeBuffer::new();

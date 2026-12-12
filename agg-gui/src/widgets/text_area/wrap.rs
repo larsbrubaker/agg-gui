@@ -4,11 +4,12 @@
 //! between visual lines and text offsets. Split out of `text_area.rs` to keep
 //! that file under the project's 800-line cap.
 
+use super::row_pens::PensSlot;
 use super::*;
 use crate::text::{with_pen_shaper, PenRun, PenShaper};
 
 /// A single visual line produced by [`wrap_text_indexed`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct WrappedLine {
     /// Inclusive byte offset into the source `text` where this visual
     /// line's content begins.
@@ -23,6 +24,10 @@ pub(super) struct WrappedLine {
     /// whether moving the cursor past the end of the line lands on
     /// the next visual line or just past the newline character.
     pub(super) hard_break: bool,
+    /// Pen checkpoints along the row, made when a long row is first
+    /// measured (`row_pens.rs`); they describe `text`, so they move with the
+    /// row and go with it when its text changes.
+    pub(super) pens: PensSlot,
 }
 
 /// Wrap `text` at `max_width` and return the visual lines along with
@@ -69,6 +74,7 @@ pub(super) fn wrap_text_indexed(
             end: 0,
             text: String::new(),
             hard_break: false,
+            pens: PensSlot::default(),
         });
     }
     out
@@ -110,63 +116,24 @@ pub(super) fn wrap_paragraph(
             end: para_abs_start + para.len(),
             text: para.trim_end().to_string(),
             hard_break,
+            pens: PensSlot::default(),
         });
         return;
     }
-    let run = &*scratch;
-    let x = &run.x[..];
-    // Walk the paragraph's glyph clusters and fill lines up to `max_width`
-    // (a break inside a cluster splits what is drawn as one thing, and is
-    // measured wrong, `PenShaper::pen_positions`).
+    let pens = WholeRun(&*scratch);
     let mut cursor = 0usize; // byte offset within `para`
     while cursor < para.len() {
-        // Find the longest prefix of `para[line_start..]` that
-        // fits in `max_width`.  Use word boundaries — fall back
-        // to the full prefix when no boundary is available (long
-        // unbroken token).
-        let line_start = cursor;
-        let mut fit_end = line_start;
-        let mut last_word_end: Option<usize> = None;
-        let mut idx = line_start;
-        while idx < para.len() {
-            let next = run.next_cluster(idx);
-            let w = x[next] - x[line_start];
-            if w > max_width && fit_end > line_start {
-                break;
-            }
-            fit_end = next;
-            // Record word boundaries as we pass them.
-            if next < para.len() {
-                let next_ch = para[next..].chars().next().unwrap_or(' ');
-                if next_ch.is_whitespace() {
-                    last_word_end = Some(next);
-                }
-            }
-            idx = next;
-        }
-        // Decide where to break: the last word boundary if we have
-        // one AND we're not at the end of the paragraph; else just
-        // at `fit_end`.
-        let break_at = match last_word_end {
-            Some(word_end) if fit_end < para.len() => word_end,
-            _ => fit_end.max(run.next_cluster(line_start)),
+        let Some(row) = next_row(para, cursor, max_width, &pens) else {
+            break; // a whole run always answers
         };
         out.push(WrappedLine {
-            start: para_abs_start + line_start,
-            end: para_abs_start + break_at,
-            text: para[line_start..break_at].trim_end().to_string(),
+            start: para_abs_start + cursor,
+            end: para_abs_start + row.break_at,
+            text: para[cursor..row.break_at].trim_end().to_string(),
             hard_break: false,
+            pens: PensSlot::default(),
         });
-        // Skip over the whitespace we just consumed as a separator.
-        let mut next_line_start = break_at;
-        while next_line_start < para.len() {
-            let ch = para[next_line_start..].chars().next().unwrap_or('x');
-            if !ch.is_whitespace() || ch == '\n' {
-                break;
-            }
-            next_line_start = run.next_cluster(next_line_start);
-        }
-        cursor = next_line_start;
+        cursor = row.next_start;
     }
     // Mark the paragraph's last visual line as ending with a hard
     // break if the source had a newline after it.
@@ -175,6 +142,99 @@ pub(super) fn wrap_paragraph(
             last.hard_break = true;
         }
     }
+}
+
+/// Pen positions of a paragraph, by byte of the paragraph, for
+/// [`next_row`]: a shaping of the whole paragraph ([`WholeRun`]) or of a
+/// window of it (`wrap_resume.rs`).
+pub(super) trait ParagraphPens {
+    /// The pen position at cluster start `b`; only differences are used.
+    fn x(&self, b: usize) -> f64;
+    /// The first cluster start after byte `b`, the paragraph's end at most;
+    /// `None` where the pens cannot tell (past a window's reliable end).
+    fn next_cluster(&self, b: usize) -> Option<usize>;
+}
+
+/// The pens of one shaping of the whole paragraph.
+pub(super) struct WholeRun<'a>(pub(super) &'a PenRun);
+
+impl ParagraphPens for WholeRun<'_> {
+    fn x(&self, b: usize) -> f64 {
+        self.0.x[b]
+    }
+    fn next_cluster(&self, b: usize) -> Option<usize> {
+        Some(self.0.next_cluster(b))
+    }
+}
+
+/// Where a row starting at a byte of the paragraph breaks
+/// ([`next_row`]).
+pub(super) struct RowBreak {
+    /// Exclusive end of the row's bytes (before the whitespace it ends at).
+    pub(super) break_at: usize,
+    /// Where the next row starts: past the whitespace after `break_at`.
+    pub(super) next_start: usize,
+}
+
+/// The row of `para` starting at `line_start` (a cluster start before the
+/// paragraph's end): the longest run of clusters that fits `max_width`,
+/// broken after the last whitespace in it when the paragraph goes on, else
+/// at the last cluster that fits (one cluster at least). `None` when `pens`
+/// could not answer for a byte the row needs.
+///
+/// A break inside a glyph cluster splits what is drawn as one thing, and is
+/// measured wrong ([`PenShaper::pen_positions`]), so rows break between
+/// clusters. The decision reads the paragraph from `line_start` up to the
+/// first cluster that overflows and the whitespace after the break, and the
+/// pens of that stretch, which is what lets `wrap_resume.rs` re-make only the
+/// rows near an edit.
+pub(super) fn next_row(
+    para: &str,
+    line_start: usize,
+    max_width: f64,
+    pens: &impl ParagraphPens,
+) -> Option<RowBreak> {
+    // Find the longest prefix of `para[line_start..]` that fits in
+    // `max_width`.  Use word boundaries — fall back to the full prefix when
+    // no boundary is available (long unbroken token).
+    let mut fit_end = line_start;
+    let mut last_word_end: Option<usize> = None;
+    let mut idx = line_start;
+    while idx < para.len() {
+        let next = pens.next_cluster(idx)?;
+        let w = pens.x(next) - pens.x(line_start);
+        if w > max_width && fit_end > line_start {
+            break;
+        }
+        fit_end = next;
+        // Record word boundaries as we pass them.
+        if next < para.len() {
+            let next_ch = para[next..].chars().next().unwrap_or(' ');
+            if next_ch.is_whitespace() {
+                last_word_end = Some(next);
+            }
+        }
+        idx = next;
+    }
+    // Decide where to break: the last word boundary if we have one AND
+    // we're not at the end of the paragraph; else just at `fit_end`.
+    let break_at = match last_word_end {
+        Some(word_end) if fit_end < para.len() => word_end,
+        _ => fit_end.max(pens.next_cluster(line_start)?),
+    };
+    // Skip over the whitespace we just consumed as a separator.
+    let mut next_start = break_at;
+    while next_start < para.len() {
+        let ch = para[next_start..].chars().next().unwrap_or('x');
+        if !ch.is_whitespace() || ch == '\n' {
+            break;
+        }
+        next_start = pens.next_cluster(next_start)?;
+    }
+    Some(RowBreak {
+        break_at,
+        next_start,
+    })
 }
 
 /// Iterator over paragraph chunks — everything between `\n` boundaries

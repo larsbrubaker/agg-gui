@@ -11,7 +11,9 @@
 //! prefix and suffix, compared a block at a time), giving the old source lines
 //! that became new ones. Their rows are found by binary search on the rows'
 //! start bytes, re-wrapped and spliced in; the rows after them keep their
-//! text and move by the edit's byte delta.
+//! text and move by the edit's byte delta. An edit inside one long line
+//! narrows that further to the rows around the edit (`wrap_resume.rs`), so a
+//! keystroke in a megabyte line re-makes a few rows.
 //!
 //! A change of wrap width, font or font size wraps everything again from
 //! scratch. The index is the only copy of the text the area keeps besides
@@ -30,6 +32,7 @@ use std::sync::Arc;
 use super::band::diff_line_range;
 use super::highlight_cache::{LineIndex, LineSplice};
 use super::wrap::{wrap_paragraph, wrap_text_indexed, WrappedLine};
+use super::wrap_resume::{rewrap_from_edit, EditedParagraph, LONG_PARAGRAPH};
 use crate::text::{with_pen_shaper, Font};
 
 /// What the rows were wrapped for: a change of any of these re-wraps all.
@@ -85,6 +88,10 @@ pub(super) struct WrapCache {
     /// wrap the lines it touched, not the file).
     #[cfg(test)]
     pub(super) paragraphs_wrapped: u64,
+    /// Rows re-made from an edit inside a long line (test introspection: a
+    /// keystroke there must re-make a few rows, not the line's).
+    #[cfg(test)]
+    pub(super) rows_resumed: u64,
 }
 
 impl WrapCache {
@@ -163,20 +170,51 @@ impl WrapCache {
         };
         let mut fresh = Vec::new();
         let scratch = &mut self.scratch;
-        with_pen_shaper(font, font_size, |shaper| {
-            for line in splice.first..splice.new_end {
-                let (s, e) = index.line_range(line);
-                wrap_paragraph(
-                    &text[s..e],
-                    s,
-                    line + 1 < line_count,
-                    max_width,
-                    shaper,
-                    scratch,
-                    &mut fresh,
-                );
+        // An edit inside one long line re-makes only the rows around it
+        // (`wrap_resume.rs`); the rows of the line before and after them
+        // stay, so the replaced range narrows to those rows.
+        let (s, e) = index.line_range(splice.first);
+        let resumable = splice.old_end == splice.first + 1
+            && splice.new_end == splice.first + 1
+            && max_width.is_finite()
+            && e - s >= LONG_PARAGRAPH
+            && row_hi - row_lo >= 2;
+        let (row_lo, row_hi) = match index.last_edit().filter(|_| resumable) {
+            Some(edit) => {
+                let para = EditedParagraph {
+                    para: &text[s..e],
+                    abs_start: s,
+                    hard_break: splice.first + 1 < line_count,
+                    edit,
+                };
+                let resumed = with_pen_shaper(font, font_size, |shaper| {
+                    rewrap_from_edit(&para, max_width, shaper, scratch, &rows[row_lo..row_hi])
+                });
+                #[cfg(test)]
+                {
+                    self.rows_resumed += resumed.rows.len() as u64;
+                }
+                fresh = resumed.rows;
+                (row_lo + resumed.first, row_lo + resumed.old_end)
             }
-        });
+            None => {
+                with_pen_shaper(font, font_size, |shaper| {
+                    for line in splice.first..splice.new_end {
+                        let (s, e) = index.line_range(line);
+                        wrap_paragraph(
+                            &text[s..e],
+                            s,
+                            line + 1 < line_count,
+                            max_width,
+                            shaper,
+                            scratch,
+                            &mut fresh,
+                        );
+                    }
+                });
+                (row_lo, row_hi)
+            }
+        };
         #[cfg(test)]
         {
             self.paragraphs_wrapped += (splice.new_end - splice.first) as u64;
@@ -184,6 +222,20 @@ impl WrapCache {
         for row in &mut rows[row_hi..] {
             row.start = (row.start as isize + delta) as usize;
             row.end = (row.end as isize + delta) as usize;
+        }
+        // An edited unwrapped line keeps its pen checkpoints before the edit
+        // and moves those after it (`row_pens.rs`): a long line measured
+        // to its end is not measured again from its start.
+        if let ([old], [new], Some(edit)) = (&rows[row_lo..row_hi], &fresh[..], index.last_edit()) {
+            if let Some(pens) = old.pens.take() {
+                if old.start == new.start && edit.0 >= new.start {
+                    let rel = (edit.0 - new.start, edit.1 - new.start, edit.2 - new.start);
+                    let moved = with_pen_shaper(font, font_size, |shaper| {
+                        pens.follow_edit(&new.text, rel, shaper)
+                    });
+                    new.pens.put(Box::new(moved));
+                }
+            }
         }
         let change = diff_line_range(&rows[row_lo..row_hi], &fresh)
             .map(|(first, last, count)| (row_lo + first, row_lo + last, count));

@@ -22,12 +22,11 @@
 //! of 2 MB each, a server log), wrap on and off (`TA_BENCH_WRAP=on|off` for
 //! one). Each case reports open, the first frame, a keystroke and its frame
 //! at the top, the middle and the end split into event, layout and paint,
-//! Ctrl+End, PageUp, select all and copy, and the process's working set
-//! after opening and after 50 keystrokes (run one case per process to read
-//! the peak). Notewell's `large_file_timing.rs` times the same file sizes
-//! through the whole app, from disk. Unwrapped, a `json` case paints its
-//! highlighted 2 MB lines whole on every frame and runs for hours: choose
-//! the cases with the variables above.
+//! Ctrl+End, PageUp, select all and copy, a click placing the caret, and the
+//! process's working set after opening and after 50 keystrokes (run one case
+//! per process to read the peak). Notewell's `large_file_timing.rs` times the
+//! same file sizes through the whole app, from disk. Choose the cases with
+//! the variables above: the large sizes take minutes each.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use agg_gui::widget::paint_subtree;
 use agg_gui::{
-    Color, Event, Font, Framebuffer, GfxCtx, Key, Modifiers, Point, Size, StatefulHighlighter,
-    TextArea, TextAreaScrollInfo, Widget,
+    Color, Event, Font, Framebuffer, GfxCtx, Key, Modifiers, MouseButton, Point, Size,
+    StatefulHighlighter, TextArea, TextAreaScrollInfo, Widget,
 };
 
 const FONT_BYTES: &[u8] = include_bytes!("../../demo/assets/CascadiaCode.ttf");
@@ -420,6 +419,21 @@ fn key_mods(area: &mut TextArea, key: Key, modifiers: Modifiers) {
     area.on_event(&Event::KeyDown { key, modifiers });
 }
 
+/// A left-button press and release at `pos`, in the area's coordinates.
+fn click(area: &mut TextArea, pos: Point) {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    area.on_event(&Event::MouseDown {
+        pos,
+        button,
+        modifiers,
+    });
+    area.on_event(&Event::MouseUp {
+        pos,
+        button,
+        modifiers,
+    });
+}
+
 fn ctrl() -> Modifiers {
     Modifiers {
         ctrl: true,
@@ -524,12 +538,22 @@ fn run_sized(kind: &str, megabytes: usize, wrap: bool) {
     key_mods(&mut area, Key::Char('c'), ctrl());
     frame(&mut area, &mut fb);
     let copy = t.elapsed();
+    // Click to place the caret in the middle of the view (a press and a
+    // release at the same point), twice: on the selected text and again.
+    let at = Point::new(WIDTH * 0.6, HEIGHT * 0.5);
+    let mut clicks = Vec::new();
+    for _ in 0..2 {
+        let t = Instant::now();
+        click(&mut area, at);
+        frame(&mut area, &mut fb);
+        clicks.push(t.elapsed());
+    }
     println!(
         "{kind} {megabytes} MB ({len} bytes, {lines} lines) wrap {wrap}\n\
          \x20 open {:.0} ms, first layout {:.0} ms, first paint {:.1} ms, memory after open {mem_open}\n\
          \x20 key top {}\n  key mid {}\n  key end {}\n\
          \x20 Ctrl+End {:.1} ms, PageUp {:.1} ms, select all {:.1} ms, copy {:.1} ms, \
-         memory after 50 keys {mem_typed}",
+         click {:.1} ms, memory after 50 keys {mem_typed}",
         ms(open),
         ms(first_layout),
         ms(first_paint),
@@ -540,6 +564,7 @@ fn run_sized(kind: &str, megabytes: usize, wrap: bool) {
         stats(&pages).0,
         ms(select_all),
         ms(copy),
+        stats(&clicks).0,
     );
 }
 

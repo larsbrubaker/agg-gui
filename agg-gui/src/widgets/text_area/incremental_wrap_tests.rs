@@ -126,6 +126,7 @@ fn check_random_edits(font: &Arc<Font>, max_width: f64, seed: u64) {
                     end,
                     text,
                     hard_break,
+                    pens: Default::default(),
                 })
                 .collect();
             let whole = band::diff_line_range(&old_lines, &fresh);

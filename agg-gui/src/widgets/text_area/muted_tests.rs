@@ -23,6 +23,7 @@ fn line(start: usize, text: &str) -> WrappedLine {
         end: start + text.len(),
         text: text.to_string(),
         hard_break: false,
+        pens: Default::default(),
     }
 }
 

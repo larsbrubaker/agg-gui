@@ -432,28 +432,9 @@ impl TextArea {
             .map(|l| self.line_x_start(l))
             .unwrap_or(self.padding);
         let cur_x = self.pos_for_cursor(cursor).x - cur_line_x;
-        // Find byte offset in target_line closest to `cur_x`.
+        // Find byte offset in target_line closest to `cur_x` (`long_row.rs`).
         let line = &self.cached_lines[target_line];
-        let txt = &line.text;
-        let mut best_byte = 0usize;
-        let mut best_delta = f64::INFINITY;
-        let mut acc = 0.0_f64;
-        let mut prev_byte = 0usize;
-        for (i, _) in txt.char_indices().chain(std::iter::once((txt.len(), ' '))) {
-            let w = if i > prev_byte {
-                measure_advance(&self.font, &txt[prev_byte..i], self.font_size)
-            } else {
-                0.0
-            };
-            acc += w;
-            let d = (acc - cur_x).abs();
-            if d < best_delta {
-                best_delta = d;
-                best_byte = i;
-            }
-            prev_byte = i;
-        }
-        let target = line.start + best_byte;
+        let target = line.start + self.row_nearest_boundary(line, cur_x);
         self.move_cursor_to(target, with_selection);
     }
 }

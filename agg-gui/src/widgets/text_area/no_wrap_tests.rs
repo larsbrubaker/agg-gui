@@ -84,6 +84,7 @@ fn a_left_aligned_line_starts_at_the_padding_without_measuring_it() {
         end: 4000,
         text: "never shaped before ".repeat(200),
         hard_break: false,
+        pens: Default::default(),
     };
     let before = crate::text::shaping_count();
     let x = ta.line_x_start(&line);

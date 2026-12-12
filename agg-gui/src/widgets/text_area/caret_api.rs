@@ -73,7 +73,7 @@ impl TextArea {
         let x = st
             .text
             .get(line.start..seg_end)
-            .map_or(0.0, |seg| measure_advance(&self.font, seg, self.font_size));
+            .map_or(0.0, |seg| self.row_prefix_x(line, seg));
         Point::new(x, -(line_idx as f64) * self.cached_line_h)
     }
 

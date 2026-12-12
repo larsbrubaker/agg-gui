@@ -40,7 +40,7 @@ use super::line_query::LineQueries;
 use super::undo_stack::TextAreaUndoHistory;
 use super::TextArea;
 use crate::geometry::Size;
-use crate::text::measure_advance;
+use crate::text::with_pen_shaper;
 use crate::widgets::text_field_core::TextEditState;
 
 /// Where an area on the handle was scrolled to (see the module header).
@@ -301,18 +301,44 @@ impl TextArea {
     /// `h_offset` clamped to the most the widest row allows. Rows are
     /// measured only until one is wide enough to show the offset whole, and
     /// not at all for no offset: measuring every row of a large file shapes
-    /// all of it.
+    /// all of it. Long rows go first, their widths kept with them
+    /// (`long_row.rs`); a short row is measured only when it may be wider
+    /// than the widest so far ([`PenShaper::surely_fits`](crate::text::PenShaper::surely_fits)),
+    /// and then without filling the shape cache.
     fn clamp_restored_h_offset(&self, h_offset: f64) -> f64 {
         if h_offset <= 0.0 {
             return 0.0;
         }
         let needed = h_offset + self.inner_width();
         let mut widest: f64 = 0.0;
-        for line in &self.cached_lines {
-            widest = widest.max(measure_advance(&self.font, &line.text, self.font_size));
+        for line in self
+            .cached_lines
+            .iter()
+            .filter(|l| super::long_row::is_long(l))
+        {
+            widest = widest.max(self.row_width(line));
             if widest >= needed {
                 return h_offset;
             }
+        }
+        let wide_enough = with_pen_shaper(&self.font, self.font_size, |shaper| {
+            for line in self
+                .cached_lines
+                .iter()
+                .filter(|l| !super::long_row::is_long(l))
+            {
+                if shaper.surely_fits(&line.text, widest) {
+                    continue;
+                }
+                widest = widest.max(shaper.advance(&line.text));
+                if widest >= needed {
+                    return true;
+                }
+            }
+            false
+        });
+        if wide_enough {
+            return h_offset;
         }
         h_offset.clamp(0.0, (widest - self.inner_width()).max(0.0))
     }

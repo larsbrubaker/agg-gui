@@ -142,6 +142,32 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- `TextArea` stays fast on very long lines (minified JSON, logs; a 10 MB file of 2 MB lines).
+  - A keystroke inside a long line (8 KB or more) with word wrap on re-makes only the rows around
+    it: the rows before it stay, and the re-wrap stops at the first row past it that starts where
+    an old one did, moved by the edit; the rows after only move. The rows are those a wrap of the
+    whole text makes, and the strip repaint still covers exactly the rows that changed.
+  - A font whose shaping of ASCII text is one glyph per byte at one advance (Cascadia Code: its
+    ligatures are same-width alternates; worked out once per font from its tables) measures and
+    wraps ASCII lines without shaping them, to the same bits. The first wrap of 10 MB of minified
+    JSON takes about 0.1 s, where it took 4.4 s.
+  - A long row (4 KB or more; an unwrapped line) keeps pen checkpoints every 2 KB, made as far as
+    something asked and carried over its edits, so the caret, a selection edge, a click, a vertical
+    caret move, centre and right alignment, and the sideways scroll to the caret measure a couple
+    of kilobytes of it, where they measured everything before that point (and put those
+    megabyte-long prefixes in the shape cache). Positions are the same to 1e-6: the measure of the
+    whole prefix, for any shaping effect that reaches back less than 256 bytes.
+  - A long row paints only the clusters in view, plain or highlighted (a colour run is cut to the
+    view), where it drew the whole line and measured every colour run left of the view on every
+    raster. A stateful highlighter's spans that are in order and apart (most highlighters') are
+    found for each painted row by binary search, not by looking at every span of the line.
+  - Restoring a sideways scroll on a rebuilt unwrapped area reads the kept widths of long rows and
+    skips short rows that cannot be wider than the widest so far.
+
+  In a 10 MB minified JSON file, a keystroke in the middle of a line takes about 20-30 ms where it
+  took 0.9 s (wrap on) and 0.2 s (wrap off); select all 37 ms where it took 5 s unwrapped; a click
+  11 ms where it took 137 ms.
+
 - `TextArea`'s undo history records edits, not copies of the text: a step holds where it edited,
   the text it removed and the text it inserted, and the caret before and after, so typing into a
   100 MB file costs a few bytes per step where it cost a copy of the file (17–35 ms per keystroke, and

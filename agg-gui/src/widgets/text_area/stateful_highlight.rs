@@ -150,9 +150,19 @@ impl TextArea {
         let engine = self.stateful.as_ref()?;
         let index = self.wrap_cache.index();
         let line = index.line_of(row.start);
-        let spans = engine.spans(line)?;
+        let (spans, ordered) = engine.spans_ordered(line)?;
         let off = row.start - index.starts()[line];
         let end = off + row.text.len();
+        // Spans in order and apart that meet the row are a run of them, found
+        // by binary search: a megabyte line has hundreds of thousands, and
+        // every painted row of it would otherwise look at each.
+        let spans = if ordered {
+            let first = spans.partition_point(|s| s.1 <= off);
+            let past = first + spans[first..].partition_point(|s| s.0 < end);
+            &spans[first..past]
+        } else {
+            spans
+        };
         Some(
             spans
                 .iter()

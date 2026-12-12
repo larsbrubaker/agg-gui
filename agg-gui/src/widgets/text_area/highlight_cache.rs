@@ -54,6 +54,10 @@ pub(crate) struct LineIndex {
     /// any change until it does. A reader that holds only the edit state (the
     /// line queries of `line_query.rs`) trusts the index at that epoch alone.
     epoch: Option<u64>,
+    /// The bytes the last [`apply`](Self::apply) found changed:
+    /// `(start, old_end, new_end)`, old bytes `start..old_end` became new
+    /// bytes `start..new_end`; `None` after a [`reset`](Self::reset).
+    last_edit: Option<(usize, usize, usize)>,
 }
 
 /// Length of the common prefix of `a` and `b` in bytes, compared a block at a
@@ -134,9 +138,16 @@ impl LineIndex {
         self.epoch = Some(epoch);
     }
 
+    /// The bytes the last edit changed, if the index was moved by one
+    /// rather than built from scratch (see the field).
+    pub(crate) fn last_edit(&self) -> Option<(usize, usize, usize)> {
+        self.last_edit
+    }
+
     /// Index `text` from scratch.
     pub(crate) fn reset(&mut self, text: &str) {
         self.epoch = None;
+        self.last_edit = None;
         self.text.clear();
         self.text.push_str(text);
         self.starts.clear();
@@ -195,6 +206,7 @@ impl LineIndex {
         );
         self.starts = starts;
         self.text.replace_range(p..ol - s, &new[p..nl - s]);
+        self.last_edit = Some((p, ol - s, nl - s));
         Some(LineSplice {
             first,
             old_end: kept_from,
@@ -208,6 +220,16 @@ struct Entry<S> {
     state_in: S,
     spans: Vec<HighlightSpan>,
     state_out: S,
+    /// The spans are in order and apart (see [`spans_in_order`]).
+    ordered: bool,
+}
+
+/// Whether every span is non-empty and starts at or after the end of the one
+/// before it, so the spans that meet a byte range are found by binary search
+/// (the paint of a long row, `long_row.rs`) and painting them needs no
+/// overlap resolved.
+fn spans_in_order(spans: &[HighlightSpan]) -> bool {
+    spans.iter().all(|s| s.0 < s.1) && spans.windows(2).all(|w| w[0].1 <= w[1].0)
 }
 
 /// The type-erased face of a [`StateCache`] the widget keeps. The source
@@ -230,7 +252,13 @@ pub(crate) trait HighlightEngine {
     fn highlight_through(&mut self, index: &LineIndex, upto: usize) -> Option<(usize, usize)>;
     /// Spans of source line `i`, relative to its start, when it is
     /// highlighted for the current text; `None` past the highlighted lines.
-    fn spans(&self, i: usize) -> Option<&[HighlightSpan]>;
+    #[cfg(test)]
+    fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
+        self.spans_ordered(i).map(|(spans, _)| spans)
+    }
+    /// [`spans`](Self::spans) of line `i` and whether they are in order and
+    /// apart (`spans_in_order`), worked out once as the line is highlighted.
+    fn spans_ordered(&self, i: usize) -> Option<(&[HighlightSpan], bool)>;
     /// The highlighter's [`StatefulHighlighter::revision`].
     fn revision(&self) -> u64;
     /// Take over the entries of `parked`, the cache of an area rebuilt on the
@@ -322,10 +350,12 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
                     None => H::State::default(),
                 };
                 let (spans, state_out) = self.highlighter.highlight_line(index.line(i), &state_in);
+                let ordered = spans_in_order(&spans);
                 self.entries[i] = Some(Entry {
                     state_in,
                     spans,
                     state_out,
+                    ordered,
                 });
                 changed = Some(changed.map_or((i, i), |(a, _)| (a, i)));
             }
@@ -335,11 +365,13 @@ impl<H: StatefulHighlighter> HighlightEngine for StateCache<H> {
         changed
     }
 
-    fn spans(&self, i: usize) -> Option<&[HighlightSpan]> {
+    fn spans_ordered(&self, i: usize) -> Option<(&[HighlightSpan], bool)> {
         if i >= self.valid {
             return None;
         }
-        self.entries[i].as_ref().map(|e| e.spans.as_slice())
+        self.entries[i]
+            .as_ref()
+            .map(|e| (e.spans.as_slice(), e.ordered))
     }
 
     fn revision(&self) -> u64 {

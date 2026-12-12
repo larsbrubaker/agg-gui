@@ -401,8 +401,10 @@ impl Widget for TextArea {
                     continue;
                 }
                 let line_x = self.line_x_start(line);
-                let x0 = line_x + measure_advance(&self.font, &line.text[..sel_s], self.font_size);
-                let x1 = line_x + measure_advance(&self.font, &line.text[..sel_e], self.font_size);
+                // Measured through the row's checkpoints when it is long
+                // (`long_row.rs`): an unwrapped line can be megabytes.
+                let x0 = line_x + self.row_prefix_x(line, &line.text[..sel_s]);
+                let x1 = line_x + self.row_prefix_x(line, &line.text[..sel_e]);
                 let line_bottom = line_top - self.cached_line_h;
                 ctx.begin_path();
                 ctx.rect(x0, line_bottom, x1 - x0, self.cached_line_h);
@@ -441,6 +443,19 @@ impl Widget for TextArea {
             tt.painted_lines += 1;
             let baseline_y = self.line_baseline_y(i);
             let x0 = self.line_x_start(line);
+            // A long row draws only the clusters in view (`long_row.rs`).
+            if long_row::is_long(line) {
+                self.paint_long_row(
+                    ctx,
+                    line,
+                    x0,
+                    baseline_y,
+                    text_color,
+                    muted_color,
+                    (self.padding, w - self.padding),
+                );
+                continue;
+            }
             match self.line_spans(line, muted_color) {
                 // Highlighted or muted path (`muted.rs`): paint each coloured
                 // run at its measured x offset; gaps stay in the ambient

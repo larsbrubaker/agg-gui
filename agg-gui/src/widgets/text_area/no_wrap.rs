@@ -80,7 +80,7 @@ impl TextArea {
             .borrow()
             .text
             .get(line.start..seg_end)
-            .map_or(0.0, |seg| measure_advance(&self.font, seg, self.font_size));
+            .map_or(0.0, |seg| self.row_prefix_x(line, seg));
         if caret_x < self.h_offset {
             self.h_offset = caret_x;
         } else if caret_x > self.h_offset + inner_w - CARET_ROOM {

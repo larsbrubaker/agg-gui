@@ -228,7 +228,9 @@ impl TextArea {
         let mut info = watch.borrow_mut();
         let map = &mut info.source_line_rows;
         let fits = (line_count + lines.old_end).checked_sub(lines.new_end) == Some(map.len())
-            && map.get(lines.first) == Some(&rows.lo)
+            // An edit inside a long line replaces rows from inside it
+            // (`wrap_resume.rs`): the line's first row is at or before them.
+            && map.get(lines.first).is_some_and(|&first| first <= rows.lo)
             && middle.len() == new_lines;
         if !fits {
             drop(info);
