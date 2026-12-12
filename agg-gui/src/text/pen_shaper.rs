@@ -221,12 +221,35 @@ pub(super) fn uniform_advance_of(face: &ttf_parser::Face<'_>, reached: &[bool]) 
 /// Features a shaping of ASCII text in agg-gui may turn on: HarfBuzz's
 /// (and rustybuzz's) defaults for horizontal left-to-right text, the
 /// fraction features (on only around U+2044, listed to stay on the safe
-/// side) and the tabular digits agg-gui asks for (`shaping_features`).
-const DEFAULT_FEATURES: [&[u8; 4]; 23] = [
+/// side), the tabular digits agg-gui asks for (`shaping_features`), and the
+/// private tags rustybuzz always enables (`Harf`, `HARF`, `Buzz`, `BUZZ`),
+/// which a font may use for lookups of its own. A language system's
+/// required feature is on too, whatever its tag ([`is_default_feature`]).
+const DEFAULT_FEATURES: [&[u8; 4]; 27] = [
     b"rvrn", b"ltra", b"ltrm", b"frac", b"numr", b"dnom", b"abvm", b"blwm", b"ccmp", b"locl",
     b"mark", b"mkmk", b"rlig", b"calt", b"clig", b"curs", b"dist", b"kern", b"liga", b"rand",
-    b"rclt", b"tnum", b"trak",
+    b"rclt", b"tnum", b"trak", b"Harf", b"HARF", b"Buzz", b"BUZZ",
 ];
+
+/// Whether feature `index` of a GSUB (tagged `tag`) can apply to a default
+/// shaping: its tag is one of [`DEFAULT_FEATURES`], or it is the required
+/// feature of a language system (`required`).
+pub(super) fn is_default_feature(tag: ttf_parser::Tag, index: u16, required: &[u16]) -> bool {
+    required.contains(&index)
+        || DEFAULT_FEATURES
+            .iter()
+            .any(|t| tag == ttf_parser::Tag::from_bytes(t))
+}
+
+/// The required feature of every language system of `gsub`, by index.
+fn required_features(gsub: &ttf_parser::opentype_layout::LayoutTable<'_>) -> Vec<u16> {
+    let mut out = Vec::new();
+    for script in gsub.scripts {
+        let systems = script.default_language.into_iter().chain(script.languages);
+        out.extend(systems.filter_map(|sys| sys.required_feature));
+    }
+    out
+}
 
 /// The GSUB lookups, by index, a shaping with [`DEFAULT_FEATURES`] can
 /// apply: those of every such feature (in any script, and as the feature
@@ -251,11 +274,9 @@ pub(super) fn default_gsub_lookups(face: &ttf_parser::Face<'_>) -> Vec<bool> {
     let variation = gsub
         .variations
         .and_then(|v| Some((v, v.find_index(face.variation_coordinates())?)));
+    let required = required_features(&gsub);
     for (fi, feature) in gsub.features.into_iter().enumerate() {
-        if !DEFAULT_FEATURES
-            .iter()
-            .any(|t| feature.tag == ttf_parser::Tag::from_bytes(t))
-        {
+        if !is_default_feature(feature.tag, fi as u16, &required) {
             continue;
         }
         for i in feature.lookup_indices {

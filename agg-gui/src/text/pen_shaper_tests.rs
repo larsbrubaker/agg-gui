@@ -207,3 +207,21 @@ fn uniform_path_matches_shaping_to_the_bit() {
         }
     }
 }
+
+/// rustybuzz enables its private feature tags on every shaping, and a
+/// language system's required feature applies whatever its tag: a font's
+/// lookups under either can change ASCII text, so they count as on when the
+/// fast path is qualified.
+#[test]
+fn private_and_required_features_count_as_default() {
+    use super::pen_shaper::is_default_feature;
+    for tag in [b"Harf", b"HARF", b"Buzz", b"BUZZ", b"liga", b"kern"] {
+        assert!(
+            is_default_feature(ttf_parser::Tag::from_bytes(tag), 9, &[]),
+            "{tag:?}"
+        );
+    }
+    let ss01 = ttf_parser::Tag::from_bytes(b"ss01");
+    assert!(!is_default_feature(ss01, 4, &[2]), "off by default");
+    assert!(is_default_feature(ss01, 4, &[4]), "required");
+}

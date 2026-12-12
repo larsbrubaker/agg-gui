@@ -163,6 +163,18 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
     found for each painted row by binary search, not by looking at every span of the line.
   - Restoring a sideways scroll on a rebuilt unwrapped area reads the kept widths of long rows and
     skips short rows that cannot be wider than the widest so far.
+  - A long row or line holding right-to-left or complex-script text (Hebrew, Arabic, the Indic
+    scripts, Thai, Tibetan, Myanmar, Khmer, Hangul jamo and their kin, or a directional formatting
+    character) is measured, painted and wrapped whole, as before: rustybuzz takes a shaping's
+    script and direction from the first strong character of the text it is given, so a window or a
+    cut of such a row would be shaped unlike the whole (a cut starting in Hebrew drawn reversed).
+    The cut a long row paints reaches 64 bytes past the view on either side, so contextual forms at
+    the view's edges keep their context. Checkpoints an edit in a row's trailing whitespace leaves
+    past its text, and rows asked for before the next layout re-wraps new text, no longer panic.
+    The ASCII fast path also counts the features rustybuzz always enables (`Harf`, `HARF`, `Buzz`,
+    `BUZZ`) and each language system's required feature when it decides whether a font qualifies.
+    At a size whose scale is not a power of two, the re-wrap from an edit can break a row whose
+    width is within a few ulps of the wrap width one cluster apart from a whole wrap.
 
   In a 10 MB minified JSON file, a keystroke in the middle of a line takes about 20-30 ms where it
   took 0.9 s (wrap on) and 0.2 s (wrap off); select all 37 ms where it took 5 s unwrapped; a click

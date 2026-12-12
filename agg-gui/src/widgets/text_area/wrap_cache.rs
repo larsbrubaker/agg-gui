@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use super::band::diff_line_range;
 use super::highlight_cache::{LineIndex, LineSplice};
+use super::row_pens::shapes_by_window;
 use super::wrap::{wrap_paragraph, wrap_text_indexed, WrappedLine};
 use super::wrap_resume::{rewrap_from_edit, EditedParagraph, LONG_PARAGRAPH};
 use crate::text::{with_pen_shaper, Font};
@@ -178,7 +179,8 @@ impl WrapCache {
             && splice.new_end == splice.first + 1
             && max_width.is_finite()
             && e - s >= LONG_PARAGRAPH
-            && row_hi - row_lo >= 2;
+            && row_hi - row_lo >= 2
+            && shapes_by_window(&text[s..e]);
         let (row_lo, row_hi) = match index.last_edit().filter(|_| resumable) {
             Some(edit) => {
                 let para = EditedParagraph {

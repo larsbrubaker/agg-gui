@@ -51,7 +51,23 @@ const PIECES: &[&str] = &[
     "To",
     "e\u{301}",
     "\u{1F469}\u{200D}\u{1F4BB}",
+    "שלום עולם ",
+    "مرحبا بالعالم",
 ];
+
+/// Right-to-left pieces: a line holding one is wrapped whole
+/// ([`shapes_by_window`](super::row_pens::shapes_by_window)).
+const RTL_PIECES: &[&str] = &["שלום עולם ", "مرحبا بالعالم"];
+
+/// [`PIECES`] without the right-to-left ones, for lines that re-wrap from
+/// their edits.
+fn ltr_pieces() -> Vec<&'static str> {
+    PIECES
+        .iter()
+        .copied()
+        .filter(|p| !RTL_PIECES.contains(p))
+        .collect()
+}
 
 fn emoji() -> Arc<Font> {
     Arc::new(
@@ -99,7 +115,10 @@ fn floor_boundary(text: &str, at: usize) -> usize {
 }
 
 fn check_long_line_edits(name: &str, font: &Arc<Font>, max_width: f64, seed: u64) {
-    let size = 14.0;
+    check_long_line_edits_at(name, font, 14.0, max_width, seed);
+}
+
+fn check_long_line_edits_at(name: &str, font: &Arc<Font>, size: f64, max_width: f64, seed: u64) {
     let mut rng = Lcg(seed);
     // A short line, a long line of everything, a long line with no
     // spaces, a long line of multi-byte text, and a short last line.
@@ -108,9 +127,11 @@ fn check_long_line_edits(name: &str, font: &Arc<Font>, max_width: f64, seed: u64
         .copied()
         .filter(|p| !p.contains([' ', '\t']))
         .collect();
+    let ltr = ltr_pieces();
     let mut text = format!(
-        "short\n{}\n{}\n{}\nend",
+        "short\n{}\n{}\n{}\n{}\nend",
         long_line(&mut rng, LONG_PARAGRAPH + 3000, PIECES),
+        long_line(&mut rng, LONG_PARAGRAPH + 2000, &ltr),
         long_line(&mut rng, LONG_PARAGRAPH + 1000, &no_spaces),
         long_line(
             &mut rng,
@@ -129,7 +150,7 @@ fn check_long_line_edits(name: &str, font: &Arc<Font>, max_width: f64, seed: u64
         let piece = match rng.below(12) {
             0 => "\n",
             1..=3 => "",
-            _ => PIECES[rng.below(PIECES.len())],
+            _ => ltr[rng.below(ltr.len())],
         };
         text.replace_range(a..b, piece);
         let (update, _) = cache.update(font, &text, size, max_width, &mut cached);
@@ -145,6 +166,46 @@ fn check_long_line_edits(name: &str, font: &Arc<Font>, max_width: f64, seed: u64
         cache.rows_resumed > 0,
         "{name}: the edits went through the resumed path"
     );
+}
+
+/// At a size whose scale is not a power of two (a 1.1 zoom of 14 px), pen
+/// differences are not exact; the re-wrap from an edit must still make the
+/// rows a whole wrap makes.
+#[test]
+fn rewrapping_at_a_non_dyadic_size_matches_a_full_wrap() {
+    for (name, font) in fonts() {
+        for width in [90.0, 400.0] {
+            check_long_line_edits_at(name, &font, 14.0 * 1.1, width, 29);
+        }
+    }
+}
+
+/// A long line holding right-to-left text is wrapped whole after its edits
+/// (its windows would be shaped right to left alone), as a full wrap makes it.
+#[test]
+fn a_long_line_with_right_to_left_text_wraps_as_a_full_wrap() {
+    for (name, font) in fonts() {
+        let mut rng = Lcg(41);
+        let mut text = long_line(&mut rng, LONG_PARAGRAPH + 2000, PIECES);
+        text.push_str(RTL_PIECES[0]);
+        let mut cache = WrapCache::default();
+        let mut cached = Vec::new();
+        cache.update(&font, &text, 14.0, 300.0, &mut cached);
+        for step in 0..10 {
+            let at = floor_char_boundary(&text, 100 + rng.below(text.len() - 200));
+            text.insert_str(at, PIECES[rng.below(PIECES.len())]);
+            cache.update(&font, &text, 14.0, 300.0, &mut cached);
+            assert_eq!(
+                rows(&cached),
+                rows(&wrap_text_indexed(&font, &text, 14.0, 300.0)),
+                "{name} step {step}"
+            );
+        }
+        assert_eq!(
+            cache.rows_resumed, 0,
+            "{name}: not re-wrapped from the edit"
+        );
+    }
 }
 
 #[test]
@@ -165,7 +226,7 @@ fn rewrapping_a_long_line_from_its_edit_matches_a_full_wrap() {
 fn a_keystroke_in_a_long_line_remakes_a_few_rows() {
     for (name, font) in fonts() {
         let mut rng = Lcg(5);
-        let mut text = long_line(&mut rng, 200_000, PIECES);
+        let mut text = long_line(&mut rng, 200_000, &ltr_pieces());
         let mut cache = WrapCache::default();
         let mut cached = Vec::new();
         cache.update(&font, &text, 14.0, 600.0, &mut cached);

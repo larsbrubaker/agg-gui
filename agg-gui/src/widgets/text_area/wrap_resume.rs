@@ -26,7 +26,21 @@
 //! Widths are differences of pens, as in a whole-line wrap; with the usual
 //! fonts (advances in font units times a power-of-two scale) they are exact,
 //! so the rows equal a whole-line wrap's (`resume_wrap_tests.rs` checks that
-//! after random edits of long lines).
+//! after random edits of long lines, at 14 px and at a 1.1 zoom of it). At a
+//! scale that is not a power of two the advances are rounded, and a window's
+//! pens, summed from the window's start, can differ from the whole line's in
+//! the last bits; a row whose width is within those bits of the wrap width
+//! could then break one cluster apart from a whole wrap's, until the next row
+//! that starts where an old one did. That tolerance (a few ulps of a pen, far
+//! below a pixel) is accepted rather than summing every pen from the line's
+//! start, which would cost the line again on every keystroke.
+//!
+//! Only a paragraph whose text shapes the same a window at a time is
+//! re-wrapped this way ([`shapes_by_window`](super::row_pens::shapes_by_window)):
+//! rustybuzz takes a shaping's script and direction from the first strong
+//! character of what it is given, so a window starting in right-to-left or
+//! complex-script text would be shaped unlike the whole. Such a paragraph is
+//! wrapped whole (`wrap_cache.rs`).
 
 use super::wrap::{next_row, ParagraphPens, WrappedLine};
 use crate::text::{PenRun, PenShaper};

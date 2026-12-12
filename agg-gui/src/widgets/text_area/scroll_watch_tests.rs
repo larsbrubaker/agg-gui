@@ -131,3 +131,39 @@ fn source_line_rows_update_after_edit_changes_wrapping() {
         "with no wrapping the map degenerates to rows[i]==i"
     );
 }
+
+/// A watch shared by two areas holds the map of the one that published last.
+/// An edit in the other that adds a line must not splice its rows into that
+/// map (the map's rows are another area's): it publishes its own map whole.
+#[test]
+fn a_watch_shared_with_another_area_gets_the_editing_areas_map() {
+    let w = watch();
+    let size = Size::new(70.0, 400.0);
+    let long = "a long first line that wraps into several rows here";
+    let lines: Vec<String> = (0..9).map(|i| format!("l{i}")).collect();
+    let wrapped_text = format!("{long}\n{}", lines.join("\n"));
+    let plain_text = format!("x\n{}", lines.join("\n"));
+    let mut a = TextArea::new(font())
+        .with_font_size(13.0)
+        .with_text(&wrapped_text)
+        .with_scroll_watch(Rc::clone(&w));
+    a.layout(size);
+    let mut b = TextArea::new(font())
+        .with_font_size(13.0)
+        .with_text(&plain_text)
+        .with_scroll_watch(Rc::clone(&w));
+    b.layout(size);
+    assert_eq!(w.borrow().source_line_rows, (0..10).collect::<Vec<_>>());
+    // Enter at the start of line 3 of the wrapped area.
+    let at = wrapped_text.find("l2").expect("line 3");
+    a.set_anchor_and_caret(at, at);
+    a.insert_str("\n");
+    a.layout(size);
+    let mut want = vec![0];
+    for (i, row) in a.cached_lines.iter().enumerate() {
+        if row.hard_break {
+            want.push(i + 1);
+        }
+    }
+    assert_eq!(w.borrow().source_line_rows, want);
+}

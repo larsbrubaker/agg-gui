@@ -6,8 +6,9 @@
 //! of it.
 //!
 //! Paint draws only the clusters in view (a font size of slack on either
-//! side, as `paint_highlighted_line` keeps): the plain text from the last
-//! cluster before the view to the first after it, at the pen a drawing of
+//! side, as `paint_highlighted_line` keeps, and [`CUT_CONTEXT`] bytes more so
+//! contextual forms at the edges see their neighbours): the plain text from
+//! the last cluster before the view to the first after it, at the pen a drawing of
 //! the whole row puts that cluster at; highlighted text as the colour
 //! segments meeting that range, each at the measure of the text before it
 //! (from the checkpoints), where `paint_highlighted_line` places a segment
@@ -22,10 +23,17 @@ use super::*;
 use crate::color::Color;
 use crate::text::with_pen_shaper;
 
-/// Whether `line` is measured through its pen checkpoints.
+/// Whether `line` is measured through its pen checkpoints: it is long, and
+/// its text shapes the same a window at a time (`row_pens.rs`,
+/// [`shapes_by_window`](super::row_pens::shapes_by_window)); a long row of
+/// right-to-left or complex-script text is measured and painted whole.
 pub(super) fn is_long(line: &WrappedLine) -> bool {
-    line.text.len() >= LONG_ROW
+    line.text.len() >= LONG_ROW && line.pens.with(|p| p.by_window(&line.text))
 }
+
+/// Bytes a long row's drawn cut reaches past the view on either side
+/// (`row_bytes_in_view`).
+const CUT_CONTEXT: usize = 64;
 
 /// The colour segments of row bytes `lo..hi`: `segments` (a partition of
 /// the row, `segment_highlight`'s) cut to the range.
@@ -99,26 +107,36 @@ impl TextArea {
     }
 
     /// The bytes of a long `line` drawn at `x0` that meet `visible_x` (with
-    /// a font size of slack): `(first, its pen, end)`, the first a cluster
-    /// start at or before the view's left edge, the end one at or past its
-    /// right.
+    /// a font size of slack), and the cut drawn for them: `(view, cut)`,
+    /// each `(first, its pen, end)`, the first a cluster start at or before
+    /// the view's left edge (the cut's [`CUT_CONTEXT`] bytes before that),
+    /// the end one at or past its right (the cut's that many bytes after).
     fn row_bytes_in_view(
         &self,
         line: &WrappedLine,
         x0: f64,
         visible_x: (f64, f64),
-    ) -> (usize, f64, usize) {
+    ) -> ((usize, usize), (usize, f64, usize)) {
         let slack = self.font_size.abs();
         let (left, right) = (visible_x.0 - slack - x0, visible_x.1 + slack - x0);
+        let text = &line.text;
         with_pen_shaper(&self.font, self.font_size, |shaper| {
             line.pens.with(|p| {
-                let (first, pen) = if left > 0.0 {
-                    p.cluster_at_or_before(&line.text, left, shaper)
+                let first = if left > 0.0 {
+                    p.cluster_at_or_before(text, left, shaper).0
                 } else {
-                    (0, 0.0)
+                    0
                 };
-                let end = p.cluster_at_or_after(&line.text, right, shaper).max(first);
-                (first, pen, end)
+                let end = p.cluster_at_or_after(text, right, shaper).max(first);
+                // The cut reaches `CUT_CONTEXT` bytes past the view on either
+                // side, so a contextual form at the view's edge (`calt`) sees
+                // the text it sees in a drawing of the whole row.
+                let (cut_first, pen) =
+                    p.cluster_at_or_before_byte(text, first.saturating_sub(CUT_CONTEXT), shaper);
+                let cut_end = p
+                    .cluster_at_or_after_byte(text, end.saturating_add(CUT_CONTEXT), shaper)
+                    .max(end);
+                ((first, end), (cut_first, pen, cut_end))
             })
         })
     }
@@ -136,24 +154,30 @@ impl TextArea {
         muted_color: Color,
         visible_x: (f64, f64),
     ) {
-        let (first, pen, end) = self.row_bytes_in_view(line, x0, visible_x);
+        let ((first, end), (cut_first, pen, cut_end)) = self.row_bytes_in_view(line, x0, visible_x);
         let text = &line.text;
-        let Some(segments) = self.row_segments_in(line, muted_color, base_color, first, end) else {
-            ctx.fill_text(&text[first..end], x0 + pen, baseline_y);
+        let Some(mut segments) =
+            self.row_segments_in(line, muted_color, base_color, cut_first, cut_end)
+        else {
+            ctx.fill_text(&text[cut_first..cut_end], x0 + pen, baseline_y);
             return;
         };
+        // Colour segments are drawn one by one, so only the two the view's
+        // edges fall in take the cut's context: those wholly outside the
+        // view are not drawn.
+        segments.retain(|&(s, e, _)| s < end && e > first);
         // A segment starts at the measure of the text before it, as
-        // `paint_highlighted_line` places it, except one cut at `first`
-        // inside a colour run, which starts at the pen of `first`.
-        let cut_first = segments.first().is_some_and(|seg| seg.0 == first)
-            && !self.colour_boundary(line, first);
+        // `paint_highlighted_line` places it, except one cut at `cut_first`
+        // inside a colour run, which starts at the pen of `cut_first`.
+        let cut_inside = segments.first().is_some_and(|seg| seg.0 == cut_first)
+            && !self.colour_boundary(line, cut_first);
         let starts: Vec<f64> = with_pen_shaper(&self.font, self.font_size, |shaper| {
             line.pens.with(|p| {
                 segments
                     .iter()
                     .enumerate()
                     .map(|(i, &(s, _, _))| {
-                        if i == 0 && cut_first {
+                        if i == 0 && cut_inside {
                             pen
                         } else {
                             p.prefix_x(text, &text[..s], shaper)

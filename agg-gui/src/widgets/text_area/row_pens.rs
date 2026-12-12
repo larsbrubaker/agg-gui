@@ -31,7 +31,12 @@
 //! An edit of an unwrapped line carries the marks over ([`RowPens::follow_edit`],
 //! from `wrap_cache.rs`): those before the edit stand, those well after it
 //! move by the edit's length and width change, and the few between are made
-//! again. Rows shorter than [`LONG_ROW`] are measured whole, as before.
+//! again. Rows shorter than [`LONG_ROW`] are measured whole, as before, and
+//! so are rows of right-to-left or complex-script text ([`shapes_by_window`]):
+//! a window of them is shaped unlike the whole row. Marks that no longer fit
+//! the text they are asked with (an edit in the trailing whitespace a row's
+//! text leaves out, a row older than the text) are dropped and made again,
+//! and a prefix that is not the row's text about its mark is measured whole.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -66,6 +71,51 @@ pub(super) struct RowPens {
     marks: Vec<Mark>,
     /// The advance of the whole row text, once asked.
     width: Option<f64>,
+    /// Whether the row's text shapes the same a window at a time
+    /// ([`shapes_by_window`]), once asked.
+    by_window: Option<bool>,
+}
+
+/// Whether shaping windows of `text` gives what one shaping of all of it
+/// gives, so its rows may be measured through checkpoints, painted a cut at a
+/// time and re-wrapped from an edit. rustybuzz takes the script and the
+/// direction of a shaping from the first character of a script other than
+/// Common and Inherited in the text it is given, so a window starting inside
+/// right-to-left text (Hebrew, Arabic and the other scripts written that
+/// way) is shaped right to left and drawn reversed where the whole is shaped
+/// left to right, and a script whose shaping reorders, joins or stacks
+/// characters (the Indic scripts, Thai, Tibetan, Myanmar, Khmer, Mongolian,
+/// Hangul jamo and their kin) takes other forms under another script's
+/// shaper. Text holding any such character, or a directional formatting
+/// character, is measured and painted whole, as all text was before the
+/// checkpoints; the rest (Latin, Greek, Cyrillic, CJK, symbols, emoji) is
+/// left to right under one shaper whatever its script, and shapes locally.
+pub(super) fn shapes_by_window(text: &str) -> bool {
+    text.is_ascii() || !text.chars().any(shapes_in_context)
+}
+
+/// A right-to-left or complex-script character, or a directional
+/// formatting one (see [`shapes_by_window`]).
+fn shapes_in_context(c: char) -> bool {
+    matches!(c as u32,
+        // Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic, the
+        // Arabic supplements and extensions.
+        0x0590..=0x08FF
+        // Devanagari through Sinhala; Thai, Lao, Tibetan; Myanmar.
+        | 0x0900..=0x0DFF | 0x0E00..=0x0FFF | 0x1000..=0x109F
+        // Hangul jamo.
+        | 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF
+        // Tagalog through Mongolian, Limbu through Ol Chiki, Vedic.
+        | 0x1700..=0x18AF | 0x1900..=0x1AFF | 0x1B00..=0x1C7F | 0x1CD0..=0x1CFF
+        // Directional marks, embeddings, overrides and isolates.
+        | 0x200E..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+        // Syloti Nagri through Meetei Mayek.
+        | 0xA800..=0xA95F | 0xA980..=0xAAFF | 0xABC0..=0xABFF
+        // Hebrew and Arabic presentation forms.
+        | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFE
+        // Historic right-to-left and Brahmic scripts, Adlam and the like.
+        | 0x10800..=0x10FFF | 0x11000..=0x11FFF | 0x1E800..=0x1EFFF
+    )
 }
 
 /// The [`RowPens`] slot of a row, filled when first asked.
@@ -124,6 +174,11 @@ fn floor(text: &str, at: usize) -> usize {
 }
 
 impl RowPens {
+    /// [`shapes_by_window`] of `text`, the row's text, worked out once.
+    pub(super) fn by_window(&mut self, text: &str) -> bool {
+        *self.by_window.get_or_insert_with(|| shapes_by_window(text))
+    }
+
     /// The first mark (the row's start).
     fn start_mark(shaper: &mut PenShaper) -> Mark {
         let x = shaper.advance("");
@@ -161,6 +216,25 @@ impl RowPens {
         }
     }
 
+    /// Drop the marks that do not fit `text`: past its end or off its char
+    /// boundaries. An edit in a row's trailing whitespace shortens its text
+    /// (which leaves that whitespace out) below marks made before it, and a
+    /// caller may ask with a row the text has moved past since the last
+    /// layout; the marks that remain are made again as asked.
+    fn fit(&mut self, text: &str) {
+        let fits = |m: &Mark| {
+            m.byte <= text.len() && text.is_char_boundary(m.byte) && text.is_char_boundary(m.window)
+        };
+        if self.marks.last().is_some_and(|m| !fits(m)) {
+            let keep = self.marks.partition_point(|m| m.byte <= text.len());
+            self.marks.truncate(keep);
+            if let Some(bad) = self.marks.iter().position(|m| !fits(m)) {
+                self.marks.truncate(bad);
+            }
+            self.width = None;
+        }
+    }
+
     /// Make marks while `more` says the last one is not far enough, until
     /// the row ends.
     fn extend_while(
@@ -169,6 +243,7 @@ impl RowPens {
         shaper: &mut PenShaper,
         mut more: impl FnMut(&Mark) -> bool,
     ) {
+        self.fit(text);
         if self.marks.is_empty() {
             self.marks.push(Self::start_mark(shaper));
         }
@@ -199,10 +274,20 @@ impl RowPens {
     pub(super) fn prefix_x(&mut self, text: &str, seg: &str, shaper: &mut PenShaper) -> f64 {
         let col = seg.len();
         let mark = self.mark_before(text, col.min(text.len()), shaper);
+        // A `seg` that is not the row's text about the mark (a row older
+        // than the text, asked before the next layout re-wraps it) is
+        // measured whole rather than sliced where the marks say.
+        let near = mark.window..col.min(text.len());
+        if seg.as_bytes().get(near.clone()) != text.as_bytes().get(near) {
+            return shaper.advance(seg);
+        }
         if mark.byte == col {
             return mark.x;
         }
-        mark.origin + shaper.advance(&seg[mark.window..col])
+        match seg.get(mark.window..col) {
+            Some(window) => mark.origin + shaper.advance(window),
+            None => shaper.advance(seg),
+        }
     }
 
     /// The advance of the whole row text, kept once measured.
@@ -321,6 +406,58 @@ impl RowPens {
             .unwrap_or(next)
     }
 
+    /// The last cluster start of `text` at or before byte `b`, with its pen
+    /// (where a drawing of the whole row puts it); the row's start when none
+    /// is.
+    pub(super) fn cluster_at_or_before_byte(
+        &mut self,
+        text: &str,
+        b: usize,
+        shaper: &mut PenShaper,
+    ) -> (usize, f64) {
+        let b = b.min(text.len());
+        self.extend_while(text, shaper, |m| m.byte + STEP <= b);
+        let mut run = PenRun::default();
+        let mut k = self
+            .marks
+            .partition_point(|m| m.byte <= b)
+            .saturating_sub(1);
+        loop {
+            let mark = self.marks[k];
+            let start = self.pens_near(k, text, shaper, &mut run);
+            let found = (mark.byte..=b)
+                .rev()
+                .find(|&i| run.cluster_start.get(i - start).copied().unwrap_or(false));
+            match found {
+                Some(i) => return (i, mark.origin + run.x[i - start]),
+                None if k == 0 => return (0, mark.x),
+                None => k -= 1,
+            }
+        }
+    }
+
+    /// The first cluster start of `text` at or after byte `b`; the row's end
+    /// when none is.
+    pub(super) fn cluster_at_or_after_byte(
+        &mut self,
+        text: &str,
+        b: usize,
+        shaper: &mut PenShaper,
+    ) -> usize {
+        let b = b.min(text.len());
+        self.extend_while(text, shaper, |m| m.byte + STEP <= b);
+        let k = self
+            .marks
+            .partition_point(|m| m.byte <= b)
+            .saturating_sub(1);
+        let mut run = PenRun::default();
+        let next = self.marks.get(k + 1).map_or(text.len(), |m| m.byte);
+        let start = self.pens_near(k, text, shaper, &mut run);
+        (b..=next)
+            .find(|&i| run.cluster_start.get(i - start).copied().unwrap_or(false))
+            .unwrap_or(next)
+    }
+
     /// The pens of the row after an edit of it: old bytes `edit.0..edit.1`
     /// became `edit.0..edit.2` of `text`, the new row text. Marks before the
     /// edit stand; the first mark at least [`SHAPE_CONTEXT`] past it is
@@ -333,22 +470,54 @@ impl RowPens {
         shaper: &mut PenShaper,
     ) -> RowPens {
         let (start, old_end, new_end) = edit;
+        // Marks before the edit stand, as far as the new text reaches: an
+        // edit in the trailing whitespace a row's text leaves out can end
+        // the text before them.
         let kept = self.marks.partition_point(|m| m.byte <= start);
-        let mut marks: Vec<Mark> = self.marks[..kept].to_vec();
+        let fits = self.marks[..kept].partition_point(|m| m.byte <= text.len());
+        let mut marks: Vec<Mark> = self.marks[..fits].to_vec();
+        // Text that shaped by windows still does when what the edit put in
+        // does; otherwise it is looked at again when asked.
+        let by_window = (self.by_window == Some(true)
+            && text
+                .get(start.min(text.len())..new_end.min(text.len()))
+                .is_some_and(shapes_by_window))
+        .then_some(true);
+        if fits < kept {
+            return RowPens {
+                marks,
+                width: None,
+                by_window,
+            };
+        }
         let Some(anchor) = self.marks[kept..]
             .iter()
             .position(|m| m.byte >= old_end + SHAPE_CONTEXT)
             .map(|i| kept + i)
         else {
-            return RowPens { marks, width: None };
+            return RowPens {
+                marks,
+                width: None,
+                by_window,
+            };
         };
         let Some(&from) = marks.last() else {
-            return RowPens::default();
+            return RowPens {
+                by_window,
+                ..RowPens::default()
+            };
         };
         let delta = new_end as isize - old_end as isize;
         let moved = |b: usize| (b as isize + delta) as usize;
         let old = self.marks[anchor];
         let target = moved(old.byte);
+        if target > text.len() || !text.is_char_boundary(target) {
+            return RowPens {
+                marks,
+                width: None,
+                by_window,
+            };
+        }
         let mut chars = CharAdvances::new();
         let mut last = from;
         while last.byte < target {
@@ -368,6 +537,7 @@ impl RowPens {
         RowPens {
             marks,
             width: self.width.map(|w| w + dx),
+            by_window,
         }
     }
 }

@@ -698,6 +698,8 @@ mod incremental_wrap_tests;
 #[cfg(test)]
 mod line_query_tests;
 #[cfg(test)]
+mod long_row_edge_tests;
+#[cfg(test)]
 mod long_row_tests;
 #[cfg(test)]
 mod muted_tests;
