@@ -5,7 +5,9 @@
 //! changed (found here by comparing the texts) with the text they replaced,
 //! under a new content epoch. The rows it made are read back as owned
 //! [`WrappedLine`]s, to compare with a whole wrap
-//! ([`wrap_text_indexed`](super::wrap::wrap_text_indexed)).
+//! ([`wrap_text_indexed`](super::wrap::wrap_text_indexed)), after every line
+//! not wrapped yet is wrapped as a view scrolled over it would wrap it
+//! (`lazy_wrap.rs`).
 
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
@@ -27,6 +29,8 @@ pub(super) struct TestWrap {
     journal: EditJournal,
     text: Rc<RefCell<String>>,
     epoch: u64,
+    /// The font of the last update, for the lines wrapped when read.
+    font: Option<Arc<Font>>,
 }
 
 impl Deref for TestWrap {
@@ -65,6 +69,7 @@ impl TestWrap {
             epoch: self.epoch,
             journal: Some(&self.journal),
         };
+        self.font = Some(Arc::clone(font));
         self.cache.update(font, &source, font_size, max_width)
     }
 
@@ -90,12 +95,27 @@ impl TestWrap {
             epoch: self.epoch,
             journal: Some(&self.journal),
         };
+        self.font = Some(Arc::clone(font));
         self.cache
             .update(font, &source, size_and_width.0, size_and_width.1)
     }
 
-    /// The rows as owned values.
-    pub(super) fn rows(&self) -> Vec<WrappedLine> {
+    /// Wrap every line not wrapped yet, as scrolling over the whole text
+    /// would (`lazy_wrap.rs`); returns how many lines that wrapped.
+    pub(super) fn wrap_everything(&mut self) -> usize {
+        let Some(font) = self.font.clone() else {
+            return 0;
+        };
+        let text = self.text.borrow();
+        self.cache
+            .resolve_lines(&font, &text, self.epoch, 0..usize::MAX)
+            .lines
+    }
+
+    /// The rows as owned values, every line wrapped first
+    /// ([`wrap_everything`](Self::wrap_everything)).
+    pub(super) fn rows(&mut self) -> Vec<WrappedLine> {
+        self.wrap_everything();
         let text = self.text.borrow();
         let rows = Rows::new(
             self.cache.index(),

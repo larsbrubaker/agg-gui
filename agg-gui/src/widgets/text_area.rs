@@ -659,6 +659,7 @@ mod history;
 mod ime;
 mod keyboard_hints;
 mod layout_park;
+mod lazy_wrap;
 mod line_index;
 mod line_query;
 mod line_tree;
@@ -724,6 +725,8 @@ mod history_scroll_tests;
 mod history_tests;
 #[cfg(test)]
 mod incremental_wrap_tests;
+#[cfg(test)]
+mod lazy_wrap_tests;
 #[cfg(test)]
 mod line_index_tests;
 #[cfg(test)]

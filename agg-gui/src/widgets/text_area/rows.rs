@@ -15,11 +15,17 @@
 //! against the text it was wrapped from: a row the text has moved past since
 //! the last layout (a write from outside, before the next re-wrap) reads as
 //! empty where its range no longer fits the text, rather than panicking.
+//!
+//! A line not wrapped yet (`lazy_wrap.rs`) reads as the rows it is estimated
+//! to make, each an even share of its bytes ([`estimated_row`]) pulled back to
+//! a character boundary. The area wraps the lines in and around the view and
+//! the caret's before it paints or measures them, so those rows are what a
+//! row query far from both meets, not what is drawn.
 
 use std::cell::Ref;
 
 use super::line_index::LineIndex;
-use super::line_tree::{LineEntry, Located};
+use super::line_tree::{estimated_row, LineEntry, Located};
 use super::row_pens::PensSlot;
 
 /// One wrapped row, read through [`Rows`]: its bytes, its text, and where
@@ -70,9 +76,18 @@ impl<'a> Rows<'a> {
     /// Row `k` of the line at `at`.
     fn row_of<'s>(&'s self, at: Located, entry: &'s LineEntry, k: usize) -> RowRef<'s> {
         let has_newline = at.line + 1 < self.index.line_count();
-        let plain = (0, entry.len.saturating_sub(usize::from(has_newline)), None);
+        let len = entry.len().saturating_sub(usize::from(has_newline));
+        let plain = (0, len, None);
         let (start, end, pens) = match entry.rows.as_deref().and_then(|rows| rows.0.get(k)) {
             Some(row) => (row.start, row.end, Some(&row.pens)),
+            None if entry.is_estimated() => {
+                let (a, b) = estimated_row(len, entry.row_count(), k);
+                (
+                    self.floor_char(at.start + a) - at.start,
+                    self.floor_char(at.start + b) - at.start,
+                    None,
+                )
+            }
             None => plain,
         };
         let (start, end) = (at.start + start, at.start + end);
@@ -83,6 +98,14 @@ impl<'a> Rows<'a> {
             text: self.text.get(start..end).map_or("", str::trim_end),
             pens,
         }
+    }
+
+    /// `b`, or the character boundary before it (`b` past the text: as is).
+    fn floor_char(&self, mut b: usize) -> usize {
+        while b > 0 && b < self.text.len() && !self.text.is_char_boundary(b) {
+            b -= 1;
+        }
+        b
     }
 
     /// Row `i`, if there is one.
@@ -128,12 +151,23 @@ impl<'a> Rows<'a> {
         };
         let entry = self.index.tree().entry(at);
         let k = match entry.rows.as_deref() {
-            Some(rows) => rows
+            Some(rows) if !entry.is_estimated() => rows
                 .0
                 .partition_point(|r| keep(at.start + r.start, at.start + r.end)),
-            None => {
-                let row = self.row_of(at, entry, 0);
-                usize::from(keep(row.start, row.end))
+            _ => {
+                // One plain row, or the estimated rows of a line not
+                // wrapped yet: a binary search of the rows as read.
+                let (mut lo, mut hi) = (0, entry.row_count());
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let row = self.row_of(at, entry, mid);
+                    if keep(row.start, row.end) {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                lo
             }
         };
         at.first_row + k

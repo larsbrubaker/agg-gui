@@ -21,6 +21,14 @@
 //! file. A chunk that grows past [`CHUNK_MAX`] lines is cut into chunks of
 //! [`CHUNK_FILL`]; one left empty is dropped. Either rebuilds the Fenwick tree,
 //! which costs the number of chunks, once in a few hundred inserted lines.
+//!
+//! A line may not be wrapped yet (`lazy_wrap.rs`): its entry then holds an
+//! estimate of its rows instead of the rows, marked by [`ESTIMATED`] in its
+//! length (one row, with no rows kept) or by a [`LineRows`] with no rows and
+//! the estimate in [`LineRows::2`]. The sums count the estimate, so rows and
+//! lines map onto each other as usual; [`LineTree::resolve`] puts the real
+//! rows in when the line is wrapped. [`estimated_row`] is where the rows of
+//! such a line are taken to be meanwhile.
 
 use std::ops::Range;
 
@@ -73,31 +81,86 @@ pub(super) struct Row {
 }
 
 /// The rows of a line that is not one plain row (see the module header),
-/// and whether the line's text shapes the same a window at a time
-/// ([`shapes_by_window`](super::row_pens::shapes_by_window)), once known:
-/// the word wrap asks it of an edited long line on every keystroke
-/// (`wrap_cache.rs`), and the whole line need not be read each time.
+/// whether the line's text shapes the same a window at a time
+/// ([`shapes_by_window`](super::row_pens::shapes_by_window)), once known
+/// (the word wrap asks it of an edited long line on every keystroke,
+/// `wrap_cache.rs`, and the whole line need not be read each time), and, for
+/// a line not wrapped yet, the rows it is estimated to make (`0` once its
+/// rows are made; see the module header).
 #[derive(Clone, Debug, Default)]
-pub(super) struct LineRows(pub(super) Vec<Row>, pub(super) Option<bool>);
+pub(super) struct LineRows(
+    pub(super) Vec<Row>,
+    pub(super) Option<bool>,
+    pub(super) usize,
+);
+
+impl LineRows {
+    /// The rows of a line not wrapped yet, estimated at `rows`, as a wrap
+    /// hands them to the index (`line_index.rs`).
+    pub(super) fn estimate(rows: usize) -> Box<Self> {
+        Box::new(Self(Vec::new(), None, rows.max(1)))
+    }
+}
+
+/// The bit of [`LineEntry`]'s length that marks a line not wrapped yet.
+const ESTIMATED: usize = 1 << (usize::BITS - 1);
 
 /// One source line (see the module header).
 #[derive(Clone, Debug, Default)]
 pub(super) struct LineEntry {
-    /// Bytes of the line, its `'\n'` included (the text's last line has none).
-    pub(super) len: usize,
+    /// Bytes of the line, its `'\n'` included (the text's last line has
+    /// none), with [`ESTIMATED`] set while the line is not wrapped.
+    len: usize,
     /// The line's rows; `None` is one row over the whole line.
     pub(super) rows: Option<Box<LineRows>>,
 }
 
 impl LineEntry {
-    /// How many rows the line shows.
+    /// A line of `len` bytes with `rows` as a wrap made them; rows that are
+    /// an estimate ([`LineRows::estimate`]) mark the line not wrapped.
+    pub(super) fn new(len: usize, rows: Option<Box<LineRows>>) -> Self {
+        match rows {
+            Some(r) if r.0.is_empty() && r.2 > 0 => Self {
+                len: len | ESTIMATED,
+                rows: (r.2 > 1).then_some(r),
+            },
+            rows => Self { len, rows },
+        }
+    }
+
+    /// Bytes of the line, its `'\n'` included.
+    pub(super) fn len(&self) -> usize {
+        self.len & !ESTIMATED
+    }
+
+    /// Whether the line's rows are an estimate: it is not wrapped yet.
+    pub(super) fn is_estimated(&self) -> bool {
+        self.len & ESTIMATED != 0
+    }
+
+    /// How many rows the line shows (or, not wrapped yet, is estimated to).
     pub(super) fn row_count(&self) -> usize {
-        self.rows.as_ref().map_or(1, |r| r.0.len().max(1))
+        match &self.rows {
+            None => 1,
+            Some(r) if self.is_estimated() => r.2.max(1),
+            Some(r) => r.0.len().max(1),
+        }
     }
 
     fn sums(&self) -> Sums {
-        [1, self.len, self.row_count()]
+        [1, self.len(), self.row_count()]
     }
+}
+
+/// Where row `k` of a line of `len` bytes (its text without the `'\n'`)
+/// not wrapped yet, estimated at `count` rows, is taken to be: an even share
+/// of the line's bytes, as `start..end` of the line. Nothing reads such rows
+/// for what they show: the lines in view are wrapped first (`lazy_wrap.rs`);
+/// they keep rows and bytes in order for a reader that meets one.
+pub(super) fn estimated_row(len: usize, count: usize, k: usize) -> (usize, usize) {
+    let count = count.max(1);
+    let at = |k: usize| (len as u128 * k.min(count) as u128 / count as u128) as usize;
+    (at(k), at(k + 1))
 }
 
 /// A run of lines and their sums.
@@ -332,14 +395,41 @@ impl LineTree {
         self.rebuild_fenwick();
     }
 
-    /// Take the rows out of line `line`, leaving it one plain row.
+    /// Take the rows out of line `line`, leaving it one plain row. The rows
+    /// of a line not wrapped yet come out as [`LineRows::estimate`] does.
     pub(super) fn take_rows(&mut self, line: usize) -> Option<Box<LineRows>> {
         let at = self.line(line)?;
-        let rows = self.chunks[at.chunk].lines[at.idx].rows.take()?;
-        let delta = sub([0, 0, 1], [0, 0, rows.0.len().max(1)]);
+        let entry = &mut self.chunks[at.chunk].lines[at.idx];
+        let before = entry.sums();
+        let rows = if entry.is_estimated() {
+            let count = entry.row_count();
+            entry.rows = None;
+            LineRows::estimate(count)
+        } else {
+            entry.rows.take()?
+        };
+        let delta = sub(entry.sums(), before);
         self.chunks[at.chunk].sums = add(self.chunks[at.chunk].sums, delta);
         self.fenwick_add(at.chunk, delta);
         Some(rows)
+    }
+
+    /// Put the rows a wrap made into line `line`, which was not wrapped
+    /// (see the module header); returns how many rows it had and has now.
+    pub(super) fn resolve(
+        &mut self,
+        line: usize,
+        rows: Option<Box<LineRows>>,
+    ) -> Option<(usize, usize)> {
+        let at = self.line(line)?;
+        let entry = &mut self.chunks[at.chunk].lines[at.idx];
+        let before = entry.sums();
+        *entry = LineEntry::new(entry.len(), rows);
+        let after = entry.sums();
+        let delta = sub(after, before);
+        self.chunks[at.chunk].sums = add(self.chunks[at.chunk].sums, delta);
+        self.fenwick_add(at.chunk, delta);
+        Some((before[ROWS], after[ROWS]))
     }
 }
 
@@ -369,7 +459,7 @@ impl<'a> Iterator for LineIter<'a> {
             chunk: at.chunk,
             idx: at.idx + 1,
             line: at.line + 1,
-            start: at.start + entry.len,
+            start: at.start + entry.len(),
             first_row: at.first_row + entry.row_count(),
         };
         Some((at, entry))

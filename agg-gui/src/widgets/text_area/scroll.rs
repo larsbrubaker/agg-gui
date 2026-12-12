@@ -52,6 +52,15 @@ pub(crate) enum ScrollMove {
 /// source line a row shows. They read the area's line index (`line_index.rs`)
 /// in logarithmic time, so a keystroke rewrites nothing here and a frame asks
 /// only about the lines it paints.
+///
+/// The area wraps only the lines in and around its view and its caret's and
+/// estimates the rows of the others (`lazy_wrap.rs`), so the
+/// [`row_count`](Self::row_count), and the row of a line or the line of a row
+/// past lines not wrapped yet, are estimates until those lines are shown. They are
+/// consistent with each other and with [`offset_px`](Self::offset_px): the
+/// rows in view, and so the numbers a gutter puts on them, are exact, and a
+/// scroll to [`first_row_of_line`](Self::first_row_of_line) shows that line.
+/// Monospaced ASCII text is wrapped exactly from the start.
 #[derive(Clone, Debug, Default)]
 pub struct TextAreaScrollInfo {
     /// Vertical scroll offset in px from the top (0 = first row visible), the
@@ -79,7 +88,8 @@ impl TextAreaScrollInfo {
     }
 
     /// How many visual rows the area's lines wrap into (0 before its first
-    /// layout).
+    /// layout); an estimate while lines far from the view are not wrapped
+    /// (see the type's docs).
     pub fn row_count(&self) -> usize {
         self.read(LineIndex::row_count).unwrap_or(0)
     }
@@ -87,14 +97,18 @@ impl TextAreaScrollInfo {
     /// The first visual row of source line `line`: where its number belongs.
     /// Continuation rows of a wrapped line fall between one line's first row
     /// and the next's and get no number; with no soft-wrapping it is `line`
-    /// itself. Past the last line, the row count.
+    /// itself. Past the last line, the row count. Past lines not wrapped yet
+    /// the row is an estimate, consistent with the offset (see the type's
+    /// docs).
     pub fn first_row_of_line(&self, line: usize) -> usize {
         self.read(|index| index.first_row_of_line(line))
             .unwrap_or(0)
     }
 
     /// The source line visual row `row` shows (the last line past the last
-    /// row; 0 before the first layout).
+    /// row; 0 before the first layout). Exact for the rows in view; past lines
+    /// not wrapped yet, the line the view will show at that row once scrolled
+    /// there, before the rows around it are corrected (see the type's docs).
     pub fn line_of_row(&self, row: usize) -> usize {
         self.read(|index| index.line_of_row(row)).unwrap_or(0)
     }
@@ -107,7 +121,9 @@ impl TextArea {
     }
 
     /// Total wrapped-content height at the last layout: lines × line
-    /// advance, without padding (C#'s auto-sized edit widget's height).
+    /// advance, without padding (C#'s auto-sized edit widget's height). An
+    /// estimate while lines far from the view are not wrapped yet
+    /// (`lazy_wrap.rs`; see [`TextAreaScrollInfo`]).
     pub fn content_height(&self) -> f64 {
         self.row_count() as f64 * self.cached_line_h
     }
@@ -235,6 +251,9 @@ impl TextArea {
     pub(crate) fn ensure_cursor_visible(&mut self) {
         let inner_w = self.inner_width();
         self.refresh_wrap(inner_w);
+        // The caret's line and those around it, wrapped for real, so its row
+        // is exact (`lazy_wrap.rs`).
+        self.resolve_around_caret();
         let line_h = self.cached_line_h;
         if line_h <= 0.0 {
             return;

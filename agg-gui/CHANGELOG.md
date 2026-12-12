@@ -147,6 +147,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- `TextArea` wraps only what is seen. Opening a text, a new width or font, and a paste of more than
+  64 KB wrap a line now only when that is cheap and exact (it surely fits, or the font's
+  one-advance fast path measures it: ASCII in a monospaced code font); every other line, which
+  would be shaped, gets an estimate of its rows from its length and is wrapped when it comes near
+  the view (the rows in view and a view and a half above and below) or the caret. The line at the
+  top of the view stays put when estimates above it or in it are corrected. The row count, the
+  content height, the scroll bar and `TextAreaScrollInfo`'s row queries past lines not wrapped yet
+  are estimates until those lines are shown; they stay consistent with the scroll offset, so the
+  rows in view (and a gutter's numbers for them), Ctrl+End, PageDown, Go to Line and a scroll to a
+  line's first row are exact.
+
 - `TextArea`'s stateful highlighter keeps far less of a large file: the state a line is entered
   with every 64 lines (or 32 KB), and spans only for the painted lines, each with its entry and exit
   state, instead of every walked line's spans and states (about 450 MB once a 100 MB file was

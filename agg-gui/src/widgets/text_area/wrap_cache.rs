@@ -17,6 +17,11 @@
 //! from outside the area the history has not caught up with, text set from
 //! scratch, another buffer) indexes and wraps the text afresh.
 //!
+//! A whole-text wrap (the text indexed afresh, or every line wrapped again)
+//! and the lines a large paste brings in wrap only what is cheap and exact,
+//! and estimate the rest, which the area wraps when it comes into view
+//! (`lazy_wrap.rs`); the lines an edit touched are always wrapped.
+//!
 //! A change of wrap width, font or font size wraps every line again. The
 //! index is shared ([`WrapCache::shared_index`]): the stateful highlighter
 //! (`highlight_cache.rs`) reads its lines and is handed each edit's
@@ -31,8 +36,9 @@ use std::sync::Arc;
 
 use super::band::{diff_row_range, RowEdit};
 use super::edit_journal::{cover, Chain, EditJournal};
+use super::lazy_wrap::{wrap_lazily, Estimator};
 use super::line_index::{LineIndex, LineSplice};
-use super::line_tree::{LineRows, Row};
+use super::line_tree::{estimated_row, LineRows, Row};
 use super::row_pens::shapes_by_window;
 use super::wrap::{line_rows, wrap_paragraph};
 use super::wrap_resume::{rewrap_from_edit, EditedParagraph, LONG_PARAGRAPH};
@@ -99,6 +105,9 @@ pub(super) struct WrapCache {
     row_splice: Option<RowSplice>,
     /// Pen positions of the paragraph being wrapped, reused between lines.
     scratch: PenRun,
+    /// The width and font size the rows were last wrapped at, for the lines
+    /// wrapped later (`lazy_wrap.rs`).
+    wrapped_at: Option<(f64, f64)>,
     /// Source lines wrapped so far (test introspection: a keystroke must
     /// wrap the lines it touched, not the file).
     #[cfg(test)]
@@ -142,6 +151,18 @@ impl WrapCache {
     /// queries (`scroll.rs`), which check its epoch.
     pub(super) fn shared_index(&self) -> Weak<RefCell<LineIndex>> {
         Rc::downgrade(&self.index)
+    }
+
+    /// The width and font size the rows were last wrapped at (`None` before
+    /// the first wrap).
+    pub(super) fn wrapped_at(&self) -> Option<(f64, f64)> {
+        self.wrapped_at
+    }
+
+    /// The pen positions reused between lines, for a wrap outside
+    /// [`update`](Self::update) (`lazy_wrap.rs`).
+    pub(super) fn scratch_mut(&mut self) -> &mut PenRun {
+        &mut self.scratch
     }
 
     /// The rows the last update replaced, if it spliced rather than leaving
@@ -190,16 +211,20 @@ impl WrapCache {
         let rewrap_all = self.key != Some(key);
         self.key = Some(key);
         self.buffer = source.buffer;
+        self.wrapped_at = Some((max_width, font_size));
         let scratch = &mut self.scratch;
         #[cfg(test)]
         let mut counts = (0u64, 0u64);
         let result = with_pen_shaper(font, font_size, |shaper| {
+            // A whole-text wrap wraps what is cheap and estimates the rest
+            // (`lazy_wrap.rs`).
+            let mut estimator = Estimator::default();
             let mut wrap = |_: usize, para: &str, _: bool| {
                 #[cfg(test)]
                 {
                     counts.0 += 1;
                 }
-                wrap_line(para, max_width, shaper, scratch)
+                wrap_lazily(para, max_width, shaper, scratch, &mut estimator)
             };
             match span {
                 // The text is the indexed one.
@@ -267,6 +292,10 @@ impl WrapCache {
     }
 }
 
+/// Bytes an edit puts in from which the lines it brings in, other than the
+/// edited one, are estimated rather than wrapped (`lazy_wrap.rs`).
+const LAZY_PASTE: usize = 64 * 1024;
+
 /// What [`splice_edit`] did.
 struct Spliced {
     /// How the rows changed.
@@ -326,12 +355,18 @@ fn splice_edit(
         // The edit's wrap and a rebuild's (when the span does not describe
         // the text) share the shaper, one call at a time.
         let tools = RefCell::new((&mut *shaper, &mut *scratch));
+        let mut estimator = Estimator::default();
+        let large = new_end - a >= LAZY_PASTE;
         let mut wrap = |start: usize, para: &str, _: bool| -> Option<Box<LineRows>> {
             let mut tools = tools.borrow_mut();
             let (shaper, scratch) = &mut *tools;
             // The old rows are those of the line starting at `lo`, the one
-            // line the edit left.
+            // line the edit left. The other lines a large paste brings in
+            // wait for the view (`lazy_wrap.rs`).
             let Some(old) = old_line.take_if(|_| start == lo) else {
+                if start != lo && large {
+                    return wrap_lazily(para, max_width, shaper, scratch, &mut estimator);
+                }
                 return wrap_line(para, max_width, shaper, scratch);
             };
             // Whether the line shapes by windows: known for its old text,
@@ -369,7 +404,16 @@ fn splice_edit(
                     rows
                 });
             }
-            old_ranges.extend(old.0.iter().map(|row| (lo + row.start, lo + row.end)));
+            if old.2 > 0 {
+                // A line not wrapped yet: its rows as they were read.
+                let old_len = (para.len() + rel.1).saturating_sub(rel.2);
+                old_ranges.extend((0..old.2).map(|k| {
+                    let (a, b) = estimated_row(old_len, old.2, k);
+                    (lo + a, lo + b)
+                }));
+            } else {
+                old_ranges.extend(old.0.iter().map(|row| (lo + row.start, lo + row.end)));
+            }
             let mut rows = Vec::new();
             wrap_paragraph(para, max_width, shaper, scratch, &mut rows);
             // An edited unwrapped line keeps its pen checkpoints before the
@@ -391,10 +435,11 @@ fn splice_edit(
         };
         // A rebuild wraps every line plainly: no line of it is the edited
         // one, whatever it starts at.
+        let mut rebuild_estimator = Estimator::default();
         let mut rebuild = |_: usize, para: &str, _: bool| -> Option<Box<LineRows>> {
             let mut tools = tools.borrow_mut();
             let (shaper, scratch) = &mut *tools;
-            wrap_line(para, max_width, shaper, scratch)
+            wrap_lazily(para, max_width, shaper, scratch, &mut rebuild_estimator)
         };
         index.apply_span(text, span, &mut wrap, &mut rebuild)
     };
@@ -447,16 +492,22 @@ fn line_row_ranges(index: &LineIndex, first: usize, end: usize) -> Vec<(usize, u
         return out;
     };
     for (at, entry) in tree.iter_from(at).take(end.saturating_sub(first)) {
+        let newline = usize::from(at.line + 1 < count);
+        let len = entry.len().saturating_sub(newline);
         match entry.rows.as_deref() {
+            _ if entry.is_estimated() => {
+                let n = entry.row_count();
+                out.extend((0..n).map(|k| {
+                    let (a, b) = estimated_row(len, n, k);
+                    (at.start + a, at.start + b)
+                }));
+            }
             Some(rows) => out.extend(
                 rows.0
                     .iter()
                     .map(|row: &Row| (at.start + row.start, at.start + row.end)),
             ),
-            None => {
-                let newline = usize::from(at.line + 1 < count);
-                out.push((at.start, at.start + entry.len.saturating_sub(newline)));
-            }
+            None => out.push((at.start, at.start + len)),
         }
     }
     out

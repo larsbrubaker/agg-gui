@@ -227,6 +227,11 @@ impl Widget for TextArea {
         // (before the band is planned, so it plans for the new offset).
         crate::widgets::touch_selection::tick(self);
 
+        // Wrap the lines in and around the view that are not wrapped yet,
+        // keeping the line at the top of the view in place (`lazy_wrap.rs`),
+        // before the band is planned over their rows.
+        self.resolve_view();
+
         // Re-plan the over-scan band now that wrap + offset are settled. This
         // only re-anchors (and thus changes the sig → re-raster) when the offset
         // has left the band; ordinary in-band scrolling is a no-op here.

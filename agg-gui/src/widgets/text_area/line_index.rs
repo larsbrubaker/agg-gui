@@ -58,10 +58,7 @@ fn lines_of<'a, 'w: 'a>(
             let line = line.unwrap_or("");
             let hard_break = line.ends_with('\n');
             let para = &line[..line.len() - usize::from(hard_break)];
-            let entry = LineEntry {
-                len: line.len(),
-                rows: wrap(start, para, hard_break),
-            };
+            let entry = LineEntry::new(line.len(), wrap(start, para, hard_break));
             start += line.len();
             entry
         })
@@ -103,7 +100,7 @@ impl LineIndex {
     pub(crate) fn line_range(&self, i: usize) -> (usize, usize) {
         match self.tree.line(i) {
             Some(at) => {
-                let len = self.tree.entry(at).len;
+                let len = self.tree.entry(at).len();
                 let newline = usize::from(i + 1 < self.line_count());
                 (at.start, at.start + len.saturating_sub(newline))
             }
@@ -154,7 +151,7 @@ impl LineIndex {
             .flat_map(move |at| self.tree.iter_from(at))
             .map(move |(at, entry)| {
                 let newline = usize::from(at.line + 1 < count);
-                (at.start, at.start + entry.len.saturating_sub(newline))
+                (at.start, at.start + entry.len().saturating_sub(newline))
             })
     }
 
@@ -196,12 +193,12 @@ impl LineIndex {
         if let Some(first) = self.tree.line(0) {
             for (at, entry) in self.tree.iter_from(first) {
                 let hard_break = at.line + 1 < count;
-                let end = at.start + entry.len.saturating_sub(usize::from(hard_break));
+                let end = at.start + entry.len().saturating_sub(usize::from(hard_break));
                 let para = text.get(at.start..end).unwrap_or("");
-                entries.push(LineEntry {
-                    len: entry.len,
-                    rows: wrap(at.start, para, hard_break),
-                });
+                entries.push(LineEntry::new(
+                    entry.len(),
+                    wrap(at.start, para, hard_break),
+                ));
             }
         }
         self.tree = LineTree::build(entries);
@@ -242,7 +239,7 @@ impl LineIndex {
         let old_hi = self
             .tree
             .line(last)
-            .map_or(old_len, |at| at.start + self.tree.entry(at).len);
+            .map_or(old_len, |at| at.start + self.tree.entry(at).len());
         let new_hi = old_hi + new_end - old_end;
         let Some(changed) = text.get(lo..new_hi) else {
             self.reset_with(text, rebuild);
@@ -281,6 +278,42 @@ impl LineIndex {
     /// Line `line`, located, for the row reader.
     pub(super) fn locate_line(&self, line: usize) -> Option<Located> {
         self.tree.line(line)
+    }
+
+    /// The lines of `lines` not wrapped yet (`lazy_wrap.rs`): each line's
+    /// number and byte range without its `'\n'`, in order.
+    pub(super) fn estimated_lines(
+        &self,
+        lines: std::ops::Range<usize>,
+    ) -> Vec<(usize, usize, usize)> {
+        let count = self.line_count();
+        let Some(first) = self.tree.line(lines.start) else {
+            return Vec::new();
+        };
+        self.tree
+            .iter_from(first)
+            .take(lines.end.saturating_sub(lines.start))
+            .filter(|(_, entry)| entry.is_estimated())
+            .map(|(at, entry)| {
+                let newline = usize::from(at.line + 1 < count);
+                (
+                    at.line,
+                    at.start,
+                    at.start + entry.len().saturating_sub(newline),
+                )
+            })
+            .collect()
+    }
+
+    /// Put the rows a wrap made into line `line`, which was not wrapped;
+    /// returns how many rows it had and has now. The text is unchanged, so
+    /// the epoch stands.
+    pub(super) fn resolve(
+        &mut self,
+        line: usize,
+        rows: Option<Box<LineRows>>,
+    ) -> Option<(usize, usize)> {
+        self.tree.resolve(line, rows)
     }
 }
 

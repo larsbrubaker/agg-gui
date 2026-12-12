@@ -238,6 +238,8 @@ fn a_keystroke_wraps_and_shapes_only_the_edited_line() {
         area.font_size,
         area.wrap_width(area.inner_width()),
     );
+    // Every line wrapped, as scrolling over the text wraps it.
+    area.wrap_everything();
     assert_eq!(rows(&area.cached_lines()), rows(&fresh));
 }
 
@@ -327,6 +329,8 @@ fn a_rebuild_after_a_typography_change_rewraps() {
     };
     let mut first = TextArea::new(Arc::clone(&font)).with_history(history.clone());
     paint(&mut first);
+    // Every line wrapped, as scrolling over the text wraps it.
+    first.wrap_everything();
     let before = rows(&first.cached_lines());
     drop(first);
 
@@ -341,6 +345,7 @@ fn a_rebuild_after_a_typography_change_rewraps() {
         rebuilt.font_size,
         width,
     ));
+    rebuilt.wrap_everything();
     let got = rows(&rebuilt.cached_lines());
     crate::font_settings::set_interval(spacing);
     assert_ne!(

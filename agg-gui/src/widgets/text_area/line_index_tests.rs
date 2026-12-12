@@ -241,6 +241,8 @@ fn an_edit_in_a_large_buffer_touches_a_chunk_not_every_line() {
     }
     let now = ta.edit.borrow().text.clone();
     let fresh = wrap::wrap_text_indexed(&font, &now, 14.0, ta.wrap_width(ta.wrapped_width));
+    // Every line wrapped, as scrolling over the text wraps it.
+    ta.wrap_everything();
     let got = ta.cached_lines();
     assert_eq!(got.len(), fresh.len(), "row count");
     for (i, (g, f)) in got.iter().zip(&fresh).enumerate() {
