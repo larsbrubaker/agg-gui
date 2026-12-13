@@ -6,6 +6,19 @@
 //! would otherwise fail every trash. The system trashes keep their own moves: the freedesktop
 //! step picks a trash on the item's own drive, and macOS and Windows move the item themselves.
 //!
+//! Every move goes onto a name its caller has claimed first ([`claim`]): an empty file for an item
+//! that is not a folder, an empty folder for a folder, each made in a way that fails when anything
+//! is already there. Picking a free name and then renaming onto it would let two moves of
+//! same-named items (two threads trashing `Part.stl` at once, or two restores to one path) both
+//! see the name free, and the second rename would replace the first item. Made exclusively, the
+//! placeholder is that name's alone: the rename replaces it (a file renamed onto a file, or a
+//! folder onto an empty folder, replaces it on every system `std::fs::rename` runs on: on Windows
+//! it renames with POSIX semantics where the volume has them, else `MoveFileExW` with
+//! `MOVEFILE_REPLACE_EXISTING`, which replaces files), and the copy fills it. Where a folder can't
+//! be renamed onto the empty folder (`MoveFileExW` on a volume without POSIX semantics, such as
+//! FAT or exFAT), the move gives the placeholder up and renames onto the name freed that instant;
+//! see [`move_item`] for the window that leaves.
+//!
 //! The rename and the file copy are parameters so the tests (`cross_volume_tests.rs`) can report a
 //! cross-device rename or fail a copy part way without two volumes; the callers pass
 //! `std::fs::rename` and `std::fs::copy` ([`SYSTEM`]).
@@ -27,9 +40,52 @@ pub(super) const SYSTEM: FileOps<'static> = FileOps {
     copy_file: &|from, to| std::fs::copy(from, to),
 };
 
-/// Moves the file or folder at `from` to `to`: a rename, or, when the rename fails with
-/// [`io::ErrorKind::CrossesDevices`] and only then, a copy of everything at `from` followed by its
-/// removal. Any other rename error is returned as it is, with nothing copied.
+/// Claims `path` for a move: makes an empty folder there (`folder`) or an empty file, failing with
+/// [`io::ErrorKind::AlreadyExists`] when anything is there already, so no two moves can both have
+/// it.
+pub(super) fn claim(path: &Path, folder: bool) -> io::Result<()> {
+    if folder {
+        std::fs::create_dir(path)
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map(drop)
+    }
+}
+
+/// Why a move onto a claimed name failed.
+#[derive(Debug)]
+pub(super) enum MoveError {
+    /// The move gave its claim up (a folder that can't be renamed onto a folder) and something
+    /// else took the name before the item got there: the item is where it was, nothing of the
+    /// move's is at the name, and another name may do.
+    NameTaken,
+    /// The move failed with this error; the item is where it was, or the error says where its
+    /// copy is.
+    Failed(io::Error),
+}
+
+/// Moves the file or folder at `from` onto `to`, which the caller has claimed ([`claim`], with
+/// `folder` saying which placeholder): a rename, or, when the rename fails with
+/// [`io::ErrorKind::CrossesDevices`] and only then, a copy of everything at `from` into the
+/// placeholder followed by the original's removal. Any other rename error is returned as it is,
+/// with nothing copied. A failed move leaves no placeholder behind: it is removed while it is
+/// still the empty one the claim made.
+///
+/// A folder whose rename onto the empty placeholder fails for another reason has the placeholder
+/// removed and is renamed once more onto the name that frees: `MoveFileExW`, which Windows uses on
+/// a volume without POSIX rename semantics, refuses to rename onto a folder at all. Between that
+/// removal and the rename, something else can take the name. Another claim (a folder or a file)
+/// fails the rename, or is replaced by it while it is still empty, so only a placeholder is lost;
+/// the move then reports [`MoveError::NameTaken`]. Only a writer that claims nothing, putting a
+/// file at that exact name within that instant, could have its file replaced (Windows renames a
+/// folder over a file).
+///
+/// The copy never touches a destination that is not this move's placeholder: when the claimed
+/// name holds anything but the empty placeholder by the time the copy starts (a writer that
+/// ignored the claim), the move fails and leaves it as it is.
 ///
 /// The copy differs from a rename in what it keeps. A file keeps its bytes and permissions (what
 /// `std::fs::copy` copies; on macOS and Windows its other attributes too) and, where the file
@@ -41,38 +97,84 @@ pub(super) const SYSTEM: FileOps<'static> = FileOps {
 /// recreating it needs each system's own call; a named pipe blocks whoever opens it until a writer
 /// comes, and a socket or a device has no bytes of its own to copy.
 ///
-/// The copy never touches a destination it did not make: it makes `to` itself, as a new folder or
-/// a new empty file, in a way that fails when anything is already there (another thread trashing
-/// a same-named item into the same directory may have taken the name since the caller saw it
-/// free). When that fails, or anything before it does, the error is returned and `to` is left as
-/// it was.
-///
 /// A failed move never loses the item. A copy that fails part way removes what it made at `to`
 /// and returns its error, leaving `from` as it was. Once the copy is whole, removing the original
 /// can still fail: then a file's copy is removed again while the file is still at `from`; a
 /// folder's copy stays at `to`, since removing the folder may have taken part of it, and so does
 /// the copy of a file that is no longer at `from` (or whose copy can't be removed), the error
 /// naming where that copy is.
-pub(super) fn move_item(from: &Path, to: &Path, ops: &FileOps) -> io::Result<()> {
+pub(super) fn move_item(
+    from: &Path,
+    to: &Path,
+    folder: bool,
+    ops: &FileOps,
+) -> Result<(), MoveError> {
     match (ops.rename)(from, to) {
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_then_remove(from, to, ops),
-        other => other,
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            copy_then_remove(from, to, ops).map_err(MoveError::Failed)
+        }
+        Err(_) if folder && is_placeholder(to, true) => rename_onto_freed_name(from, to, ops),
+        Err(e) => {
+            release(to, folder);
+            Err(MoveError::Failed(e))
+        }
     }
+}
+
+/// The folder move's second try (see [`move_item`]): gives the empty placeholder folder at `to`
+/// up and renames `from` onto the name that frees, or, across volumes, claims it again and copies.
+fn rename_onto_freed_name(from: &Path, to: &Path, ops: &FileOps) -> Result<(), MoveError> {
+    std::fs::remove_dir(to).map_err(MoveError::Failed)?;
+    match (ops.rename)(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => match claim(to, true) {
+            Ok(()) => copy_then_remove(from, to, ops).map_err(MoveError::Failed),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(MoveError::NameTaken),
+            Err(e) => Err(MoveError::Failed(e)),
+        },
+        Err(_) if std::fs::symlink_metadata(to).is_ok() => Err(MoveError::NameTaken),
+        Err(e) => Err(MoveError::Failed(e)),
+    }
+}
+
+/// Whether `path` is still the empty placeholder [`claim`] made: an empty folder (`folder`), or
+/// an empty file.
+fn is_placeholder(path: &Path, folder: bool) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if folder => {
+            m.is_dir() && std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Ok(m) => m.is_file() && m.len() == 0,
+        Err(_) => false,
+    }
+}
+
+/// Removes the claim at `path` while it is still the empty placeholder; anything else there is
+/// left alone.
+fn release(path: &Path, folder: bool) {
+    if !is_placeholder(path, folder) {
+        return;
+    }
+    let _ = if folder {
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    };
 }
 
 fn copy_then_remove(from: &Path, to: &Path, ops: &FileOps) -> io::Result<()> {
     // Read once: the copy and the original's removal both go by it, so no later read can fail
     // with a whole copy made.
     let metadata = std::fs::symlink_metadata(from)?;
-    refuse_unless_copyable(from, &metadata)?;
-    // Fails when anything is at `to`; until it succeeds this move has made nothing to remove.
-    if metadata.is_dir() {
-        std::fs::create_dir(to)?;
-    } else {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(to)?;
+    refuse_unless_copyable(from, &metadata).inspect_err(|_| release(to, metadata.is_dir()))?;
+    // The claimed name must still hold only the placeholder: whatever else is there is not this
+    // move's, and is left as it is.
+    if !is_placeholder(to, metadata.is_dir()) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{}: something else is already there", to.display()),
+        ));
     }
     let mut folders = Vec::new();
     let copied = copy_into(from, to, &metadata, ops, &mut folders).and_then(|()| {
@@ -145,10 +247,10 @@ fn special_kind(file_type: &std::fs::FileType) -> &'static str {
     "a special file"
 }
 
-/// Copies what `from` holds into `to`, which this move has made already (a folder for a folder, an
-/// empty file for a file); `metadata` is `from`'s. A folder's entries are made inside it, each
+/// Copies what `from` holds into `to`, this move's placeholder (a folder for a folder, an empty
+/// file for a file); `metadata` is `from`'s. A folder's entries are made inside it, each
 /// checked first, and each folder is noted in `folders` with the permissions it is to get once the
-/// copy is whole. The file copy may replace the empty file this move made.
+/// copy is whole. The file copy replaces the empty placeholder file.
 fn copy_into(
     from: &Path,
     to: &Path,
@@ -191,8 +293,8 @@ fn keep_file_times(original: &std::fs::Metadata, to: &Path) {
     }
 }
 
-/// Removes what a failed copy made at `to`. Called only once this move has made `to` itself
-/// (`copy_then_remove`), so whatever is there is this move's.
+/// Removes what a failed copy made at `to`. Called only once `to` has been found to be this
+/// move's placeholder (`copy_then_remove`), so whatever is there is this move's.
 fn remove_made(to: &Path) {
     match std::fs::symlink_metadata(to) {
         Ok(m) if m.is_dir() => {
