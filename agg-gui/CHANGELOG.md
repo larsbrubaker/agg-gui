@@ -8,6 +8,23 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `MAX_DECODED_IMAGE_BYTES` (512 MiB natively, 256 MiB on wasm32) and `fits_decode_budget(width,
+  height)`, in the new `image_budget` module: the most RGBA one decoded picture, or all of an
+  animated GIF's frames, may take.
+
+### Fixed
+
+- A GIF could decode into far more memory than its file size: the `image` crate's GIF decoder
+  sets no limits, and composites every frame onto the whole logical screen, so a 35-byte GIF
+  claiming a 12000×12000 screen decoded to 576 MB (a 65535×65535 one overflowed on wasm32), and
+  a 300-frame 1920×1080 screen recording to about 2.5 GB. `ImageSequence::load_gif` (the
+  markdown views' animated GIFs) now refuses a screen over `MAX_DECODED_IMAGE_BYTES` before
+  decoding anything and keeps only the frames that fit it (a truncated GIF keeps the frames
+  before the damage). `decode_image_bytes` decodes only a GIF's first frame, the one it returns,
+  and holds every raster decoder to the budget.
+
 ## [0.9.0] - 2026-12-12
 
 ### Breaking

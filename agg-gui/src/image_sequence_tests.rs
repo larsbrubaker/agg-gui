@@ -76,3 +76,45 @@ fn rust_only_image_index_by_time_walks_frame_times() {
     assert_eq!(sequence.image_index_by_time(5.0), Some(2));
     assert_eq!(ImageSequence::new().image_index_by_time(0.0), None);
 }
+
+/// A GIF of `frames` 1×1 frames on a `w`×`h` logical screen: a few bytes a frame, while the
+/// decoder composites every frame onto the whole screen (`w * h * 4` bytes each).
+pub(crate) fn tiny_frames_on_a_big_screen(w: u16, h: u16, frames: usize) -> Vec<u8> {
+    let mut bytes = b"GIF89a".to_vec();
+    bytes.extend_from_slice(&w.to_le_bytes());
+    bytes.extend_from_slice(&h.to_le_bytes());
+    bytes.extend_from_slice(&[0x80, 0, 0]); // a global colour table of two colours
+    bytes.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+    for _ in 0..frames {
+        bytes.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]); // 1×1 at the corner
+        bytes.extend_from_slice(&[2, 2, 0x44, 0x01, 0]); // its one LZW-coded pixel
+    }
+    bytes.push(0x3b);
+    bytes
+}
+
+#[test]
+fn rust_only_a_gif_whose_screen_is_over_the_budget_is_refused_unread() {
+    // 35 bytes claiming a 12000×12000 screen: 576 MB of RGBA for one pixel.
+    let bytes = tiny_frames_on_a_big_screen(12000, 12000, 1);
+    assert_eq!(bytes.len(), 35);
+    assert!(crate::image_budget::rgba_bytes(12000, 12000) > crate::MAX_DECODED_IMAGE_BYTES);
+    assert!(ImageSequence::load_gif(&bytes).is_none());
+    let most = tiny_frames_on_a_big_screen(u16::MAX, u16::MAX, 1);
+    assert!(ImageSequence::load_gif(&most).is_none());
+}
+
+#[test]
+fn rust_only_a_gif_keeps_only_the_frames_its_budget_holds() {
+    // 10 frames of a 10×10 screen are 400 bytes each; 1000 bytes hold two of them.
+    let bytes = tiny_frames_on_a_big_screen(10, 10, 10);
+    let all = ImageSequence::load_gif_within(&bytes, 1 << 20).expect("decodes");
+    assert_eq!(all.num_frames(), 10);
+    let kept = ImageSequence::load_gif_within(&bytes, 1000).expect("decodes");
+    assert_eq!(kept.num_frames(), 2);
+    assert_eq!(kept.frame_times_ms().len(), 2);
+    assert!(
+        ImageSequence::load_gif_within(&bytes, 399).is_none(),
+        "not even one frame fits"
+    );
+}

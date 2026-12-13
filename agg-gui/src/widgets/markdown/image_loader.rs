@@ -427,13 +427,15 @@ pub struct DecodedImage {
     pub density: u32,
 }
 
-/// Decode a picture file's bytes exactly as [`RemoteImageDone::deliver_bytes`] does (PNG,
-/// JPEG, GIF, WebP, BMP, ICO and SVG; an animated GIF gives its first frame), for a host that
-/// keeps decoded pictures itself and hands them to views through an image provider
-/// (`MarkdownView::with_image_provider`, the rich editor's `set_image_provider`), so a view
-/// built again has its pictures at its first layout. `None` when the bytes are not a picture.
+/// Decode a picture file's bytes as [`RemoteImageDone::deliver_bytes`] does (PNG, JPEG, GIF,
+/// WebP, BMP, ICO and SVG), for a host that keeps decoded pictures itself and hands them to
+/// views through an image provider (`MarkdownView::with_image_provider`, the rich editor's
+/// `set_image_provider`), so a view built again has its pictures at its first layout. An
+/// animated GIF gives its first frame, and only that frame is decoded. `None` when the bytes
+/// are not a picture, or when it is bigger than [`crate::MAX_DECODED_IMAGE_BYTES`] allows
+/// (`crate::image_budget`).
 pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
-    let image = decode_image(bytes)?;
+    let image = decode_image_frames(bytes, false)?;
     Some(DecodedImage {
         rgba: Arc::try_unwrap(image.data).unwrap_or_else(|shared| (*shared).clone()),
         width: image.width,
@@ -443,19 +445,25 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
 }
 
 fn decode_image(bytes: &[u8]) -> Option<ImagePixels> {
+    decode_image_frames(bytes, true)
+}
+
+/// Decode `bytes`; `all_frames` keeps an animated GIF's frames (as many as the decode budget
+/// holds), otherwise only its first frame is decoded.
+fn decode_image_frames(bytes: &[u8], all_frames: bool) -> Option<ImagePixels> {
     if looks_like_svg(bytes) {
         return decode_svg(bytes);
     }
     // An animated GIF keeps its frames (`ImageSequence::load_gif`, C#'s
     // `ImageIO.LoadImageData(Stream, ImageSequence)`); a one-frame GIF
     // comes back as a plain still.
-    if ImageSequence::is_gif(bytes) {
+    if all_frames && ImageSequence::is_gif(bytes) {
         if let Some(sequence) = ImageSequence::load_gif(bytes) {
             return super::animated_image::pixels_of_sequence(sequence);
         }
     }
 
-    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let image = decode_raster_within_budget(bytes)?;
     let (width, height) = image.dimensions();
     Some(ImagePixels {
         data: Arc::new(image.into_raw()),
@@ -464,6 +472,17 @@ fn decode_image(bytes: &[u8]) -> Option<ImagePixels> {
         sequence: None,
         density: crate::image_density::image_pixel_density(bytes),
     })
+}
+
+/// One raster picture (a GIF's first frame) as RGBA8, its decoder held to the decode budget.
+fn decode_raster_within_budget(bytes: &[u8]) -> Option<image::RgbaImage> {
+    let budget = crate::MAX_DECODED_IMAGE_BYTES;
+    let mut reader = image::io::Reader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(crate::image_budget::decode_limits(budget));
+    // `into_rgba8` keeps an RGBA picture's buffer instead of copying it.
+    Some(reader.decode().ok()?.into_rgba8())
 }
 
 fn looks_like_svg(bytes: &[u8]) -> bool {
@@ -494,6 +513,7 @@ fn decode_svg(bytes: &[u8]) -> Option<ImagePixels> {
 mod tests {
     use super::decode_image;
     use crate::image_sequence::tests::gif_bytes;
+    use crate::image_sequence::ImageSequence;
 
     #[test]
     fn a_fetched_png_keeps_the_density_its_file_says() {
@@ -521,5 +541,31 @@ mod tests {
         let image = decode_image(&bytes).expect("decodes");
         assert!(image.sequence.is_none());
         assert_eq!(&image.data[..4], &[0, 0, 255, 255]);
+    }
+
+    /// `decode_image_bytes` returns one picture, so it decodes an animated GIF's first frame
+    /// only: a GIF of 400 frames costs it what one frame costs, not what all 400 cost
+    /// (`ImageSequence::load_gif` over the same bytes, timed beside it).
+    #[test]
+    fn rust_only_decode_image_bytes_reads_a_gifs_first_frame_only() {
+        let bytes = crate::image_sequence::tests::tiny_frames_on_a_big_screen(300, 300, 400);
+        let started = std::time::Instant::now();
+        let all = ImageSequence::load_gif(&bytes).expect("decodes");
+        let every_frame = started.elapsed();
+        assert_eq!(all.num_frames(), 400);
+        drop(all);
+        let started = std::time::Instant::now();
+        let image = crate::decode_image_bytes(&bytes).expect("decodes");
+        let first_frame = started.elapsed();
+        assert_eq!((image.width, image.height), (300, 300));
+        assert!(
+            first_frame * 20 < every_frame,
+            "the first frame took {first_frame:?}, all of them {every_frame:?}"
+        );
+        let coloured = gif_bytes(3, 2, &[([255, 0, 0, 255], 5), ([0, 255, 0, 255], 5)]);
+        let first = crate::decode_image_bytes(&coloured).expect("decodes");
+        assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
+        let bomb = crate::image_sequence::tests::tiny_frames_on_a_big_screen(12000, 12000, 1);
+        assert!(crate::decode_image_bytes(&bomb).is_none());
     }
 }
