@@ -140,6 +140,7 @@ where
     // `Resized` event that follows drives the surface reconfigure anyway.
     let init_size = window.inner_size();
     let gpu_config = GpuConfig::new(config.device_label)
+        .with_startup_budget(config.gpu_startup_budget)
         .with_present_mode(config.present_mode)
         .with_optional_features(config.optional_features)
         .with_force_fallback_adapter(config.force_fallback_adapter)

@@ -33,3 +33,11 @@ features = ["Window"]
 # rule on unsafe is in agg-os (its src/lib.rs).
 [lints.rust]
 unsafe_code = "forbid"
+
+# Also exercise the headless drawing sessions during a normal native test run.
+[[example]]
+name = "svg_project"
+test = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+agg-gui-automation = { path = "../agg-gui-automation" }

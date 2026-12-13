@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paste icon (clipboard) drawn for MatterCAD. Shapes are kept thick so they read at 16x16. -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 100 100">
+	<g>
+		<!-- Board: outer edge clockwise, inner edge counterclockwise, so the middle stays open. -->
+		<path d="m26 20h48a8 8 0 0 1 8 8v54a8 8 0 0 1-8 8h-48a8 8 0 0 1-8-8v-54a8 8 0 0 1 8-8zm0 12v46a4 4 0 0 0 4 4h40a4 4 0 0 0 4-4v-46a4 4 0 0 0-4-4h-40a4 4 0 0 0-4 4z"/>
+		<!-- Clip tab, overlapping the top rail so the two read as one piece. -->
+		<path d="m43 10h14a5 5 0 0 1 5 5v12a5 5 0 0 1-5 5h-14a5 5 0 0 1-5-5v-12a5 5 0 0 1 5-5z"/>
+	</g>
+</svg>

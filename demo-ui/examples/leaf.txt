@@ -1,0 +1,12 @@
+button Clear
+button Pen
+click 226 143
+drag 263 327 331 390
+click 554 401
+drag 482 214 401 142
+click 226 143
+button Pen
+click 168 92
+drag 301 192 372 251
+click 484 351
+key {ENTER}

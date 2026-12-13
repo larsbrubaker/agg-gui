@@ -27,6 +27,7 @@ exclude = [
 ]
 
 [dependencies]
+agg-path-edit = { version = "0.1.0", path = "../agg-path-edit" }
 # agg-rust and tess2-rust are sibling checkouts next to agg-gui
 # (github.com/larsbrubaker/<name>). Cargo builds from the `path` locally and
 # in CI, so a sibling fix is usable at once; `cargo publish` drops the path and
@@ -45,6 +46,7 @@ png = "0.17"
 qrcodegen = "1.8"
 # SVG parsing. Its text machinery (fonts, shaping) is the `svg-text` feature;
 # `svgz` keeps gzip-compressed SVG data loading on in every build.
+svgtypes = "0.16.1"
 usvg = { version = "0.48.1", default-features = false, features = ["svgz"] }
 # The picture formats agg-gui itself decodes (Markdown images, pictures inside
 # SVGs, animated GIFs): the ones a web page shows. TIFF, OpenEXR, HDR, PNM,

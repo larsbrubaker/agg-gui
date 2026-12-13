@@ -522,3 +522,30 @@ fn mobile_keyboard_window_fits_content_without_scrollbar() {
         "window height should track content height; v_content={v_content}, win_h={win_h}"
     );
 }
+
+#[test]
+fn svg_editor_opens_in_the_graphics_gallery_with_its_controls_in_view() {
+    let _clock = agg_gui::clock::scoped_virtual(None);
+    let font = Arc::new(Font::from_slice(TEST_FONT).expect("test font must load"));
+    let (mut app, handles) = build_test_app(font);
+    let index = crate::specs::DEMOS
+        .iter()
+        .position(|s| s.group == "Graphics" && s.title.ends_with("SVG Editor"))
+        .unwrap();
+    handles.state.demo_open[index].set(true);
+    app.layout(Size::new(1600., 940.));
+    let _ = paint_until_idle(&mut app, 12);
+    let editor = find_widget_by_type(app.root(), "SvgEditor").expect("SVG Editor window");
+    let canvas = editor.bounds();
+    assert!(canvas.width > 400. && canvas.height > 300., "{canvas:?}");
+    for child in editor.children() {
+        let button = child.bounds();
+        assert!(
+            button.y > 0.
+                && button.y + button.height <= canvas.height
+                && button.x + button.width <= canvas.width,
+            "{:?} at {button:?} in {canvas:?}",
+            child.id()
+        );
+    }
+}

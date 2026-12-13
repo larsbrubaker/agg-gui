@@ -1,0 +1,15 @@
+button Clear
+button Pen
+click 170 110
+click 590 110
+click 590 355
+click 480 355
+click 450 410
+click 310 410
+click 280 355
+click 170 355
+click 170 110
+button Ellipse
+drag 292 145 468 321
+button Rectangle
+drag 493 286 554 322

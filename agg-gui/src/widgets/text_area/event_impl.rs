@@ -36,6 +36,10 @@ impl TextArea {
     /// Pointer, wheel, focus, input-method and key handling proper.
     fn handle_input(&mut self, event: &Event) -> EventResult {
         match event {
+            Event::MouseLeave => {
+                self.vbar.clear_hover();
+                EventResult::Ignored
+            }
             Event::MouseMove { pos } => {
                 // Scroll bar takes priority: continue a thumb drag, or update
                 // its hover state before the text-hover / selection logic.

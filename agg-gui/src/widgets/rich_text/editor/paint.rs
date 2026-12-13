@@ -32,7 +32,9 @@ impl RichTextEdit {
         ctx.clip_rect(
             self.padding,
             self.padding,
-            (w - self.padding * 2.0).max(0.0),
+            (w - self.padding * 2.0
+                - crate::widgets::scrollbar::editor_gutter(self.vbar.content, self.inner_height()))
+            .max(0.0),
             (h - self.padding * 2.0).max(0.0),
         );
 

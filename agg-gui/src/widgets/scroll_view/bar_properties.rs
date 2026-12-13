@@ -45,8 +45,7 @@ pub struct ScrollBarAxisProperties {
     /// one reserves at the right; agg-sharp's `ScrollArea.DeviceMargin`):
     /// from the view's edge to the strip's inner edge, so the strip plus the
     /// [`ScrollBarStyle::edge_guard`] outside it. Non-zero only for a
-    /// [`ScrollBarKind::Solid`] bar over overflowing content that is not
-    /// [`ScrollBarVisibility::AlwaysHidden`].
+    /// persistent bar on an overflowing axis.
     pub reserved: f64,
     /// The content's extent along the axis.
     pub content: f64,

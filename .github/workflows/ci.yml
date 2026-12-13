@@ -186,7 +186,10 @@ jobs:
         run: cargo build -p agg-gui
 
       - name: Run tests
-        run: cargo test -p agg-gui
+        run: cargo test -p agg-gui -p agg-path-edit
+
+      - name: Replay SVG editor projects
+        run: cargo test -p demo-ui --example svg_project
 
       # The whole suite again with no default features: SVGs whose text is
       # skipped without `svg-text` (svg::no_text_tests), and every other test

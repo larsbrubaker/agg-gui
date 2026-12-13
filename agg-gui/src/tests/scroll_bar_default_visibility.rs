@@ -1,8 +1,5 @@
-//! The default scroll-bar policy: a bar shows whenever its content overflows
-//! the view and is hidden when it does not, with no hover needed. Auto-hide
-//! (a floating bar that stays out of sight until hovered) is the opt-in
-//! [`ScrollBarVisibility::VisibleWhenNeeded`]; its behaviour is pinned in
-//! `scroll_bar_appearance_tests`.
+//! Floating bars auto-hide by default. The persistent policy must still
+//! show a full-width, contrasting thumb on overflow from the first frame.
 //!
 //! Every scrolling widget reads the global policy (`current_scroll_visibility`)
 //! and paints through the same `ScrollbarAxis::prepare_paint`: `ScrollView`
@@ -20,22 +17,24 @@ use crate::{clock, Event, Point, Rect, ScrollBarVisibility};
 use std::sync::Arc;
 
 #[test]
-fn the_default_policy_shows_a_bar_whenever_content_overflows() {
+fn the_default_policy_auto_hides_floating_bars() {
     assert_eq!(
         ScrollBarVisibility::default(),
-        ScrollBarVisibility::AlwaysVisible
+        ScrollBarVisibility::VisibleWhenNeeded
     );
     assert_eq!(
         current_scroll_visibility(),
-        ScrollBarVisibility::AlwaysVisible
+        ScrollBarVisibility::VisibleWhenNeeded
     );
 }
 
-/// A 200 x 100 `ScrollView` with the default style and visibility over
+/// A 200 x 100 `ScrollView` with the default style and persistent visibility over
 /// `w` x `h` content.
-fn default_view(w: f64, h: f64) -> ScrollView {
+fn persistent_view(w: f64, h: f64) -> ScrollView {
     let content = SizedBox::new().with_width(w).with_height(h);
-    let mut scroll = ScrollView::new(Box::new(content)).horizontal(true);
+    let mut scroll = ScrollView::new(Box::new(content))
+        .horizontal(true)
+        .with_bar_visibility(ScrollBarVisibility::AlwaysVisible);
     scroll.layout(Size::new(200.0, 100.0));
     scroll.set_bounds(Rect::new(0.0, 0.0, 200.0, 100.0));
     scroll
@@ -48,9 +47,9 @@ fn paint_bars(scroll: &mut ScrollView) {
 }
 
 #[test]
-fn a_default_scroll_view_shows_its_bars_at_full_opacity_on_overflow_without_hover() {
+fn a_persistent_scroll_view_shows_its_bars_at_full_opacity_on_overflow_without_hover() {
     let _clock = clock::scoped_virtual(None);
-    let mut scroll = default_view(500.0, 500.0);
+    let mut scroll = persistent_view(500.0, 500.0);
     paint_bars(&mut scroll);
     let p = scroll.scroll_bar_properties();
     for (name, axis) in [("vertical", p.vertical), ("horizontal", p.horizontal)] {
@@ -69,9 +68,9 @@ fn a_default_scroll_view_shows_its_bars_at_full_opacity_on_overflow_without_hove
 }
 
 #[test]
-fn a_default_scroll_view_hides_its_bars_when_the_content_fits() {
+fn a_persistent_scroll_view_hides_its_bars_when_the_content_fits() {
     let _clock = clock::scoped_virtual(None);
-    let mut scroll = default_view(100.0, 50.0);
+    let mut scroll = persistent_view(100.0, 50.0);
     paint_bars(&mut scroll);
     let p = scroll.scroll_bar_properties();
     for (name, axis) in [("vertical", p.vertical), ("horizontal", p.horizontal)] {
@@ -80,7 +79,7 @@ fn a_default_scroll_view_hides_its_bars_when_the_content_fits() {
         assert_eq!(axis.opacity, 0.0, "{name}");
     }
     // Only the axis that overflows shows its bar.
-    let mut tall = default_view(100.0, 500.0);
+    let mut tall = persistent_view(100.0, 500.0);
     paint_bars(&mut tall);
     let p = tall.scroll_bar_properties();
     assert_eq!(p.vertical.opacity, 1.0);
@@ -88,9 +87,9 @@ fn a_default_scroll_view_hides_its_bars_when_the_content_fits() {
 }
 
 /// The painting path `TextArea`, `RichTextEdit`, the Markdown editor and the
-/// combo-box popup share, fed the global defaults as they feed it.
+/// combo-box popup share, using a persistent bar.
 #[test]
-fn the_shared_bar_paints_with_the_global_defaults_only_on_overflow() {
+fn the_shared_persistent_bar_paints_only_on_overflow() {
     let _clock = clock::scoped_virtual(None);
     let geom = ScrollbarGeometry {
         orientation: ScrollbarOrientation::Vertical,
@@ -107,7 +106,7 @@ fn the_shared_bar_paints_with_the_global_defaults_only_on_overflow() {
     let bar = axis.prepare_paint(
         100.0,
         current_scroll_style(),
-        current_scroll_visibility(),
+        ScrollBarVisibility::AlwaysVisible,
         geom,
     );
     let bar = bar.expect("an overflowing bar paints without hover");
@@ -118,7 +117,7 @@ fn the_shared_bar_paints_with_the_global_defaults_only_on_overflow() {
         .prepare_paint(
             100.0,
             current_scroll_style(),
-            current_scroll_visibility(),
+            ScrollBarVisibility::AlwaysVisible,
             geom
         )
         .is_none());
@@ -156,14 +155,13 @@ fn text_area_bar_strip(lines: usize) -> Vec<u8> {
 }
 
 #[test]
-fn a_default_text_area_shows_its_bar_on_overflow_and_auto_hide_is_opt_in() {
+fn a_text_area_auto_hides_by_default_and_can_show_on_overflow() {
     let _clock = clock::scoped_virtual(None);
-    let shown = text_area_bar_strip(60);
-    let fits = text_area_bar_strip(2);
-
-    crate::set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded);
     let auto_hidden = text_area_bar_strip(60);
     let fits_auto_hidden = text_area_bar_strip(2);
+    crate::set_scroll_visibility(ScrollBarVisibility::AlwaysVisible);
+    let shown = text_area_bar_strip(60);
+    let fits = text_area_bar_strip(2);
     crate::set_scroll_visibility(ScrollBarVisibility::default());
 
     // The same text with and without auto-hide differs only by the bar.
@@ -212,7 +210,7 @@ fn pixel_at(fb: &Framebuffer, x: f64, y: f64) -> [u8; 3] {
 }
 
 #[test]
-fn a_default_bar_rests_at_full_width_with_a_contrasting_thumb_in_both_themes() {
+fn a_persistent_bar_rests_at_full_width_with_a_contrasting_thumb_in_both_themes() {
     let _clock = clock::scoped_virtual(None);
     let _visuals = VisualsGuard(crate::current_visuals());
     for (name, visuals) in [
@@ -220,7 +218,7 @@ fn a_default_bar_rests_at_full_width_with_a_contrasting_thumb_in_both_themes() {
         ("dark", crate::Visuals::dark()),
     ] {
         crate::set_visuals(visuals.clone());
-        let mut scroll = default_view(100.0, 500.0);
+        let mut scroll = persistent_view(100.0, 500.0);
         let mut fb = Framebuffer::new(200, 100);
         {
             let mut ctx = GfxCtx::new(&mut fb);

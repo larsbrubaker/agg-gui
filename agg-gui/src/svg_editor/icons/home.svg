@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of fa-home_16.png at 16 px - roof line, chimney and a house body with a door, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M-0.3,8.9 L8,2.3 L16.3,8.9" fill="none" stroke="#000" stroke-width="1.5"/>
+  <path d="M11.3,1.8 H14 V6.2 H11.3 Z" fill="#000"/>
+  <path d="M8,4.6 L14,9.4 V14.6 L13.6,15 H9.44 V10.87 H6.56 V15 H2.4 L2,14.6 V9.4 Z" fill="#000"/>
+</svg>

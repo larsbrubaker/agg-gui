@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: a trash can with its lid and handle. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M12,22H88" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M38,22V12H62V22" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M22,30H78L72,92H28Z" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M42,44V78 M58,44V78" fill="none" stroke="#000" stroke-width="6" stroke-linejoin="round"/>
+</svg>

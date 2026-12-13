@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: a path node with handles pointing anywhere: solid handle ends, ring node. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M16,81L50,50L84,59" fill="none" stroke="#000" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6,81a10,10 0 1 0 20,0a10,10 0 1 0 -20,0Z" fill="#000"/>
+  <path d="M74,59a10,10 0 1 0 20,0a10,10 0 1 0 -20,0Z" fill="#000"/>
+  <path d="M39,50a11,11 0 1 0 22,0a11,11 0 1 0 -22,0Z" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

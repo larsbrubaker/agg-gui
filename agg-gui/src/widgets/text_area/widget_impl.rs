@@ -222,11 +222,16 @@ impl Widget for TextArea {
             .height
             .max(self.padding * 2.0 + self.min_text_height());
         self.bounds = Rect::new(0.0, 0.0, w, h);
-        let inner_w = (w - self.padding * 2.0).max(1.0);
+        let inner_w = self.inner_width().max(1.0);
         // `refresh_wrap` adds the edited row range to `pending_repaint` when
         // it re-wraps (an edit's own funnel may have done so already, before
         // this layout); it waits there for the paint (`band.rs`).
         self.refresh_wrap(inner_w);
+        self.vbar.content = self.content_height();
+        let resolved = self.inner_width().max(1.0);
+        if resolved != inner_w {
+            self.refresh_wrap(resolved);
+        }
         self.sync_scroll();
         self.restore_scroll_if_pending(available);
         // Catch cursor moves made straight through the shared TextEditState
@@ -306,7 +311,7 @@ impl Widget for TextArea {
         let mut t = pt::start();
 
         let v = ctx.visuals();
-        let w = self.bounds.width;
+        let w = self.inner_width() + self.padding * 2.;
 
         // The framework only calls `paint` when the backbuffer is dirty, so this
         // counts real re-rasters. The band tests assert in-band scrolling never

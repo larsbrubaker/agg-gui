@@ -26,6 +26,10 @@ impl RichTextEdit {
             return result;
         }
         match event {
+            Event::MouseLeave => {
+                self.vbar.clear_hover();
+                EventResult::Ignored
+            }
             Event::MouseMove { pos } => {
                 let bar_hover_changed = match self.scrollbar_on_mouse_move(*pos) {
                     ScrollMove::Dragging(moved) => {

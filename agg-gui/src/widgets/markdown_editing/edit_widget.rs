@@ -41,7 +41,7 @@ use super::caret_blink::RichCaretBlink;
 use super::document::RichDocument;
 use super::document_view::{image_display_size_at_density, placeholder_line};
 use super::edit_error::RichEditError;
-use super::editor_state::{RichEditorState, SCROLL_BAR_ROOM};
+use super::editor_state::RichEditorState;
 use super::image_cache::{RichImageCache, RichImageProvider, RichResolveUrl};
 use super::layout_style::{RichLayoutFonts, RichLayoutStyle, RichThemeColors};
 use super::raw_hosts::{host_colors, RawHostWidget, RichRawHost, RichRawHosts};
@@ -484,10 +484,18 @@ impl RichMarkdownEditWidget {
     /// the image sizing reads.
     pub(super) fn size_state(&mut self) -> Result<(), RichEditError> {
         let (width, height) = (self.bounds.width, self.bounds.height);
-        self.shared
-            .layout_width
-            .set(f64::max(width - SCROLL_BAR_ROOM, 0.0));
-        self.state.set_viewport(width, height)?;
+        let mut gutter = crate::widgets::scrollbar::editor_gutter(self.state.view.height(), height);
+        for _ in 0..2 {
+            let inner = (width - gutter).max(0.);
+            self.shared.layout_width.set(inner);
+            self.state.set_content_viewport(inner, height)?;
+            let resolved =
+                crate::widgets::scrollbar::editor_gutter(self.state.view.height(), height);
+            if resolved == gutter {
+                break;
+            }
+            gutter = resolved;
+        }
         self.state.set_text_scale(
             crate::device_scale::device_scale(),
             crate::font_settings::current_typography_epoch(),

@@ -6,6 +6,7 @@
 //! [`crate::bounds`].
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use agg_gui_wgpu::CopySrc;
 
@@ -136,6 +137,8 @@ pub struct ShellConfig {
     /// text is meant for the user. A rebuilt device after a device loss keeps
     /// the choice.
     pub force_fallback_adapter: bool,
+    /// Time allowed to acquire the GPU device, including on device recovery.
+    pub gpu_startup_budget: Duration,
     /// Deterministic capture, see [`ScreenshotConfig`].
     pub screenshot: Option<ScreenshotConfig>,
     /// Seed `agg_gui`'s tooltip timings from the OS (Windows:
@@ -168,6 +171,7 @@ impl Default for ShellConfig {
             device_label: "agg-gui-shell",
             optional_features: wgpu::Features::empty(),
             force_fallback_adapter: false,
+            gpu_startup_budget: agg_gui_wgpu::GPU_STARTUP_BUDGET,
             screenshot: None,
             os_tooltip_timings: true,
             os_click_policy: true,
@@ -257,6 +261,12 @@ impl ShellConfig {
         self
     }
 
+    /// Override the device startup deadline for hosts with slow adapter setup.
+    pub fn with_gpu_startup_budget(mut self, budget: Duration) -> Self {
+        self.gpu_startup_budget = budget;
+        self
+    }
+
     /// Render on wgpu's software (fallback) adapter. See
     /// [`ShellConfig::force_fallback_adapter`].
     pub fn with_force_fallback_adapter(mut self, force: bool) -> Self {
@@ -311,6 +321,7 @@ mod tests {
         assert_eq!(cfg.redraw_policy, RedrawPolicy::Reactive);
         assert!(cfg.os_tooltip_timings);
         assert!(cfg.os_click_policy);
+        assert_eq!(cfg.gpu_startup_budget, agg_gui_wgpu::GPU_STARTUP_BUDGET);
         assert!(!cfg.force_fallback_adapter, "the GPU is the default");
 
         let cfg = cfg
@@ -318,7 +329,9 @@ mod tests {
             .with_min_logical_size(640.0, 480.0)
             .with_redraw_policy(RedrawPolicy::Continuous)
             .with_screenshot("out.png", 6)
+            .with_gpu_startup_budget(Duration::from_secs(60))
             .with_force_fallback_adapter(true);
+        assert_eq!(cfg.gpu_startup_budget, Duration::from_secs(60));
         assert!(cfg.force_fallback_adapter);
         assert_eq!(cfg.size, WindowSize::Physical(1600, 900));
         assert_eq!(cfg.min_size, Some(WindowSize::Logical(640.0, 480.0)));

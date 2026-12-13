@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of partSelect.png at 16 px - a pointing hand whose fingertip sits in a small selection box, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M5.28,1.15 H9.28 V4.5 H5.28 Z" fill="none" stroke="#000" stroke-width="0.75"/>
+  <path d="M6.44,3 H8 V6.9 L9.5,7.1 L10.8,7.6 L11.5,8.5 L11.9,9 V11 L11.1,12.9 L10.6,15.4 H6.4 L5.8,13.8 L4.6,11.6 L3.9,10.3 V9.1 L4.8,8.5 L6.44,9 Z" fill="#000"/>
+</svg>

@@ -314,6 +314,10 @@ impl Widget for RichMarkdownEditWidget {
                 button,
                 modifiers,
             } => self.mouse_down(*pos, *button, *modifiers),
+            Event::MouseLeave => {
+                self.vbar.clear_hover();
+                EventResult::Ignored
+            }
             Event::MouseMove { pos } => self.mouse_move(*pos),
             Event::MouseUp { .. } => self.mouse_up(),
             Event::MouseWheel { delta_y, .. } => {

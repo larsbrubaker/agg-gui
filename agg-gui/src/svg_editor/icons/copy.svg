@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copy icon (two stacked pages) drawn for MatterCAD. Shapes are kept thick so they read at 16x16. -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 100 100">
+	<g>
+		<!-- Back page, reduced to the L it shows past the front page so the two stay separate at 16px. -->
+		<path d="m62 12h-42a6 6 0 0 0-6 6v46h8v-44h40z"/>
+		<!-- Front page: outer edge clockwise, inner edge counterclockwise, so the middle stays open and this
+		     reads as the same outline weight as the clipboard in paste.svg. -->
+		<path d="m41 32h40a7 7 0 0 1 7 7v42a7 7 0 0 1-7 7h-40a7 7 0 0 1-7-7v-42a7 7 0 0 1 7-7zm1 11v34a3 3 0 0 0 3 3h32a3 3 0 0 0 3-3v-34a3 3 0 0 0-3-3h-32a3 3 0 0 0-3 3z"/>
+	</g>
+</svg>

@@ -1,0 +1,8 @@
+button Clear
+button Rectangle
+drag 210 140 550 340
+button Mirror Left/Right
+button Mirror Top/Bottom
+drag 210 140 240 160
+click 240 160
+button Matched

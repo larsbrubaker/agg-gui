@@ -363,6 +363,11 @@ impl Widget for ScrollView {
             }
 
             // ── Mouse move ────────────────────────────────────────────────────
+            Event::MouseLeave => {
+                self.v.clear_hover();
+                self.h.clear_hover();
+                EventResult::Ignored
+            }
             Event::MouseMove { pos } => {
                 if self.middle_dragging {
                     let world = crate::widget::current_mouse_world().unwrap_or(*pos);

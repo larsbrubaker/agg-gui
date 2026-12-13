@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: mirror_32x32.svg turned a quarter turn - an open book seen from the front, lying on its side, with an arrow on each page pointing at the spine, which runs left to right. The icon of Mirror Top/Bottom. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <path d="M31.2,1L27.95,16L31.2,31L0.8,31L4.05,16L0.8,1ZM28.75,3L3.25,3L5.93,15L26.07,15ZM26.07,17L5.93,17L3.25,29L28.75,29Z" fill="#000" fill-rule="evenodd"/>
+  <path d="M17,4.47L17,10.15L19.42,7.73L20.8,9.1L16,13.9L11.2,9.1L12.58,7.73L15,10.15L15,4.47Z" fill="#000"/>
+  <path d="M17,27.53L17,21.85L19.42,24.27L20.8,22.9L16,18.1L11.2,22.9L12.58,24.27L15,21.85L15,27.53Z" fill="#000"/>
+</svg>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: undo.svg mirrored, an arrow pointing right whose tail sweeps over and down, on the 32 px grid of the redo.png it replaces. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <path d="M19,7.4Q15.4,4.77 15.4,8.6V10A11.8,15.5 0 0 0 3.65,27H4.71A10.7,8 0 0 1 15.4,19.4V21.4Q15.4,25.23 19,22.6L27,16.76Q29.41,15 27,13.24Z" fill="#000"/>
+</svg>

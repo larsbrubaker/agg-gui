@@ -41,6 +41,7 @@ pub(crate) fn build_demo_content(
         // animation.rs
         "\u{F1FE} Bézier Curve" => windows::bezier_curve(font),
         "\u{F001} Dancing Strings" => windows::dancing_strings(font),
+        "\u{F040} SVG Editor" => crate::svg_editor_demo(font),
         "\u{F1FC} Painting" => windows::painting(font),
         // frame_demo.rs
         "\u{F096} Frame" => windows::frame_demo(font),

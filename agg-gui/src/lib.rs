@@ -156,6 +156,7 @@ pub mod shell_input;
 pub mod snap;
 pub mod stock_icons;
 pub mod svg;
+pub mod svg_editor;
 pub mod system_theme;
 pub mod text;
 pub mod theme;

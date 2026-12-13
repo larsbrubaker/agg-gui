@@ -32,29 +32,21 @@ use super::scrollbar::{
     ScrollbarOrientation, DEFAULT_GRAB_MARGIN,
 };
 
-/// How the scrollbar is shown.  The names follow egui's `ScrollBarVisibility`.
-///
-/// The default is [`Self::AlwaysVisible`]: a bar shows whenever its content
-/// overflows the view and is hidden when it fits, so a user can always see
-/// that there is more to scroll to. Auto-hide is the opt-in
-/// [`Self::VisibleWhenNeeded`] together with [`ScrollBarKind::Floating`]: such
-/// a bar stays out of sight until the cursor enters its hover zone (or it is
-/// dragged or touch-panned). A Solid bar never auto-hides, so for it the two
-/// are the same.
+/// The policy applies only to overflowing axes. By default, floating bars
+/// appear on hover, drag or touch pan without taking space from content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ScrollBarVisibility {
-    /// Paint whenever content overflows, regardless of hover.  Default.
-    #[default]
+    /// Stay visible and reserve a gutter whenever the axis overflows.
     AlwaysVisible,
-    /// Paint when content overflows.  If the style is `Floating` the bar
-    /// additionally hides until the cursor enters the hover zone
-    /// (auto-hide).
+    /// Auto-hide floating bars. Solid bars keep their gutter on overflow.
+    #[default]
     VisibleWhenNeeded,
-    /// Never paint — wheel/drag still work, but no visual indicator.
+    /// Never paint or reserve space. Wheel and pan still scroll.
     AlwaysHidden,
 }
 
-/// Whether the bar reserves layout space (Solid) or floats over content (Floating).
+/// Solid bars reserve space on overflow. Floating bars overlay content
+/// unless explicitly kept on screen by [`ScrollBarVisibility::AlwaysVisible`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ScrollBarKind {
     Solid,
@@ -99,7 +91,7 @@ pub struct ScrollBarStyle {
     /// Thin width of an auto-hiding bar while it is dormant (not hovered,
     /// not dragging). Matches egui's `floating_width`.  On hover the bar
     /// grows from this to [`Self::bar_width`]. A floating bar that does not
-    /// auto-hide (the default [`ScrollBarVisibility::AlwaysVisible`]) rests
+    /// auto-hide ([`ScrollBarVisibility::AlwaysVisible`]) rests
     /// at `bar_width` instead, so it can be seen and grabbed without hover.  Set equal to `bar_width` to disable the expand
     /// effect.  Only takes effect when smaller than `bar_width`.
     pub floating_width: f64,
@@ -115,7 +107,7 @@ pub struct ScrollBarStyle {
     /// `true` = use one value for both axes; `false` = each axis may differ
     /// (we keep a single value here for brevity and apply it to both).
     pub margin_same: bool,
-    /// Bar kind — Solid reserves space in layout, Floating overlays content.
+    /// Bar behavior under the default visibility policy.
     pub kind: ScrollBarKind,
     /// Which colour role the bar uses.
     pub color: ScrollBarColor,
@@ -152,6 +144,18 @@ pub struct ScrollBarStyle {
 }
 
 impl ScrollBarStyle {
+    /// Width taken from the content by a persistent bar, before any
+    /// host-specific edge guard. Auto-hiding and hidden bars take none.
+    pub(crate) fn gutter(self, visibility: ScrollBarVisibility) -> f64 {
+        if visibility == ScrollBarVisibility::AlwaysHidden
+            || super::scrollbar::auto_hides(self, visibility)
+        {
+            0.0
+        } else {
+            self.bar_width + self.outer_margin + self.inner_margin
+        }
+    }
+
     /// Interpolated bar width for a hover-animation parameter `t` in `[0, 1]`.
     /// `t = 0` returns [`Self::floating_width`] (dormant); `t = 1` returns
     /// [`Self::bar_width`] (fully expanded).  Clamps `floating_width` so it
@@ -297,7 +301,7 @@ impl ScrollBarStyle {
 
 std::thread_local! {
     static CURRENT_SCROLL_STYLE:      Cell<ScrollBarStyle>      = Cell::new(ScrollBarStyle::default());
-    static CURRENT_SCROLL_VISIBILITY: Cell<ScrollBarVisibility> = const { Cell::new(ScrollBarVisibility::AlwaysVisible) };
+    static CURRENT_SCROLL_VISIBILITY: Cell<ScrollBarVisibility> = Cell::new(ScrollBarVisibility::default());
     static SCROLL_STYLE_EPOCH:        Cell<u64>                 = const { Cell::new(1) };
 }
 
@@ -571,22 +575,19 @@ impl ScrollView {
     // ── Geometry helpers ──────────────────────────────────────────────────────
 
     fn viewport(&self) -> (f64, f64) {
-        // Viewport inside the widget AFTER reserving space for Solid bars.
+        // Viewport inside the widget after reserving space for persistent bars.
         let (reserve_x, reserve_y) = self.bar_reserve();
         let w = (self.bounds.width - reserve_x).max(0.0);
         let h = (self.bounds.height - reserve_y).max(0.0);
         (w, h)
     }
 
-    /// Horizontal/vertical space reserved for Solid scrollbars (0 for Floating,
-    /// and for a bar that is never shown: it has nothing to draw in the room).
+    /// Reserve each persistent bar only if its axis actually overflows.
     fn bar_reserve(&self) -> (f64, f64) {
-        if self.style.kind != ScrollBarKind::Solid
-            || self.bar_visibility == ScrollBarVisibility::AlwaysHidden
-        {
+        let span = self.style.gutter(self.bar_visibility);
+        if span == 0.0 {
             return (0.0, 0.0);
         }
-        let span = self.style.bar_width + self.style.outer_margin + self.style.inner_margin;
         // The bar's strip sits inside the resize-grip guard, so the room it
         // takes from the content includes the guard: without it the content
         // ran under the strip's inner margin (agg-sharp's

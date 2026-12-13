@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "agg-path-edit",
     "agg-os",
     "agg-gui",
     "agg-gui-files",
@@ -23,7 +24,9 @@ default-members = [
     "agg-gui-files",
     "agg-gui-file-browser",
     "agg-mic",
-    "agg-gui-automation",
+    # The automation test helper is a second binary candidate even when its
+    # feature is off. Keep automation in --workspace and test it explicitly
+    # with -p agg-gui-automation so plain cargo run selects demo-native.
     "agg-gui-shell",
     "agg-gui-wgpu",
     "agg-gui-web-shell",

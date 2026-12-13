@@ -120,6 +120,8 @@ fn main() -> Result<(), ShellError> {
         // the screenshot feature, not the whole app.
         .with_copy_src(CopySrc::IfSupported)
         .with_device_label("demo-native-wgpu")
+        // Allow cold adapter setup during a rebuild on a busy development machine.
+        .with_gpu_startup_budget(std::time::Duration::from_secs(60))
         .with_bounds_store(StateFileBounds {
             latest: Rc::clone(&bounds),
         });

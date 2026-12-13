@@ -580,7 +580,10 @@ impl TextArea {
 
     /// Inner content width (widget width minus horizontal padding).
     fn inner_width(&self) -> f64 {
-        (self.bounds.width - self.padding * 2.0).max(0.0)
+        (self.bounds.width
+            - self.padding * 2.0
+            - crate::widgets::scrollbar::editor_gutter(self.vbar.content, self.inner_height()))
+        .max(0.0)
     }
 
     /// Vertical shift (downward, in the Y-up frame) applied to the whole line

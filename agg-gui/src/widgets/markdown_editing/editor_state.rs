@@ -183,8 +183,16 @@ impl RichEditorState {
     /// laid out to `width` less [`SCROLL_BAR_ROOM`]; a new width lays every
     /// block out again.
     pub fn set_viewport(&mut self, width: f64, height: f64) -> Result<(), RichEditError> {
+        self.set_content_viewport(width - SCROLL_BAR_ROOM, height)
+    }
+
+    pub(super) fn set_content_viewport(
+        &mut self,
+        width: f64,
+        height: f64,
+    ) -> Result<(), RichEditError> {
         self.viewport_height = height;
-        if self.view.set_width(f64::max(width - SCROLL_BAR_ROOM, 0.0)) {
+        if self.view.set_width(f64::max(width, 0.0)) {
             self.relayout_view_all()?;
         }
         self.set_scroll_offset_from_top(self.scroll_top);

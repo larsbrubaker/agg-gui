@@ -43,3 +43,12 @@ pub fn encode_png_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
         Vec::new()
     })
 }
+
+/// The same ready-to-edit sample in the gallery and in headless projects.
+pub fn svg_editor_demo(font: std::sync::Arc<agg_gui::Font>) -> Box<dyn agg_gui::Widget> {
+    let editor = agg_gui::svg_editor::SvgEditor::new(font);
+    editor
+        .load("M12 10H88V60L50 92L12 60Z M32 32H68V55Q50 72 32 55Z")
+        .expect("built-in house icon");
+    Box::new(editor)
+}

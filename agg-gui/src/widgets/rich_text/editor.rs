@@ -466,7 +466,14 @@ impl Widget for RichTextEdit {
         let h = available.height.max(self.padding * 2.0 + 20.0);
         self.bounds = Rect::new(0.0, 0.0, w, h);
         let inner_w = (w - self.padding * 2.0).max(1.0);
-        self.ensure_layout(inner_w);
+        let gutter =
+            crate::widgets::scrollbar::editor_gutter(self.vbar.content, self.inner_height());
+        self.ensure_layout((inner_w - gutter).max(1.));
+        let resolved =
+            crate::widgets::scrollbar::editor_gutter(self.content_height(), self.inner_height());
+        if resolved != gutter {
+            self.ensure_layout((inner_w - resolved).max(1.));
+        }
         self.sync_scroll();
 
         // Feed the undoer once per frame (time-coalescing snapshots); keep

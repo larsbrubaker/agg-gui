@@ -95,18 +95,27 @@ pub fn overflows(content: f64, viewport: f64) -> bool {
     content > viewport + OVERFLOW_TOLERANCE
 }
 
+/// Editors paint their own bar without a ScrollView. Give persistent
+/// thumbs the same space when wrapping text as when laying out widgets.
+pub(crate) fn editor_gutter(content: f64, viewport: f64) -> f64 {
+    if overflows(content, viewport) {
+        crate::current_scroll_style().gutter(crate::current_scroll_visibility())
+    } else {
+        0.
+    }
+}
+
 /// Whether a bar auto-hides: a [`ScrollBarKind::Floating`] bar with
 /// [`ScrollBarVisibility::VisibleWhenNeeded`] shows only while hovered,
 /// dragged or touch-panned, and fades in and out. Every other combination
-/// shows whenever the content overflows (the default policy, see
-/// [`ScrollBarVisibility`]).
+/// either stays hidden or shows whenever the content overflows.
 pub fn auto_hides(style: ScrollBarStyle, visibility: ScrollBarVisibility) -> bool {
     style.kind == ScrollBarKind::Floating && visibility == ScrollBarVisibility::VisibleWhenNeeded
 }
 
 /// Whether a bar rests at its full, hovered width: a
 /// [`ScrollBarKind::Floating`] bar that does not auto-hide ([`auto_hides`]),
-/// which is the default. It is on screen whenever its content overflows, so
+/// stays on screen whenever its content overflows, so
 /// it is drawn wide enough to see and grab without hovering; hover still
 /// highlights its thumb. An auto-hiding bar rests at its thin
 /// `floating_width` and grows on hover. A [`ScrollBarKind::Solid`] bar's
@@ -238,6 +247,16 @@ impl ScrollbarAxis {
                 let top = geom.cross_end + style.bar_width + geom.hit_margin;
                 pos.y >= geom.cross_end && pos.y < top
             }
+        }
+    }
+
+    /// A pointer can leave the window or enter a different pane without
+    /// another local mouse move. Capture keeps a drag visible independently.
+    pub(crate) fn clear_hover(&mut self) {
+        if self.hovered_bar || self.hovered_thumb {
+            self.hovered_bar = false;
+            self.hovered_thumb = false;
+            crate::animation::request_draw();
         }
     }
 

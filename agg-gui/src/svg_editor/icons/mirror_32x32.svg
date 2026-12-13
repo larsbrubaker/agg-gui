@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: an open book seen from the front with an arrow on each page pointing at the spine, on the 32 px grid of the mirror_32x32.png it replaces. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <path d="M1,0.8L16,4.05L31,0.8V31.2L16,27.95L1,31.2ZM3,3.25V28.75L15,26.07V5.93ZM17,5.93V26.07L29,28.75V3.25Z" fill="#000" fill-rule="evenodd"/>
+  <path d="M4.47,15H10.15L7.73,12.58L9.1,11.2L13.9,16L9.1,20.8L7.73,19.42L10.15,17H4.47Z" fill="#000"/>
+  <path d="M27.53,15H21.85L24.27,12.58L22.9,11.2L18.1,16L22.9,20.8L24.27,19.42L21.85,17H27.53Z" fill="#000"/>
+</svg>

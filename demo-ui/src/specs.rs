@@ -352,6 +352,15 @@ pub(crate) const DEMOS: &[DemoSpec] = &[
         win_w: WIN_W,
         win_h: WIN_H,
     },
+    // Keep existing saved window indices stable. The sidebar groups by name.
+    DemoSpec {
+        title: "\u{F040} SVG Editor",
+        label: "\u{F040} SVG Editor",
+        group: "Graphics",
+        open: false,
+        win_w: 740.0,
+        win_h: 540.0,
+    },
 ];
 
 // Tests — regression/correctness windows.  Each one now has a Font Awesome

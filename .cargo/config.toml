@@ -1,2 +1,19 @@
 [alias]
-dev = ["watch", "-s", "cmd /c taskkill /F /IM demo-native.exe >nul 2>&1 & cargo run -p demo-native"]
+# Keep large fixtures and build outputs out of the watcher. cargo-watch
+# owns its child process group, including the demo started by cargo run.
+dev = [
+    "watch", "--no-vcs-ignores", "--no-dot-ignores",
+    "-w", "Cargo.toml",
+    "-w", "demo-native/src",
+    "-w", "demo-ui/src",
+    "-w", "demo-wgpu/src",
+    "-w", "agg-gui/src",
+    "-w", "agg-path-edit/src",
+    "-w", "agg-gui-shell/src",
+    "-w", "agg-gui-wgpu/src",
+    "-w", "agg-gui-file-browser/src",
+    "-w", "agg-gui-files/src",
+    "-w", "agg-os/src",
+    "-w", "../agg-rust/src",
+    "-x", "run",
+]

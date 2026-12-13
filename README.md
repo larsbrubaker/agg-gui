@@ -205,6 +205,7 @@ and feature set using agg-gui's own widgets:
 | `agg-gui-wgpu` | Hardware-accelerated wgpu `DrawCtx` backend — pipelines, SSAA, screenshot capture, custom render-pass hook |
 | `agg-gui-shell` | Turn-key native shell — winit window + event loop + wgpu present, input forwarding, window-bounds persistence, device-loss recovery |
 | `agg-gui-web-shell` | Turn-key browser shell — canvas + WebGPU/WebGL2 surface, rAF loop (reactive/continuous), DOM input, page lifecycle, localStorage settings |
+| `agg-path-edit` | Geometry for mirror pairing, cutting and joining editable paths, shared with MatterCAD. No UI dependencies. |
 | `agg-gui-files` | The file browser's folder and item model (folders, items, writable folders, search, sort, recorded changes); no drawing code, builds for wasm32 |
 | `agg-gui-file-browser` | The file browser's widgets over `agg-gui-files`: its look (style, icons, widget names), fitted names and the folder breadcrumb trail; builds for wasm32 |
 | `agg-gui-whistle` | Dictation for the on-screen keyboard on whistle-rust speech-to-text (opt-in; Web Worker in the browser, agg-mic + threads natively) |
@@ -228,11 +229,27 @@ and feature set using agg-gui's own widgets:
 cargo install cargo-watch
 
 # Run the native demo
-cargo run -p demo-native
+cargo run
 
 # Run with auto-restart on Rust changes
 cargo dev
 ```
+
+Open **SVG Editor** under **Graphics** to draw a compound path. Select a
+point, drag on empty canvas to select a group, or Ctrl-click to toggle a point.
+Adjust the selection with the X and Y fields or change its handles with **Sharp**, **Matched**, **Aligned** or
+**Free**. Enable either or both mirror guides to edit reflected points together.
+Choose the side to keep by selecting a point before enabling the guide. The
+[headless session report](docs/later/svg-editor-session.md) includes example
+projects, screenshots and commands for replaying pointer and keyboard input.
+Run `cargo test -p demo-ui --example svg_project` to check the editor and
+`cargo test -p agg-gui-automation` to test the automation package separately.
+The latter is a workspace member outside the default set so its test helper
+does not compete with the demo for `cargo run`.
+
+The SVG toolbar uses [MatterCAD artwork and its license](agg-gui/src/svg_editor/icons/LICENSE)
+alongside local rectangle and ellipse icons. The shared mirror geometry in
+`agg-path-edit` also adapts MatterCAD code under that license.
 
 ### WASM dev server
 

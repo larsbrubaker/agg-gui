@@ -1,0 +1,7 @@
+[package]
+name = "agg-path-edit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT AND BSD-2-Clause"
+description = "Contour and Bezier symmetry for AGG GUI and CAD path editors"
+repository = "https://github.com/larsbrubaker/agg-gui"
