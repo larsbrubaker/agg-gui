@@ -5,3 +5,8 @@ edition = "2021"
 license = "MIT AND BSD-2-Clause"
 description = "Contour and Bezier symmetry for AGG GUI and CAD path editors"
 repository = "https://github.com/larsbrubaker/agg-gui"
+
+# No unsafe code in this crate: the compiler refuses it. The workspace's
+# rule on unsafe is in agg-os (its src/lib.rs).
+[lints.rust]
+unsafe_code = "forbid"
