@@ -40,6 +40,9 @@ desktop-settings = ["dep:windows-sys-052"]
 # `windows::recycle_bin`: moving an item to the Windows Recycle Bin, a path's
 # long form and the bin's item count, for agg-gui-files' trash.
 recycle-bin = ["dep:windows-sys-061"]
+# `windows::thread_priority`: turning off the calling thread's priority boost
+# and reading it, for MatterCAD's compute workers.
+thread-priority = ["dep:windows-sys-061"]
 # `macos::open_files`: makes the application delegate answer
 # `application:openFiles:`, for agg-gui-shell's OS-delivered open requests.
 open-files = [
@@ -128,7 +131,8 @@ minidump-writer = { version = "0.13", optional = true }
 
 # The `windows-sys` FFI bindings (MIT OR Apache-2.0, no compiled C), in two
 # versions so that each consumer builds the one it built before: agg-gui-shell
-# uses 0.52 because winit 0.30 already builds it, and agg-gui-files uses 0.61.
+# uses 0.52 because winit 0.30 already builds it, and agg-gui-files (and
+# MatterCAD's compute workers) use 0.61.
 # Each is enabled by its feature only, with only the bindings its module uses;
 # so is the `windows` crate below, for agg-mic.
 [target.'cfg(windows)'.dependencies]
@@ -141,9 +145,12 @@ windows-sys-052 = { package = "windows-sys", version = "0.52", optional = true, 
     "Win32_UI_WindowsAndMessaging",
 ] }
 # `recycle-bin`: S_OK; GetLongPathNameW; SHFileOperationW, SHQueryRecycleBinW.
+# `thread-priority`: GetCurrentThread, GetThreadPriorityBoost,
+# SetThreadPriorityBoost.
 windows-sys-061 = { package = "windows-sys", version = "0.61", optional = true, features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
 ] }
 # `microphone`: Microsoft's pure-Rust `windows` bindings (MIT OR Apache-2.0;

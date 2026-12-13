@@ -28,6 +28,7 @@
 //! | `thread_id` | `thread-id` | The calling thread's id as the OS knows it |
 //! | `windows::desktop_settings` | `desktop-settings` | Reads of the Windows desktop's settings (hover and double-click time, cursor position, font smoothing, display rotation) |
 //! | `windows::recycle_bin` | `recycle-bin` | Moving an item to the Windows Recycle Bin, a path's long form, the bin's item count |
+//! | `windows::thread_priority` | `thread-priority` | Turning off the calling thread's Windows priority boost, and reading it |
 //! | `macos::open_files` | `open-files` | Making the app delegate answer `application:openFiles:`, handing the paths to a callback |
 //! | `macos::menu` | `app-menu` | The Objective-C delegate and action target of native menus, calling a `MenuHandler` |
 //! | `windows::audio_capture` | `microphone` | COM on the calling thread and a WASAPI shared-mode capture on the default endpoint, converted to 16-bit mono or in the device's mix format, read one packet at a time |

@@ -8,6 +8,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `thread-priority` feature (Windows): `windows::thread_priority::disable_priority_boost()`, which
+  turns off the calling thread's priority boost (`SetThreadPriorityBoost`), and
+  `priority_boost_disabled()`, which reads it (`GetThreadPriorityBoost`); each returns the OS error
+  on failure. Built on windows-sys 0.61.
+
 ## [0.1.0]
 
 ### Added
