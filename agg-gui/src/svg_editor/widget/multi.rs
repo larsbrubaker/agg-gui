@@ -70,7 +70,8 @@ impl State {
             self.pan = Some(pos);
             return;
         }
-        let picked = hit(&self.screen(), pos, self.pick);
+        let screen = self.screen();
+        let picked = hit(&screen, pos, self.pick);
         if let Some(p) = picked.filter(|p| p.part == Part::Anchor) {
             let key = (p.contour, p.index);
             if command || shift {
@@ -91,6 +92,29 @@ impl State {
             self.pan = Some(pos);
             return;
         } else if picked.is_none() {
+            if let Some(shape) = hit_shape(&screen, pos, 5.) {
+                let (contour, indices) = shape.anchors(&screen);
+                if let ShapeHit::Edge { segment, t, .. } = shape {
+                    if crate::event::is_double_click() {
+                        self.insert(contour, segment, t);
+                        return;
+                    }
+                    self.points = indices.into_iter().map(|i| (contour, i)).collect();
+                    self.pick = Some(Pick {
+                        contour,
+                        index: segment,
+                        part: Part::Anchor,
+                    });
+                } else {
+                    self.select(Some(Pick {
+                        contour,
+                        index: 0,
+                        part: Part::Body,
+                    }));
+                }
+                self.drag = Some((self.local(pos), self.doc.clone()));
+                return;
+            }
             self.band = Some(Band {
                 from: pos,
                 to: pos,
@@ -143,5 +167,58 @@ impl State {
             self.doc = base;
         }
         crate::animation::request_draw();
+    }
+}
+
+impl State {
+    fn insert(&mut self, contour: usize, segment: usize, t: f64) {
+        let old = self.doc.clone();
+        if !self.doc.subdivide(contour, segment, t) {
+            return;
+        }
+        let at = self.doc.path.contours[contour].anchor(segment + 1);
+        let mut images = vec![at];
+        for (axis, center) in self.doc.axes.into_iter().enumerate() {
+            if let Some(center) = center {
+                for i in 0..images.len() {
+                    let mut q = images[i];
+                    if axis == 0 {
+                        q.x = 2. * center - q.x;
+                    } else {
+                        q.y = 2. * center - q.y;
+                    }
+                    images.push(q);
+                }
+            }
+        }
+        for q in images.into_iter().skip(1) {
+            if self
+                .doc
+                .path
+                .contours
+                .iter()
+                .any(|c| (0..c.anchor_count()).any(|i| distance(c.anchor(i), q) < 1e-8))
+            {
+                continue;
+            }
+            if let Some(ShapeHit::Edge {
+                contour,
+                segment,
+                t,
+            }) = hit_shape(&self.doc.path.contours, q, 1. / self.zoom)
+            {
+                self.doc.subdivide(contour, segment, t);
+            }
+        }
+        let c = &self.doc.path.contours[contour];
+        let index = (0..c.anchor_count())
+            .find(|&i| c.anchor(i) == at)
+            .unwrap_or(segment + 1);
+        self.select(Some(Pick {
+            contour,
+            index,
+            part: Part::Anchor,
+        }));
+        self.record(old);
     }
 }

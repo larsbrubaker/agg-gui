@@ -10,6 +10,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- The path editor's input routing is shared: `EditorHost` (press, motion, release, draft input,
+  commands) and `EditorCommand` let an app put its own document, undo and painting behind
+  `SvgEditor::with_host`, while `SvgEditor::dispatch` keeps the keys and gestures the same in
+  every host. `SvgEditor::new` still builds the self-contained editor.
+- Path editor: drag an edge or a fill to move that edge or the whole contour; double-click an edge
+  to split it there (mirrored copies split too); a ring shows where a double-click would split.
+  `hit_shape` and `ShapeHit` give the same picking to a host.
+- Path editor: **Fit curves** replaces runs of three or more selected samples (or the whole
+  drawing) with cubic curves within half a screen pixel, keeping existing curves and corners
+  (`Path::fit_curves`). It is refused, with a message, while mirroring is on.
+- `SvgEditor::set_grid`: a point drag snaps to a grid in SVG units.
 - `MAX_DECODED_IMAGE_BYTES` (512 MiB natively, 256 MiB on wasm32) and `fits_decode_budget(width,
   height)`, in the new `image_budget` module: the most RGBA one decoded picture may take.
 - `MAX_ANIMATION_BYTES` (128 MiB natively, 64 MiB on wasm32), in `image_budget`: the most RGBA

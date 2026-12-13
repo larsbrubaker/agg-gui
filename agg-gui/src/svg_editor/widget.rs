@@ -17,7 +17,7 @@ use std::{
 
 const TOOLS: [Tool; 4] = [Tool::Select, Tool::Pen, Tool::Rectangle, Tool::Ellipse];
 const AXES: [&str; 2] = ["Mirror Left/Right", "Mirror Top/Bottom"];
-const ACTIONS: [&str; 13] = [
+const ACTIONS: [&str; 14] = [
     "Sharp",
     "Matched",
     "Aligned",
@@ -31,6 +31,7 @@ const ACTIONS: [&str; 13] = [
     "Paste SVG",
     "Copy SVG",
     "Clear",
+    "Fit curves",
 ];
 const FOOT: f64 = 30.;
 static NEXT: AtomicU64 = AtomicU64::new(0x5356_4700_0000);
@@ -47,6 +48,8 @@ struct State {
     drag: Option<(Point, Document)>,
     coordinate_start: Option<Document>,
     pan: Option<Point>,
+    ghost: Option<Point>,
+    grid: Option<f64>,
     zoom: f64,
     origin: Point,
     message: String,
@@ -153,6 +156,7 @@ impl State {
         self.zoom = 0.;
     }
     fn command(&mut self, label: &str) {
+        self.ghost = None;
         self.message.clear();
         if let Some(tool) = TOOLS.into_iter().find(|t| t.label() == label) {
             self.editor.choose(tool);
@@ -182,6 +186,17 @@ impl State {
                     self.record(old);
                 }
                 "Outline" => self.editor.outline = !self.editor.outline,
+                "Fit curves" => {
+                    let old = self.doc.clone();
+                    if self.doc.axes != [None, None] {
+                        self.message = "Turn off mirroring before fitting curves".into();
+                    } else if self.doc.fit_curves(&self.points, 0.5 / self.zoom.max(1e-6)) {
+                        self.select(None);
+                        self.record(old);
+                    } else {
+                        self.message = "Select three or more consecutive samples on a bend".into();
+                    }
+                }
                 "Fit" => {
                     self.editor.choose(Tool::Select);
                     self.zoom = 0.;
@@ -227,106 +242,6 @@ impl State {
         }
         crate::animation::request_draw();
     }
-
-    fn event(&mut self, event: &Event) -> EventResult {
-        self.message.clear();
-        if matches!(event, Event::MouseCaptureLost) {
-            self.cancel_gesture();
-            return EventResult::Ignored;
-        }
-        if (self.drag.is_some() || self.band.is_some()) && matches!(event, Event::KeyDown { .. }) {
-            if matches!(
-                event,
-                Event::KeyDown {
-                    key: Key::Escape,
-                    ..
-                }
-            ) {
-                self.cancel_gesture();
-            }
-            return EventResult::Consumed;
-        }
-        match self.editor.input(event) {
-            Response::Append(c) => {
-                let old = self.doc.clone();
-                let c = c.map(|p| self.local(p));
-                self.doc.append(c);
-                self.record(old);
-            }
-            Response::Handled => {}
-            Response::Pass => match event {
-                Event::MouseDown {
-                    pos,
-                    button,
-                    modifiers,
-                } => {
-                    self.press(
-                        *pos,
-                        *button,
-                        modifiers.ctrl || modifiers.meta,
-                        modifiers.shift,
-                    );
-                }
-                Event::MouseMove { pos } if self.band.is_some() => self.update_band(*pos),
-                Event::MouseMove { pos } => {
-                    if let Some(p) = self.pan {
-                        self.origin = offset(self.origin, p, *pos);
-                        self.pan = Some(*pos);
-                    } else if let (Some(pick), Some((p, base))) = (self.pick, &self.drag) {
-                        self.doc = base.clone();
-                        self.doc.edit(
-                            pick,
-                            Edit::Drag(*p, self.local(*pos), 4. / self.zoom),
-                            &self.points,
-                        );
-                    } else {
-                        return EventResult::Ignored;
-                    }
-                }
-                Event::MouseUp { pos, .. } => {
-                    if self.band.is_some() {
-                        self.update_band(*pos);
-                        self.band = None;
-                    }
-                    self.pan = None;
-                    if let Some((_, old)) = self.drag.take() {
-                        if self.pick.is_some_and(|p| {
-                            old.path.contours[p.contour].segments.len()
-                                != self.doc.path.contours[p.contour].segments.len()
-                        }) {
-                            self.select(None);
-                        }
-                        self.record(old);
-                    }
-                }
-                Event::MouseWheel { pos, delta_y, .. }
-                    if !self.editor.in_progress() && self.drag.is_none() && self.band.is_none() =>
-                {
-                    let p = self.local(*pos);
-                    self.zoom = (self.zoom * 1.15_f64.powf(delta_y.signum())).clamp(1e-6, 1e6);
-                    self.origin = Point::new(pos.x - p.x * self.zoom, pos.y - p.y * self.zoom);
-                }
-                Event::KeyDown { key, modifiers } => {
-                    let cmd = modifiers.ctrl || modifiers.meta;
-                    match key {
-                        Key::Char('z' | 'Z') if cmd => {
-                            self.command(if modifiers.shift { "Redo" } else { "Undo" })
-                        }
-                        Key::Char('y' | 'Y') if cmd => self.command("Redo"),
-                        Key::Char('c' | 'C') if cmd => self.command("Copy SVG"),
-                        Key::Char('v' | 'V') if cmd => self.command("Paste SVG"),
-                        Key::Delete | Key::Backspace => self.command("Delete"),
-                        Key::Char('a' | 'A') if cmd => self.select_all(),
-                        Key::Escape => self.select(None),
-                        _ => return EventResult::Ignored,
-                    }
-                }
-                _ => return EventResult::Ignored,
-            },
-        }
-        crate::animation::request_draw();
-        EventResult::Consumed
-    }
 }
 
 fn parse(text: &str) -> Result<Path, String> {
@@ -339,7 +254,7 @@ fn parse(text: &str) -> Result<Path, String> {
 
 /// A self-contained path editor. The toolbar names and the canvas's
 /// `path`, `tool` and `outline` properties are available to automation.
-pub struct SvgEditor {
+pub struct Standalone {
     state: Rc<RefCell<State>>,
     children: Vec<Box<dyn Widget>>,
     bounds: Rect,
@@ -410,7 +325,7 @@ impl SvgEditor {
                 Box::new(field),
             )));
         }
-        Self {
+        Self::with_host(Standalone {
             state,
             coordinates,
             show_coordinates,
@@ -419,25 +334,32 @@ impl SvgEditor {
             bounds: Rect::default(),
             top: 0.,
             focus: NEXT.fetch_add(1, Ordering::Relaxed),
-        }
+        })
     }
 
     /// Start a document without recording an undo step. Invalid input leaves it alone.
     pub fn load(&self, text: &str) -> Result<(), String> {
         let path = parse(text)?;
-        *self.state.borrow_mut() = State {
+        let grid = self.host.state.borrow().grid;
+        *self.host.state.borrow_mut() = State {
+            grid,
             doc: Document::new(path),
             ..Default::default()
         };
         crate::animation::request_draw();
         Ok(())
     }
+    /// Optional grid in SVG units. A multi-point drag snaps its leader once.
+    pub fn set_grid(&self, step: Option<f64>) {
+        self.host.state.borrow_mut().grid = step.filter(|v| v.is_finite() && *v > 0.);
+    }
+
     pub fn path(&self) -> Path {
-        self.state.borrow().doc.path.clone()
+        self.host.state.borrow().doc.path.clone()
     }
 }
 
-impl Widget for SvgEditor {
+impl Widget for Standalone {
     fn type_name(&self) -> &'static str {
         "SvgEditor"
     }
@@ -564,6 +486,13 @@ impl Widget for SvgEditor {
             );
         }
         s.editor.paint_draft(ctx, accent);
+        if let Some(p) = s.ghost {
+            ctx.set_stroke_color(Color { a: 0.55, ..accent });
+            ctx.set_line_width(1.5);
+            ctx.begin_path();
+            ctx.circle(p.x, p.y, 5.);
+            ctx.stroke();
+        }
         if let Some(band) = &s.band {
             band.paint(ctx, accent);
         }
@@ -574,7 +503,7 @@ impl Widget for SvgEditor {
         );
         let hint=match s.editor.tool(){
             Tool::Select if s.points.len()>1=>count.as_str(),
-            Tool::Select=>"Drag to select    \u{2022}    Ctrl-click toggles points    \u{2022}    Ctrl-drag pans",
+            Tool::Select=>"Drag an edge or fill · Double-click to split    \u{2022}    Ctrl-click toggles points    \u{2022}    Ctrl-drag pans",
             Tool::Pen=>"Click for corners, drag for curves    \u{2022}    Click start to close    \u{2022}    Enter for open    \u{2022}    Esc cancels",
             _=>"Drag across the canvas to draw    \u{2022}    Esc cancels",
         };
@@ -619,7 +548,159 @@ impl Widget for SvgEditor {
         }
         EventResult::Ignored
     }
+
     fn on_event(&mut self, event: &Event) -> EventResult {
-        self.state.borrow_mut().event(event)
+        let mut state = self.state.borrow_mut();
+        let s = &mut *state;
+        match event {
+            Event::MouseWheel { pos, delta_y, .. }
+                if !s.editor.in_progress() && s.drag.is_none() && s.band.is_none() =>
+            {
+                let p = s.local(*pos);
+                s.zoom = (s.zoom * 1.15_f64.powf(delta_y.signum())).clamp(1e-6, 1e6);
+                s.origin = Point::new(pos.x - p.x * s.zoom, pos.y - p.y * s.zoom);
+            }
+
+            _ => return EventResult::Ignored,
+        }
+        crate::animation::request_draw();
+        EventResult::Consumed
     }
 }
+impl EditorHost for Standalone {
+    fn intercept(&mut self, event: &Event) -> Option<EventResult> {
+        let mut state = self.state.borrow_mut();
+        let s = &mut *state;
+        if !matches!(event, Event::MouseMove { .. }) {
+            if s.ghost.take().is_some() {
+                crate::animation::request_draw();
+            }
+            s.message.clear();
+        }
+        if matches!(event, Event::MouseCaptureLost) {
+            s.cancel_gesture();
+            return Some(EventResult::Ignored);
+        }
+        if (s.drag.is_some() || s.band.is_some()) && matches!(event, Event::KeyDown { .. }) {
+            if matches!(
+                event,
+                Event::KeyDown {
+                    key: Key::Escape,
+                    ..
+                }
+            ) {
+                s.cancel_gesture();
+            }
+            return Some(EventResult::Consumed);
+        }
+
+        None
+    }
+    fn draft_input(&mut self, event: &Event) -> Response {
+        self.state.borrow_mut().editor.input(event)
+    }
+    fn append(&mut self, c: Contour) {
+        let mut state = self.state.borrow_mut();
+        let s = &mut *state;
+        let old = s.doc.clone();
+        let c = c.map(|p| s.local(p));
+        s.doc.append(c);
+        s.record(old);
+    }
+    fn press(&mut self, pos: Point, button: MouseButton, m: &crate::Modifiers) {
+        self.state
+            .borrow_mut()
+            .press(pos, button, m.ctrl || m.meta, m.shift);
+    }
+    fn motion(&mut self, pos: Point) -> bool {
+        let mut state = self.state.borrow_mut();
+        let s = &mut *state;
+        if s.band.is_some() {
+            s.update_band(pos);
+            return true;
+        }
+        if let Some(p) = s.pan {
+            s.origin = offset(s.origin, p, pos);
+            s.pan = Some(pos);
+        } else if let (Some(pick), Some((p, base))) = (s.pick, &s.drag) {
+            s.doc = base.clone();
+            let mut to = s.local(pos);
+            if let Some(step) = s.grid {
+                let anchor = s
+                    .selected_point()
+                    .unwrap_or_else(|| base.path.contours[pick.contour].start);
+                let q = offset(anchor, *p, to);
+                to = offset(
+                    *p,
+                    anchor,
+                    Point::new((q.x / step).round() * step, (q.y / step).round() * step),
+                );
+            }
+            s.doc.edit(pick, Edit::Drag(*p, to, 4. / s.zoom), &s.points);
+        } else {
+            let screen = s.screen();
+            let ghost = if s.editor.tool() == Tool::Select && hit(&screen, pos, s.pick).is_none() {
+                match hit_shape(&screen, pos, 5.) {
+                    Some(ShapeHit::Edge {
+                        contour,
+                        segment,
+                        t,
+                    }) => {
+                        let c = &screen[contour];
+                        let seg = c
+                            .segments
+                            .get(segment)
+                            .copied()
+                            .unwrap_or(Segment::Line(c.start));
+                        Some(seg.split(c.anchor(segment), t).0.end())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if ghost != s.ghost {
+                s.ghost = ghost;
+                crate::animation::request_draw();
+            }
+            return false;
+        }
+        true
+    }
+    fn release(&mut self, pos: Point) {
+        let mut state = self.state.borrow_mut();
+        let s = &mut *state;
+        if s.band.is_some() {
+            s.update_band(pos);
+            s.band = None;
+        }
+        s.pan = None;
+        if let Some((_, old)) = s.drag.take() {
+            if s.pick.is_some_and(|p| {
+                old.path.contours[p.contour].segments.len()
+                    != s.doc.path.contours[p.contour].segments.len()
+            }) {
+                s.select(None);
+            }
+            s.record(old);
+        }
+    }
+    fn command(&mut self, cmd: EditorCommand) -> bool {
+        use EditorCommand::*;
+        let mut s = self.state.borrow_mut();
+        match cmd {
+            SelectAll => s.select_all(),
+            Cancel => s.select(None),
+            Delete => s.command("Delete"),
+            Copy => s.command("Copy SVG"),
+            Paste => s.command("Paste SVG"),
+            Undo => s.command("Undo"),
+            Redo => s.command("Redo"),
+            FitCurves => s.command("Fit curves"),
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

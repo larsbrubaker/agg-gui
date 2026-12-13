@@ -70,39 +70,6 @@ impl Contour {
         }
     }
 
-    fn near_edge(&self, p: Point) -> bool {
-        let mut from = self.start;
-        for s in self
-            .segments
-            .iter()
-            .copied()
-            .chain(self.closed.then_some(Segment::Line(self.start)))
-        {
-            let n = if matches!(s, Segment::Line(_)) { 1 } else { 40 };
-            let mut a = from;
-            for j in 1..=n {
-                let t = f64::from(j) / f64::from(n);
-                let lerp =
-                    |a: Point, b: Point| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-                let quad = |a, b, c| lerp(lerp(a, b), lerp(b, c));
-                let b = match s {
-                    Segment::Line(b) => b,
-                    Segment::Quadratic(h, b) => quad(from, h, b),
-                    Segment::Cubic(h, k, b) => lerp(quad(from, h, k), quad(h, k, b)),
-                };
-                let (u, v) = (b.x - a.x, b.y - a.y);
-                let f = (((p.x - a.x) * u + (p.y - a.y) * v) / (u * u + v * v).max(f64::EPSILON))
-                    .clamp(0., 1.);
-                if distance(p, Point::new(a.x + u * f, a.y + v * f)) < 5. {
-                    return true;
-                }
-                a = b;
-            }
-            from = s.end();
-        }
-        false
-    }
-
     pub(super) fn drag(&mut self, pick: Pick, from: Point, to: Point) {
         let shift = |p| offset(p, from, to);
         let i = pick.index;
@@ -172,12 +139,5 @@ pub(super) fn hit(contours: &[Contour], p: Point, selected: Option<Pick>) -> Opt
             }
         }
     }
-    contours
-        .iter()
-        .rposition(|c| c.near_edge(p))
-        .map(|contour| Pick {
-            contour,
-            index: 0,
-            part: Part::Body,
-        })
+    None
 }

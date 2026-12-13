@@ -3,14 +3,19 @@
 //! All canvas input and drawing use local, Y-up logical pixels.
 
 mod document;
+mod fit;
+mod geometry;
 mod icons;
 mod path;
 mod selection;
+pub use geometry::{hit_shape, ShapeHit};
+
 mod widget;
 use crate::draw_ctx::FillRule;
 use crate::{Color, DrawCtx, Event, Key, MouseButton, Point};
 pub use path::{Contour, Path, Segment};
-pub use widget::SvgEditor;
+mod host;
+pub use host::{EditorCommand, EditorHost, SvgEditor};
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub enum Tool {

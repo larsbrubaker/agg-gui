@@ -549,3 +549,32 @@ pub(super) enum Edit {
     Drag(Point, Point, f64),
     Delete,
 }
+
+impl Document {
+    pub(super) fn subdivide(&mut self, j: usize, i: usize, t: f64) -> bool {
+        if !self.path.contours[j].subdivide(i, t) {
+            return false;
+        }
+        self.modes = std::mem::take(&mut self.modes)
+            .into_iter()
+            .map(|((c, k), m)| ((c, k + usize::from(c == j && k > i)), m))
+            .collect();
+        true
+    }
+    pub(super) fn fit_curves(&mut self, points: &BTreeSet<Slot>, tolerance: f64) -> bool {
+        let before = self.path.clone();
+        if !self.path.fit_curves(points, tolerance) {
+            return false;
+        }
+        self.modes = std::mem::take(&mut self.modes)
+            .into_iter()
+            .filter_map(|((c, k), m)| {
+                let old = &before.contours[c];
+                let new = &self.path.contours[c];
+                let i = (0..new.anchor_count()).find(|&i| new.anchor(i) == old.anchor(k))?;
+                Some(((c, i), m))
+            })
+            .collect();
+        true
+    }
+}
