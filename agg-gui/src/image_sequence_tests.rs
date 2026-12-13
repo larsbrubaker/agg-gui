@@ -105,16 +105,71 @@ fn rust_only_a_gif_whose_screen_is_over_the_budget_is_refused_unread() {
 }
 
 #[test]
-fn rust_only_a_gif_keeps_only_the_frames_its_budget_holds() {
+fn rust_only_a_gif_keeps_only_the_frames_its_animation_budget_holds() {
     // 10 frames of a 10×10 screen are 400 bytes each; 1000 bytes hold two of them.
     let bytes = tiny_frames_on_a_big_screen(10, 10, 10);
-    let all = ImageSequence::load_gif_within(&bytes, 1 << 20).expect("decodes");
+    let all = ImageSequence::load_gif_within(&bytes, 1 << 20, 1 << 20).expect("decodes");
     assert_eq!(all.num_frames(), 10);
-    let kept = ImageSequence::load_gif_within(&bytes, 1000).expect("decodes");
+    let kept = ImageSequence::load_gif_within(&bytes, 1 << 20, 1000).expect("decodes");
     assert_eq!(kept.num_frames(), 2);
     assert_eq!(kept.frame_times_ms().len(), 2);
+    // The picture budget does not hold back the frames: only the animation budget does. (1000
+    // bytes hold the decoder's working set, the screen it composites onto and the frame.)
+    let by_picture = ImageSequence::load_gif_within(&bytes, 1000, 1 << 20).expect("decodes");
+    assert_eq!(by_picture.num_frames(), 10);
+}
+
+#[test]
+fn rust_only_a_screen_over_the_picture_budget_is_refused_whatever_the_animation_budget() {
+    let bytes = tiny_frames_on_a_big_screen(10, 10, 10);
     assert!(
-        ImageSequence::load_gif_within(&bytes, 399).is_none(),
-        "not even one frame fits"
+        ImageSequence::load_gif_within(&bytes, 399, 1 << 20).is_none(),
+        "not even one frame fits the picture budget"
     );
+}
+
+#[test]
+fn rust_only_a_first_frame_over_the_animation_budget_still_shows() {
+    // One 400-byte frame is over a 399-byte animation budget but within the picture budget:
+    // the GIF shows its first frame, as a still, rather than nothing.
+    let bytes = tiny_frames_on_a_big_screen(10, 10, 10);
+    let first = ImageSequence::load_gif_within(&bytes, 1 << 20, 399).expect("decodes");
+    assert_eq!(first.num_frames(), 1);
+    assert_eq!((first.width(), first.height()), (10, 10));
+    let single = tiny_frames_on_a_big_screen(10, 10, 1);
+    let still = ImageSequence::load_gif_within(&single, 1 << 20, 1).expect("decodes");
+    assert_eq!(still.num_frames(), 1);
+}
+
+#[test]
+fn rust_only_the_animation_budget_is_smaller_than_the_picture_budget() {
+    use crate::image_budget::MAX_ANIMATION_BYTES;
+    if cfg!(target_arch = "wasm32") {
+        assert_eq!(MAX_ANIMATION_BYTES, 64 * 1024 * 1024);
+    } else {
+        assert_eq!(MAX_ANIMATION_BYTES, 128 * 1024 * 1024);
+    }
+    assert_eq!(crate::MAX_ANIMATION_BYTES, MAX_ANIMATION_BYTES);
+}
+
+/// `load_gif` holds an animation's frames to [`crate::MAX_ANIMATION_BYTES`]: three 4096×4096
+/// frames (64 MiB each) fit the 512 MiB picture budget together, but only two fit 128 MiB.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_only_load_gif_keeps_the_frames_the_animation_budget_holds() {
+    let bytes = tiny_frames_on_a_big_screen(4096, 4096, 3);
+    let sequence = ImageSequence::load_gif(&bytes).expect("decodes");
+    assert_eq!(sequence.num_frames(), 2);
+}
+
+/// A 6000×6000 screen (144 MB) is over the 128 MiB animation budget alone but within the
+/// 512 MiB picture budget: `load_gif` keeps its first frame, so the picture still shows.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_only_load_gif_shows_a_big_screen_over_the_animation_budget() {
+    assert!(crate::image_budget::rgba_bytes(6000, 6000) > crate::MAX_ANIMATION_BYTES);
+    let bytes = tiny_frames_on_a_big_screen(6000, 6000, 2);
+    let sequence = ImageSequence::load_gif(&bytes).expect("decodes");
+    assert_eq!(sequence.num_frames(), 1);
+    assert_eq!((sequence.width(), sequence.height()), (6000, 6000));
 }

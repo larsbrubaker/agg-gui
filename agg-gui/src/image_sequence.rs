@@ -14,8 +14,9 @@
 //! crate's `gif` codec (already an agg-gui dependency), which composites
 //! every frame onto the full logical screen, so all frames share one size.
 //! That makes a frame cost the whole screen however few bytes it has, so
-//! [`ImageSequence::load_gif`] keeps only the frames that fit the decode
-//! budget (`crate::image_budget`) and refuses a screen that alone is over it.
+//! [`ImageSequence::load_gif`] keeps only the frames that fit the animation
+//! budget (`crate::image_budget`) and refuses a screen that alone is over the
+//! picture budget.
 
 use std::sync::Arc;
 
@@ -150,28 +151,45 @@ impl ImageSequence {
     /// than 10 ms; a single-frame GIF becomes one frame at the default
     /// 1/30 s. `None` when the bytes are not a decodable GIF.
     ///
-    /// The frames together stay within [`crate::MAX_DECODED_IMAGE_BYTES`]:
-    /// a GIF whose screen alone is bigger is refused before anything is
-    /// decoded, and frames past the budget are dropped, as are frames after
-    /// one that fails to decode (a truncated file shows what it has).
+    /// A GIF whose screen alone is over [`crate::MAX_DECODED_IMAGE_BYTES`]
+    /// (the single-picture budget) is refused before anything is decoded.
+    /// The frames together stay within the smaller
+    /// [`crate::MAX_ANIMATION_BYTES`]: frames past it are dropped, as are
+    /// frames after one that fails to decode (a truncated file shows what it
+    /// has), but the first frame is kept even when it alone is over the
+    /// animation budget, so such a GIF still shows.
     pub fn load_gif(bytes: &[u8]) -> Option<Self> {
-        Self::load_gif_within(bytes, crate::MAX_DECODED_IMAGE_BYTES)
+        Self::load_gif_within(
+            bytes,
+            crate::MAX_DECODED_IMAGE_BYTES,
+            crate::MAX_ANIMATION_BYTES,
+        )
     }
 
-    /// [`Self::load_gif`] within `budget` bytes of RGBA for all the frames.
-    pub(crate) fn load_gif_within(bytes: &[u8], budget: u64) -> Option<Self> {
+    /// [`Self::load_gif`] with a screen of at most `picture_budget` bytes of
+    /// RGBA and the frames within `animation_budget` bytes together (at
+    /// least the first frame).
+    pub(crate) fn load_gif_within(
+        bytes: &[u8],
+        picture_budget: u64,
+        animation_budget: u64,
+    ) -> Option<Self> {
         use image::{AnimationDecoder, ImageDecoder};
         let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
         let (width, height) = decoder.dimensions();
         // Every frame comes back as the whole screen.
         let frame_bytes = crate::image_budget::rgba_bytes(width, height);
-        if frame_bytes > budget {
+        if frame_bytes > picture_budget {
             return None;
         }
+        // The decoder's working buffers (the screen it composites onto, the frame it decodes)
+        // are held to the picture budget; the animation budget counts the frames kept.
         decoder
-            .set_limits(crate::image_budget::decode_limits(budget))
+            .set_limits(crate::image_budget::decode_limits(picture_budget))
             .ok()?;
-        let most_frames = usize::try_from(budget / frame_bytes.max(1)).unwrap_or(usize::MAX);
+        let most_frames = usize::try_from(animation_budget / frame_bytes.max(1))
+            .unwrap_or(usize::MAX)
+            .max(1);
         let frames: Vec<image::Frame> = decoder
             .into_frames()
             .take(most_frames)

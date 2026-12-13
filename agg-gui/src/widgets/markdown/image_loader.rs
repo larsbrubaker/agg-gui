@@ -448,7 +448,7 @@ fn decode_image(bytes: &[u8]) -> Option<ImagePixels> {
     decode_image_frames(bytes, true)
 }
 
-/// Decode `bytes`; `all_frames` keeps an animated GIF's frames (as many as the decode budget
+/// Decode `bytes`; `all_frames` keeps an animated GIF's frames (as many as the animation budget
 /// holds), otherwise only its first frame is decoded.
 fn decode_image_frames(bytes: &[u8], all_frames: bool) -> Option<ImagePixels> {
     if looks_like_svg(bytes) {
@@ -568,10 +568,11 @@ mod tests {
 
     /// `decode_image_bytes` returns one picture, so it decodes an animated GIF's first frame
     /// only: a GIF of 400 frames costs it what one frame costs, not what all 400 cost
-    /// (`ImageSequence::load_gif` over the same bytes, timed beside it).
+    /// (`ImageSequence::load_gif` over the same bytes, timed beside it; its 400 screens of
+    /// 250×250 are 100 MB, within the animation budget, so it keeps every frame).
     #[test]
     fn rust_only_decode_image_bytes_reads_a_gifs_first_frame_only() {
-        let bytes = crate::image_sequence::tests::tiny_frames_on_a_big_screen(300, 300, 400);
+        let bytes = crate::image_sequence::tests::tiny_frames_on_a_big_screen(250, 250, 400);
         let started = std::time::Instant::now();
         let all = ImageSequence::load_gif(&bytes).expect("decodes");
         let every_frame = started.elapsed();
@@ -580,7 +581,7 @@ mod tests {
         let started = std::time::Instant::now();
         let image = crate::decode_image_bytes(&bytes).expect("decodes");
         let first_frame = started.elapsed();
-        assert_eq!((image.width, image.height), (300, 300));
+        assert_eq!((image.width, image.height), (250, 250));
         assert!(
             first_frame * 20 < every_frame,
             "the first frame took {first_frame:?}, all of them {every_frame:?}"

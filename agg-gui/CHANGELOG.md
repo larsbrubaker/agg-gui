@@ -11,8 +11,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 ### Added
 
 - `MAX_DECODED_IMAGE_BYTES` (512 MiB natively, 256 MiB on wasm32) and `fits_decode_budget(width,
-  height)`, in the new `image_budget` module: the most RGBA one decoded picture, or all of an
-  animated GIF's frames, may take.
+  height)`, in the new `image_budget` module: the most RGBA one decoded picture may take.
+- `MAX_ANIMATION_BYTES` (128 MiB natively, 64 MiB on wasm32), in `image_budget`: the most RGBA
+  all of one animated GIF's frames may take together. Its frames stay in memory while it plays,
+  so it is smaller than the single-picture budget.
 
 ### Fixed
 
@@ -21,9 +23,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   claiming a 12000×12000 screen decoded to 576 MB (a 65535×65535 one overflowed on wasm32), and
   a 300-frame 1920×1080 screen recording to about 2.5 GB. `ImageSequence::load_gif` (the
   markdown views' animated GIFs) now refuses a screen over `MAX_DECODED_IMAGE_BYTES` before
-  decoding anything and keeps only the frames that fit it (a truncated GIF keeps the frames
-  before the damage). `decode_image_bytes` decodes only a GIF's first frame, the one it returns,
-  and holds every raster decoder to the budget.
+  decoding anything and keeps only the frames that fit `MAX_ANIMATION_BYTES` together (that
+  screen recording keeps 16 frames, 127 MiB; 8 frames, 63 MiB, on wasm32), keeping the first
+  frame even when it alone is over the animation budget, so such a GIF still shows; a truncated
+  GIF keeps the frames before the damage. `decode_image_bytes` decodes only a GIF's first frame,
+  the one it returns, and holds every raster decoder to the budget.
 - `decode_image_bytes` and the markdown views' remote images checked the `image` crate's
   allocation limit in the file's own colour type and then widened the picture to RGBA, so a
   22000×22000 grey PNG of under a megabyte became 1.9 GB. A picture's size is now read from its
