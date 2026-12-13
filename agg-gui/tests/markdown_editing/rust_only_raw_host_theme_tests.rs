@@ -2,12 +2,16 @@
 //! (no C# counterpart: C#'s hosts read the same ThemeConfig as the editor).  A fenced code block
 //! inside a quote is a Raw block, so it is shown by a `MarkdownView` host: in a dark editor it
 //! paints the dark theme's text colour on the dark theme's code shading, whatever visuals the app
-//! runs under, and an editor with no theme paints its hosts exactly as before.
+//! runs under, and an editor with no theme paints its hosts exactly as a default `MarkdownView`
+//! of the same source does.
 
 use agg_gui::geometry::Point;
 use agg_gui::theme::{set_visuals, Visuals};
 use agg_gui::widget::{paint_subtree, set_current_viewport};
-use agg_gui::widgets::markdown_editing::{RichBlockKind, RichMarkdownEditWidget, RichThemeColors};
+use agg_gui::widgets::markdown::MarkdownView;
+use agg_gui::widgets::markdown_editing::{
+    RichBlock, RichBlockKind, RichLayoutStyle, RichMarkdownEditWidget, RichThemeColors,
+};
 use agg_gui::{Color, Framebuffer, GfxCtx, Rect, Size, Widget};
 
 use super::rich_markdown_edit_widget_tests::fonts;
@@ -74,12 +78,6 @@ fn ink(fb: &Framebuffer, host: Rect, against: [u8; 3]) -> [u8; 3] {
     best
 }
 
-fn fnv(fb: &Framebuffer) -> u64 {
-    fb.pixels().iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)
-    })
-}
-
 const DARK_BACKGROUND: [u8; 3] = [30, 32, 36];
 const DARK_TEXT: [u8; 3] = [235, 237, 240];
 
@@ -142,8 +140,32 @@ fn rust_only_a_code_block_in_a_light_editor_paints_the_light_theme_colours_under
     assert!(luma(text) < 60, "black code text: {text:?}");
 }
 
-/// With no theme the host keeps the viewer's default look, pixel for pixel: this checksum was
-/// captured from the unchanged code (a code block's grey shading under the light visuals).
+/// A default `MarkdownView` of `markdown`, built as the editor builds a host when it has no
+/// theme (the editor's body size, no padding, no colours), laid out to `host`'s width and
+/// painted alone into `host`'s box on white under the current visuals.
+fn default_view_in(markdown: &str, host: Rect) -> Framebuffer {
+    let body_px = RichLayoutStyle::with_theme(fonts(), None, None)
+        .block_face(&RichBlock::default())
+        .em_px();
+    let mut view = MarkdownView::new(markdown, fonts().regular)
+        .with_font_size(body_px)
+        .with_padding(0.0);
+    let size = view.layout(Size::new(host.width, f64::INFINITY));
+    view.set_bounds(Rect::new(0.0, 0.0, host.width, size.height));
+    let mut fb = Framebuffer::new(WIDTH as u32, HEIGHT as u32);
+    {
+        let mut ctx = GfxCtx::new(&mut fb);
+        ctx.clear(Color::white());
+        ctx.translate(host.x, host.y);
+        paint_subtree(&mut view, &mut ctx);
+    }
+    fb
+}
+
+/// With no theme the host keeps the viewer's default look, pixel for pixel: inside its box the
+/// editor's paint is exactly a default `MarkdownView` of the block's source drawn there (a code
+/// block's grey shading under the light visuals). The comparison is made at whatever width the
+/// editor lays its hosts out to, so a change to the editor's layout width does not move it.
 #[test]
 fn rust_only_an_editor_with_no_theme_paints_its_raw_hosts_as_before() {
     let (fb, host) = paint(None, Visuals::light(), Color::white());
@@ -152,10 +174,30 @@ fn rust_only_an_editor_with_no_theme_paints_its_raw_hosts_as_before() {
         close(background, [239, 239, 239], 2),
         "the viewer's 0.5 grey at 12%: {background:?}"
     );
-    assert_eq!(fnv(&fb), LIGHT_BASELINE);
-}
+    assert!(
+        luma(ink(&fb, host, background)) < 60,
+        "the host drew its code text"
+    );
 
-const LIGHT_BASELINE: u64 = 7_768_079_947_327_348_541;
+    let mut editor = RichMarkdownEditWidget::new(fonts(), None);
+    editor.set_markdown(MARKDOWN).unwrap();
+    let markdown = editor.document().blocks[1].original_source.clone();
+    let expected = default_view_in(&markdown, host);
+    // Whole pixels inside the box: its edge pixels are shared with what the editor paints next
+    // to it.
+    let (x0, x1) = (host.x.ceil() as i32, (host.x + host.width).floor() as i32);
+    let (y0, y1) = (host.y.ceil() as i32, (host.y + host.height).floor() as i32);
+    assert!(x1 - x0 > 100 && y1 - y0 > 10, "a real box: {host:?}");
+    for y in y0..y1 {
+        for x in x0..x1 {
+            assert_eq!(
+                rgb(&fb, x, y),
+                rgb(&expected, x, y),
+                "the editor's host and a default MarkdownView differ at ({x}, {y}) in {host:?}"
+            );
+        }
+    }
+}
 
 /// A `MarkdownView` given colours fills its box with the background (when set) and draws its text
 /// in the text colour, ignoring the app's visuals; given none it draws in the visuals.
