@@ -452,7 +452,7 @@ fn decode_image(bytes: &[u8]) -> Option<ImagePixels> {
 /// holds), otherwise only its first frame is decoded.
 fn decode_image_frames(bytes: &[u8], all_frames: bool) -> Option<ImagePixels> {
     if looks_like_svg(bytes) {
-        return decode_svg(bytes);
+        return decode_svg_within(bytes, crate::MAX_DECODED_IMAGE_BYTES);
     }
     // An animated GIF keeps its frames (`ImageSequence::load_gif`, C#'s
     // `ImageIO.LoadImageData(Stream, ImageSequence)`); a one-frame GIF
@@ -463,7 +463,7 @@ fn decode_image_frames(bytes: &[u8], all_frames: bool) -> Option<ImagePixels> {
         }
     }
 
-    let image = decode_raster_within_budget(bytes)?;
+    let image = decode_raster_within(bytes, crate::MAX_DECODED_IMAGE_BYTES)?;
     let (width, height) = image.dimensions();
     Some(ImagePixels {
         data: Arc::new(image.into_raw()),
@@ -474,9 +474,18 @@ fn decode_image_frames(bytes: &[u8], all_frames: bool) -> Option<ImagePixels> {
     })
 }
 
-/// One raster picture (a GIF's first frame) as RGBA8, its decoder held to the decode budget.
-fn decode_raster_within_budget(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let budget = crate::MAX_DECODED_IMAGE_BYTES;
+/// One raster picture (a GIF's first frame) as RGBA8 within `budget` bytes, refused before
+/// decoding when the size its header declares is over it, whatever its colour type: a grey or
+/// palette picture is decoded at one byte a pixel and widened to four here, so it is counted
+/// at four.
+fn decode_raster_within(bytes: &[u8], budget: u64) -> Option<image::RgbaImage> {
+    let reader = image::io::Reader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    if crate::image_budget::rgba_bytes(width, height) > budget {
+        return None;
+    }
     let mut reader = image::io::Reader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -492,10 +501,24 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
     trimmed.starts_with("<svg") || trimmed.starts_with("<?xml")
 }
 
-fn decode_svg(bytes: &[u8]) -> Option<ImagePixels> {
+/// An SVG drawn at the size it declares, or smaller, keeping its shape, when that size is over
+/// `budget` bytes of RGBA (an SVG can declare any size in a few bytes).
+fn decode_svg_within(bytes: &[u8], budget: u64) -> Option<ImagePixels> {
     // The bytes come from the web or a user's document: their `<image>` hrefs read no file.
     let options = crate::svg::untrusted_svg_parse_options();
-    let fb = crate::svg::render_svg_to_framebuffer_with_options(bytes, &options).ok()?;
+    let tree = crate::svg::parse_svg(bytes, &options).ok()?;
+    let declared_w = f64::from(tree.size().width()).ceil().max(1.0);
+    let declared_h = f64::from(tree.size().height()).ceil().max(1.0);
+    let declared_bytes = declared_w * declared_h * 4.0;
+    let scale = if declared_bytes > budget as f64 {
+        (budget as f64 / declared_bytes).sqrt()
+    } else {
+        1.0
+    };
+    // Rounded down, so the drawn size stays within the budget.
+    let width = (declared_w * scale).floor().clamp(1.0, f64::from(u32::MAX)) as u32;
+    let height = (declared_h * scale).floor().clamp(1.0, f64::from(u32::MAX)) as u32;
+    let fb = crate::svg::render_svg_tree_to_framebuffer_at_size(&tree, width, height).ok()?;
     let width = fb.width();
     let height = fb.height();
     let mut pixels = fb.pixels_flipped();
@@ -511,7 +534,7 @@ fn decode_svg(bytes: &[u8]) -> Option<ImagePixels> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_image;
+    use super::{decode_image, decode_raster_within, decode_svg_within};
     use crate::image_sequence::tests::gif_bytes;
     use crate::image_sequence::ImageSequence;
 
@@ -567,5 +590,37 @@ mod tests {
         assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
         let bomb = crate::image_sequence::tests::tiny_frames_on_a_big_screen(12000, 12000, 1);
         assert!(crate::decode_image_bytes(&bomb).is_none());
+    }
+
+    /// A grey picture is decoded at one byte a pixel and then widened to four: its budget is
+    /// counted at four, from the size its header declares, before anything is decoded.
+    #[test]
+    fn rust_only_a_grey_picture_is_counted_at_four_bytes_a_pixel() {
+        use image::ImageEncoder;
+        // 100×100 grey: 10 000 bytes decoded, 40 000 as RGBA.
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[128u8; 100 * 100], 100, 100, image::ColorType::L8)
+            .expect("encodes");
+        let image = decode_raster_within(&png, 40_000).expect("fits");
+        assert_eq!(image.dimensions(), (100, 100));
+        assert!(decode_raster_within(&png, 39_999).is_none());
+    }
+
+    /// An SVG over the budget at the size it declares is drawn smaller, to fit.
+    #[test]
+    fn rust_only_an_svg_is_drawn_within_the_budget() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+            <rect width="200" height="100" fill="#ff0000"/></svg>"##;
+        let full = decode_svg_within(svg, 1 << 20).expect("draws");
+        assert_eq!((full.width, full.height), (200, 100));
+        let fitted = decode_svg_within(svg, 20_000).expect("draws");
+        assert_eq!((fitted.width, fitted.height), (100, 50));
+        assert_eq!(&fitted.data[..4], &[255, 0, 0, 255]);
+        let huge = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="50000"/>"#;
+        let image = decode_svg_within(huge, 1 << 20).expect("draws");
+        let bytes = crate::image_budget::rgba_bytes(image.width, image.height);
+        assert!(bytes <= 1 << 20, "{}x{}", image.width, image.height);
+        assert_eq!((image.width, image.height), (724, 362));
     }
 }

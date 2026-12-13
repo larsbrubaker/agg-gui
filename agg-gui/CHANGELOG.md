@@ -24,6 +24,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   decoding anything and keeps only the frames that fit it (a truncated GIF keeps the frames
   before the damage). `decode_image_bytes` decodes only a GIF's first frame, the one it returns,
   and holds every raster decoder to the budget.
+- `decode_image_bytes` and the markdown views' remote images checked the `image` crate's
+  allocation limit in the file's own colour type and then widened the picture to RGBA, so a
+  22000×22000 grey PNG of under a megabyte became 1.9 GB. A picture's size is now read from its
+  header first and counted at four bytes a pixel against `MAX_DECODED_IMAGE_BYTES`; one over it
+  is refused before anything is decoded. An SVG whose declared size is over the budget is drawn
+  smaller, keeping its shape, instead of allocating a framebuffer of that size.
 
 ## [0.9.0] - 2026-12-12
 

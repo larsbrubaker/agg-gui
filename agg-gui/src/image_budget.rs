@@ -8,7 +8,8 @@
 //! [`MAX_DECODED_IMAGE_BYTES`]: [`crate::decode_image_bytes`], the markdown views' remote
 //! images, and [`crate::image_sequence::ImageSequence::load_gif`], whose frames together stay
 //! within it (it keeps the frames that fit and drops the rest). An SVG is drawn at its declared
-//! size scaled down to fit.
+//! size scaled down to fit. The budget counts the picture that is kept; while one is made, a
+//! grey picture's own pixels or an SVG's framebuffer sit beside it for a moment.
 //!
 //! The budget is 512 MiB natively, the `image` crate's own default allocation limit: a
 //! 100-megapixel camera picture (400 MB) fits, and the largest square is about 11 585 pixels on
