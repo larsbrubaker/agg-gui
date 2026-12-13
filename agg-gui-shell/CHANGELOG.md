@@ -8,6 +8,15 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
+### Changed
+
+- **Breaking:** agg-gui-shell requires agg-gui 0.9.0 and agg-gui-wgpu 0.11.0 (it required 0.8.0
+  and 0.10.1), whose `TextAreaScrollInfo::source_line_rows` became the query methods
+  `first_row_of_line` / `line_count` and whose scroll bars are visible by default. An app moves to
+  agg-gui 0.9.0 with it; agg-gui's 0.9.0 entry has the migration.
+
 ## [0.10.1]
 
 ### Fixed

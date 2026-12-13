@@ -8,6 +8,30 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+### Breaking
+
+- `TextAreaScrollInfo::source_line_rows` (a `Vec<usize>` field rebuilt or spliced on
+  every re-wrap) is gone. A scroll watch now answers row queries from the area's line index, in
+  logarithmic time and without a copy: `first_row_of_line(line)` (the row source line `line`'s
+  number sits on; the row count past the last line), `line_of_row(row)`, `line_count()` and
+  `row_count()`. Migration: replace `info.source_line_rows[i]` with `info.first_row_of_line(i)`
+  and `info.source_line_rows.len()` with `info.line_count()`; a gutter that binary-searched the
+  vector for the lines in view searches `0..info.line_count()` through `first_row_of_line`
+  instead (the Code Editor demo's `visible_gutter_lines` shows how).
+- Scroll bars are visible by default: `ScrollBarVisibility::default()` and the global
+  `current_scroll_visibility()` are `AlwaysVisible` (they were `VisibleWhenNeeded`), so every
+  `ScrollView`, `TextArea`, `RichTextEdit`, Markdown editor and combo-box popup whose content
+  overflows paints its bar at its full `bar_width` and opacity without hovering (see Changed below
+  for the details and the darker resting thumb). Migration: an app that wants the old auto-hiding bars calls
+  `set_scroll_visibility(ScrollBarVisibility::VisibleWhenNeeded)` once at start, or builds one
+  view with `ScrollView::with_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)`.
+- Behaviour changes with their own migration lines under Changed below: an edit made to a bound
+  `TextEditState` from outside a `TextArea` is now an undo step (call `clear_undo_history` after
+  loading text that should not be undoable), and Ctrl+Tab / Ctrl+Shift+Tab reach the app's global
+  key handler first (a handler that answers `true` for every key now swallows them).
+
 ### Added
 
 - `DrawCtx::fill_text_with(text, x, y, &TextShapeHints)` and
@@ -228,15 +252,6 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `TextArea::with_text` keeps a text without `'\r'` as it is instead of copying it a character at
   a time, and `normalize_line_endings` copies such text whole.
 
-- **Breaking:** `TextAreaScrollInfo::source_line_rows` (a `Vec<usize>` field rebuilt or spliced on
-  every re-wrap) is gone. A scroll watch now answers row queries from the area's line index, in
-  logarithmic time and without a copy: `first_row_of_line(line)` (the row source line `line`'s
-  number sits on; the row count past the last line), `line_of_row(row)`, `line_count()` and
-  `row_count()`. Migration: replace `info.source_line_rows[i]` with `info.first_row_of_line(i)`
-  and `info.source_line_rows.len()` with `info.line_count()`; a gutter that binary-searched the
-  vector for the lines in view searches `0..info.line_count()` through `first_row_of_line`
-  instead (the Code Editor demo's `visible_gutter_lines` shows how).
-
 - `TextArea` keeps no copy of its text for its line index and no string per wrapped row.
   - The line index holds each source line's length and its rows (byte ranges of the line, kept
     only for lines that wrap or are long), in chunks under a Fenwick tree, so the line holding a
@@ -416,9 +431,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - A `TextArea` keystroke or frame no longer walks the whole file: the caret's row is found by
   binary search, a raster visits only the rows near its clip, a left-aligned line is placed
-  without measuring it, and a scroll watch's `source_line_rows` is spliced after an edit (a
-  keystroke within a line rewrites none of it; one that adds or removes rows moves the entries
-  below) instead of being rebuilt from every row.
+  without measuring it, and a scroll watch answers its row queries from the line index (see
+  Breaking above) instead of a row map rebuilt from every row.
 
 ### Fixed
 

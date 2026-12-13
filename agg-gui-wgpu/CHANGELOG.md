@@ -8,13 +8,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
 ### Added
 
 - `WgpuGfxCtx` implements agg-gui's `DrawCtx::fill_text_with` and `DrawCtx::measure_text_with`:
   text is shaped under the given `TextShapeHints` on the coverage-mask and the outline paths
-  alike. This crate's next release needs the agg-gui release that adds `fill_text_with`: its
-  `agg-gui` version requirement in `Cargo.toml` (still `0.8.0`) must be raised to that release's
-  version when it is released.
+  alike.
+
+### Changed
+
+- **Breaking:** agg-gui-wgpu requires agg-gui 0.9.0 (it required 0.8.0), the release that adds
+  `fill_text_with` and `TextShapeHints`, and whose `TextAreaScrollInfo::source_line_rows` became
+  the query methods `first_row_of_line` / `line_count`. An app moves to agg-gui 0.9.0 with it;
+  agg-gui's 0.9.0 entry has the migration.
 
 ## [0.10.1]
 

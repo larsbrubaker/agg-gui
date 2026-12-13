@@ -8,6 +8,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-12
+
+### Changed
+
+- **Breaking:** agg-gui-node-editor requires agg-gui 0.9.0 (it required 0.8.0). An app moves to
+  agg-gui 0.9.0 with it; agg-gui's 0.9.0 entry has the migration.
+
 ## [0.0.10]
 
 ### Changed

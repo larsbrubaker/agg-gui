@@ -37,7 +37,7 @@ Optional features:
 
 ```toml
 [dependencies]
-agg-gui = { version = "0.6", features = ["winit-adapter", "clipboard"] }
+agg-gui = { version = "0.9", features = ["winit-adapter", "clipboard"] }
 ```
 
 ## Widgets And Layout
