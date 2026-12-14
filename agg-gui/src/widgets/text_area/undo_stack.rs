@@ -218,6 +218,15 @@ impl TextAreaUndoHistory {
         }
     }
 
+    /// Take the caret and selection of `st` as where the next step starts,
+    /// when the history is up to the buffer (its text is the baseline's);
+    /// otherwise leave the baseline for [`catch_up`](Self::catch_up).
+    pub(super) fn take_caret(&mut self, st: &TextEditState) {
+        if st.epoch == self.baseline.epoch {
+            self.baseline.take_caret(st);
+        }
+    }
+
     /// Record the state now as a step from the baseline, found by comparing
     /// the two texts, or, when the text is unchanged, only move the
     /// baseline's caret and selection. For edits nobody described (a key

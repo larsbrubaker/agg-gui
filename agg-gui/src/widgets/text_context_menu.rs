@@ -81,22 +81,31 @@ impl TextContextMenu {
     ///   input (not read-only / disabled). Copy stays available read-only, and
     ///   Select All is always enabled.
     pub fn open(&mut self, pos: Point, has_selection: bool, editable: bool) {
+        self.open_with_enabled(pos, has_selection && editable, has_selection, editable);
+    }
+
+    /// [`open`](Self::open) with each clipboard item's enablement given
+    /// directly, for a widget whose Copy and Cut work without a selection (a
+    /// `TextArea` that copies and cuts the caret's line). Select All is always
+    /// enabled.
+    pub(crate) fn open_with_enabled(&mut self, pos: Point, cut: bool, copy: bool, paste: bool) {
+        let (can_cut, can_copy, can_paste) = (cut, copy, paste);
         let mut cut = MenuItem::action("Cut", TextMenuAction::Cut.id())
             .icon('\u{F0C4}') // FA scissors
             .shortcut("Ctrl+X");
-        if !(has_selection && editable) {
+        if !can_cut {
             cut = cut.disabled();
         }
         let mut copy = MenuItem::action("Copy", TextMenuAction::Copy.id())
             .icon('\u{F0C5}') // FA copy
             .shortcut("Ctrl+C");
-        if !has_selection {
+        if !can_copy {
             copy = copy.disabled();
         }
         let mut paste = MenuItem::action("Paste", TextMenuAction::Paste.id())
             .icon('\u{F0EA}') // FA paste
             .shortcut("Ctrl+V");
-        if !editable {
+        if !can_paste {
             paste = paste.disabled();
         }
         let select_all =

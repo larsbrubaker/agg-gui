@@ -359,7 +359,9 @@ impl App {
             return;
         }
         // The app's own last copy keeps its rich flavour (a RichTextEdit's
-        // styled fragment); anything else replaces the page's clipboard.
+        // styled fragment) and its line-copy mark (`clipboard::is_line_copy`,
+        // a line copied with nothing selected pastes as a whole line);
+        // anything else replaces the page's clipboard.
         if crate::clipboard::get_text().as_deref() != Some(text.as_str()) {
             #[cfg(target_arch = "wasm32")]
             crate::wasm_clipboard::set_paste(&text, None);

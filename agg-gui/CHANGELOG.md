@@ -39,6 +39,32 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   all of one animated GIF's frames may take together. Its frames stay in memory while it plays,
   so it is smaller than the single-picture budget.
 
+- `TextArea::with_line_clipboard_when_empty(bool)` and `line_clipboard_when_empty()`: VS Code's
+  empty-selection clipboard. With nothing selected, Copy (Ctrl+C / Cmd+C or the right-click menu,
+  which then enables Copy, and Cut while editable, without a selection) copies the caret's logical
+  line with its `"\n"` or `"\r\n"` ending (the last line gets a `"\n"` added); Cut copies it and
+  removes the line as one undo step (the last line takes the line ending before it, so no empty
+  line is left; the caret lands on the line taking its place at the same column, clamped); and
+  Paste of a line copied or cut that way, while the clipboard still holds exactly that text,
+  inserts it as a whole line above the caret's line, the caret keeping its place in its own line.
+  A read-only area copies the line but refuses Cut and Paste. Off by default, so a `TextArea`
+  behaves as before unless it opts in.
+
+- `RichEditorState::line_clipboard_when_empty` (a public field, `false` by default): the same for
+  the rich Markdown editor (`RichMarkdownEditor` / `RichMarkdownEditWidget`), where the unit is the
+  caret's block (paragraph, heading, list item, quote paragraph, table or Raw block) and, in a code
+  block, the caret's code line. A block copy keeps its kind and styles (plain text plus styled
+  HTML, as a selection copy of the whole block would); Cut removes the block; Paste puts it in as a
+  block of its own above the caret's block. `paste_insert::insert_blocks_before` (crate-internal)
+  does that insertion.
+
+- `clipboard::set_line_text`, `clipboard::set_line_rich_text` and `clipboard::is_line_copy`: the
+  thread-local "last line copy" marker behind both. Every other clipboard write (`set_text`,
+  `set_rich_text`, `set_image_rgba`) forgets it, `simulate()` starts without one, and
+  `is_line_copy` also compares the text (line endings aside), so a copy made in another program, or
+  pasted back through the browser's `paste` event or a Paste button's asynchronous read, counts as
+  the line copy only while it is the same text.
+
 ### Fixed
 
 - A GIF could decode into far more memory than its file size: the `image` crate's GIF decoder

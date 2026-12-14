@@ -114,8 +114,10 @@ impl TextArea {
         crate::animation::request_draw();
     }
 
-    /// C# `CopySelection`: put the selected text on the clipboard. Nothing is
-    /// copied when nothing is selected.
+    /// C# `CopySelection`: put the selected text on the clipboard. When
+    /// nothing is selected it copies the caret's line if the area was built
+    /// [`with_line_clipboard_when_empty`](Self::with_line_clipboard_when_empty), and
+    /// nothing otherwise (C#'s behaviour, the default).
     pub fn copy_selection(&mut self) {
         self.clipboard_copy();
     }

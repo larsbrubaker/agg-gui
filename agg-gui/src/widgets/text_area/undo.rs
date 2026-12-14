@@ -138,6 +138,17 @@ impl TextArea {
         history.undo.break_group_if_caret_moved(&st);
     }
 
+    /// [`begin_undoable_edit`](Self::begin_undoable_edit), then make the
+    /// caret and selection as they are now the ones undoing the next step
+    /// puts back, for an edit away from the caret (the line clipboard's cut
+    /// and line paste, `line_clipboard.rs`) where the caret the last step left
+    /// would be the wrong place to return to.
+    pub(super) fn begin_undoable_edit_at_caret(&mut self) {
+        self.begin_undoable_edit();
+        let st = self.edit.borrow();
+        self.history.inner_mut().undo.take_caret(&st);
+    }
+
     /// Make the edit just applied one undo step of its own (C#'s
     /// `RecordEdit`). An edit that left the text as it was (a backspace at
     /// the start) adds no step. The history finds what changed by comparing

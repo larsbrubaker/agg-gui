@@ -84,7 +84,8 @@
 //!   `RichEditorKeyboard.Apply`); `editor_keyboard` its keys
 //!   (`RichEditorKeyboard.cs`), [`editor_mouse`] its mouse
 //!   (`RichEditorMouse.cs`) and `editor_clipboard` cut, copy and paste
-//!   (`RichEditorClipboard.cs`).
+//!   (`RichEditorClipboard.cs`), with `editor_line_clipboard` the Rust-only
+//!   whole-block copy, cut and paste with nothing selected.
 //! * [`edit_widget`] — [`RichMarkdownEditWidget`], the editor as an agg-gui
 //!   widget over the state (`RichMarkdownEditWidget.cs`); `edit_widget_events`
 //!   its events, scroll bar, auto-scroll and painting, [`raw_hosts`] the Raw
@@ -126,6 +127,7 @@ pub mod edit_widget;
 mod edit_widget_events;
 mod editor_clipboard;
 mod editor_keyboard;
+mod editor_line_clipboard;
 pub mod editor_mouse;
 pub mod editor_state;
 mod escaping;
