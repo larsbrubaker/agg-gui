@@ -249,3 +249,32 @@ fn disabled_color_draws_outlined_bar_and_flat_knob() {
     let edge = px(&fb, 17.0, 18.5);
     assert!(edge[0] > 40, "{edge:?}");
 }
+
+#[test]
+fn live_rate_paces_the_slide_and_settles_the_press_ring() {
+    let _time = crate::clock::scoped_virtual(None);
+    let fps = Rc::new(Cell::new(30));
+    let rate = fps.clone();
+    let mut sw = ToggleSwitch::new(false).with_animation_fps(move || rate.get());
+    render(&mut sw);
+    sw.props.on = true;
+    sw.on_event(&Event::MouseDown {
+        pos: Point::new(10., 10.),
+        button: crate::MouseButton::Left,
+        modifiers: crate::Modifiers::default(),
+    });
+    render(&mut sw);
+    crate::clock::advance(std::time::Duration::from_millis(16));
+    render(&mut sw);
+    assert_eq!(sw.anim.value(), 0.);
+    assert_eq!(sw.press_anim.value(), 0.);
+    crate::clock::advance(std::time::Duration::from_millis(18));
+    render(&mut sw);
+    assert!(sw.anim.value() > 0. && sw.anim.value() < 1.);
+    assert!(sw.press_anim.value() > 0. && sw.press_anim.value() < 1.);
+    fps.set(0);
+    render(&mut sw);
+    assert_eq!(sw.anim.value(), 1.);
+    assert_eq!(sw.press_anim.value(), 1.);
+    assert!(!sw.needs_draw());
+}

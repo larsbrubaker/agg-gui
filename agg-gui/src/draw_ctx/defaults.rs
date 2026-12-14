@@ -318,3 +318,56 @@ pub fn snap_to_pixel<C: crate::draw_ctx::DrawCtx + ?Sized>(ctx: &mut C) {
         ctx.translate(dx, dy);
     }
 }
+
+/// Compound-path implementation for the circle batch in [`crate::DrawCtx`].
+pub fn fill_disjoint_circles<C: crate::DrawCtx + ?Sized>(
+    ctx: &mut C,
+    centers: &[(f64, f64)],
+    radius: f64,
+) {
+    ctx.begin_path();
+    if centers.is_empty() || !radius.is_finite() || radius <= 0. {
+        return;
+    }
+    for &(x, y) in centers {
+        ctx.circle(x, y, radius);
+    }
+    ctx.fill();
+    ctx.begin_path();
+}
+
+#[cfg(test)]
+mod circle_batch_tests {
+    use crate::{Color, DrawCtx, Framebuffer, GfxCtx};
+
+    #[test]
+    fn dot_matrix_has_the_same_coverage_as_a_compound_path() {
+        let render = |batch: bool| {
+            let mut fb = Framebuffer::new(128, 48);
+            let mut ctx = GfxCtx::new(&mut fb);
+            ctx.scale(2., 2.);
+            let points: Vec<_> = (0..30)
+                .flat_map(|i| (0..7).map(move |j| (3. + 1.85 * i as f64, 4. + 1.85 * j as f64)))
+                .collect();
+            ctx.set_fill_color(Color::white());
+            ctx.begin_path();
+            ctx.rect(0., 0., 64., 24.);
+            if batch {
+                ctx.fill_disjoint_circles(&points, 0.76);
+                // The batch must not leave a path for a later fill.
+                ctx.set_fill_color(Color::black());
+                ctx.fill();
+            } else {
+                ctx.begin_path();
+                for (x, y) in points {
+                    ctx.circle(x, y, 0.76);
+                }
+                ctx.fill();
+            }
+            fb.pixels_flipped()
+        };
+        let expected = render(false);
+        assert!(expected.chunks_exact(4).filter(|p| p[3] > 100).count() > 300);
+        assert!(render(true) == expected);
+    }
+}

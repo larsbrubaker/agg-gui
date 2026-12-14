@@ -63,6 +63,41 @@ impl WgpuGfxCtx {
         }
     }
 
+    /// A translated triangle has the same boundary flags and AA coordinates.
+    /// Tessellate the first circle in screen space as in the normal fill path.
+    pub(crate) fn fill_circle_batch(&mut self, centers: &[(f64, f64)], radius: f64) {
+        let transform = *self.ctm();
+        let (cx, cy) = centers[0];
+        let mut circle = PathStorage::new();
+        agg_gui::draw_ctx::defaults::append_circle(&mut circle, cx, cy, radius);
+        let mut path = ConvTransform::new(&mut circle, transform);
+        let Some((template, indices)) = tessellate_path_aa_texture(&mut path, self.fill_rule)
+        else {
+            return;
+        };
+        // Bound temporary geometry and keep indices within the command's u32 range.
+        let batch_size = (65536 / template.len().max(1)).max(1);
+        for batch in centers.chunks(batch_size) {
+            let mut vertices = Vec::with_capacity(template.len() * batch.len());
+            let mut triangles = Vec::with_capacity(indices.len() * batch.len());
+            for &(mut x, mut y) in batch {
+                x -= cx;
+                y -= cy;
+                transform.transform_2x2(&mut x, &mut y);
+                let base = vertices.len() as u32;
+                vertices.extend(template.iter().map(|v| agg_gui::gl_renderer::AaTexVertex {
+                    pos: [
+                        (x + f64::from(v.pos[0])) as f32,
+                        (y + f64::from(v.pos[1])) as f32,
+                    ],
+                    uv: v.uv,
+                }));
+                triangles.extend(indices.iter().map(|i| base + i));
+            }
+            self.push_aa_texture(vertices, triangles, self.fill_color);
+        }
+    }
+
     /// Push a solid texture-AA shape under the current blend mode (gradients
     /// keep source-over, as in the software renderer — see `comp_op.rs`).
     fn push_aa_texture(
@@ -258,4 +293,52 @@ fn configure_dashes<VS: agg_rust::basics::VertexSource>(
         dash.add_dash(last, last);
     }
     dash.dash_start(dash_offset);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod circle_tests {
+    use super::*;
+    use agg_gui::DrawCtx;
+    #[test]
+    fn disjoint_circles_match_a_single_path_under_scale_clip_and_opacity() {
+        let gpu = match HeadlessGpu::shared() {
+            Ok(gpu) => gpu,
+            Err(error) => {
+                eprintln!("No GPU for circle readback: {error}");
+                return;
+            }
+        };
+        let mut frame = HeadlessFrame::new(gpu, 128, 96);
+        let mut render = |batch: bool| {
+            frame
+                .try_render(Color::transparent(), |ctx| {
+                    ctx.translate(8., 11.);
+                    ctx.scale(2., 1.5);
+                    ctx.clip_rect(6., 0., 42., 50.);
+                    ctx.set_global_alpha(0.75);
+                    ctx.set_fill_color(Color::rgba(0.2, 0.8, 1., 0.8));
+                    let centers = [(6., 8.), (26., 24.), (44., 38.)];
+                    if batch {
+                        ctx.fill_disjoint_circles(&centers, 5.);
+                    } else {
+                        ctx.begin_path();
+                        for (x, y) in centers {
+                            ctx.circle(x, y, 5.);
+                        }
+                        ctx.fill();
+                    }
+                })
+                .unwrap();
+            frame.read_rgba().unwrap()
+        };
+        let expected = render(false);
+        let actual = render(true);
+        assert!(expected.chunks_exact(4).filter(|p| p[3] > 120).count() > 250);
+        let changed = actual
+            .iter()
+            .zip(&expected)
+            .filter(|(a, b)| a.abs_diff(**b) > 3)
+            .count();
+        assert!(changed < 12, "{changed} channels differ");
+    }
 }

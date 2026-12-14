@@ -125,6 +125,9 @@ pub struct Window {
     visible: bool,
     visible_cell: Option<Rc<Cell<bool>>>,
     visibility_anim: crate::animation::Tween,
+    visibility_fps: Option<Box<dyn Fn() -> u32>>,
+    // Shared by the retained and software paths during one paint traversal.
+    frame_visibility: Option<f64>,
     fade_out_active: Cell<bool>,
     backbuffer: BackbufferState,
     use_gl_backbuffer: bool,
@@ -341,6 +344,8 @@ impl Window {
             visible: true,
             visible_cell: None,
             visibility_anim: crate::animation::Tween::new(1.0, VISIBILITY_FADE_SECS),
+            visibility_fps: None,
+            frame_visibility: None,
             fade_out_active: Cell::new(false),
             backbuffer: BackbufferState::new(),
             use_gl_backbuffer: true,

@@ -10,6 +10,18 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `DrawCtx::fill_disjoint_circles` fills a batch of separate, equal-radius
+  circles. The default implementation uses a single compound path.
+
+- `ToggleSwitch::with_animation_fps` paces the slide and press ring at a live
+  frame rate. Returning zero applies changes immediately.
+
+- `WeightedWrapRow` balances fixed-height cells over multiple lines and
+  shares each line by weight as the available width changes.
+
+- `Window::with_visibility_fps` paces open and close fades on retained and
+  software renderers. Returning zero applies visibility changes immediately.
+
 - The path editor's input routing is shared: `EditorHost` (press, motion, release, draft input,
   commands) and `EditorCommand` let an app put its own document, undo and painting behind
   `SvgEditor::with_host`, while `SvgEditor::dispatch` keeps the keys and gestures the same in

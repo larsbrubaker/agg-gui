@@ -8,6 +8,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- Solid `DrawCtx::fill_disjoint_circles` batches reuse one antialiased mesh
+  for all centers. Gradient fills use the compound path.
+
 ## [0.11.0] - 2026-12-12
 
 ### Added

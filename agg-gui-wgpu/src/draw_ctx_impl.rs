@@ -207,6 +207,17 @@ impl DrawCtx for WgpuGfxCtx {
         agg_gui::draw_ctx::defaults::append_circle(&mut self.path, cx, cy, r);
     }
 
+    fn fill_disjoint_circles(&mut self, centers: &[(f64, f64)], radius: f64) {
+        if self.fill_linear_gradient.is_some() || self.fill_radial_gradient.is_some() {
+            agg_gui::draw_ctx::defaults::fill_disjoint_circles(self, centers, radius);
+        } else {
+            self.begin_path();
+            if !centers.is_empty() && radius.is_finite() && radius > 0. {
+                self.fill_circle_batch(centers, radius);
+            }
+        }
+    }
+
     fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         self.path.move_to(x, y);
         self.path.line_to(x + w, y);
