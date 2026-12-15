@@ -118,26 +118,35 @@ impl Widget for TableBody {
             let row_y_yup = total_h - y_td - h;
             let selected = selection_pred.as_ref().map(|p| p(i)).unwrap_or(false);
 
+            let fill = |ctx: &mut dyn DrawCtx, color: Color| {
+                ctx.set_fill_color(color);
+                ctx.begin_path();
+                if let Some(bands) = self.state.bands {
+                    ctx.rounded_rect(
+                        0.,
+                        row_y_yup,
+                        total_w,
+                        h,
+                        bands.radius.min(total_w.min(h) * 0.5),
+                    );
+                } else {
+                    ctx.rect(0., row_y_yup, total_w, h);
+                }
+                ctx.fill();
+            };
             if selected {
-                ctx.set_fill_color(v.selection_bg);
-                ctx.begin_path();
-                ctx.rect(0.0, row_y_yup, total_w, h);
-                ctx.fill();
+                fill(ctx, v.selection_bg);
+            } else if let Some(bands) = self.state.bands {
+                fill(ctx, bands.fills[i % 2]);
             } else if striped && i % 2 == 0 {
-                ctx.set_fill_color(Color::rgba(0.5, 0.5, 0.5, 0.07));
-                ctx.begin_path();
-                ctx.rect(0.0, row_y_yup, total_w, h);
-                ctx.fill();
+                fill(ctx, Color::rgba(0.5, 0.5, 0.5, 0.07));
             }
             // Hover highlight — drawn ON TOP of striping so the user sees
             // the affordance even on a striped row, but UNDER selection
             // so the selection colour wins when both apply (it would be
             // visually noisy to mix a hover tint into a selected row).
             if !selected && hovered_row == Some(i) {
-                ctx.set_fill_color(Color::rgba(v.accent.r, v.accent.g, v.accent.b, 0.10));
-                ctx.begin_path();
-                ctx.rect(0.0, row_y_yup, total_w, h);
-                ctx.fill();
+                fill(ctx, Color::rgba(v.accent.r, v.accent.g, v.accent.b, 0.10));
             }
 
             if let Some(pred) = overline_pred.as_ref() {
@@ -173,6 +182,9 @@ impl Widget for TableBody {
             y_td += h;
         }
 
+        if self.state.bands.is_some() {
+            return;
+        }
         // Vertical column dividers spanning the visible band.
         ctx.set_stroke_color(Color::rgba(
             v.separator.r,

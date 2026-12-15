@@ -16,6 +16,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `TableBuilder::row_bands` paints alternating rounded rows and can
+  extend that pattern through unused space without adding interactive rows.
+
 - `TextSuggestion::with_caret_offset(usize)` leaves the caret inside the accepted text instead
   of after it: a byte offset into `insert_text`, as a snippet's `$0` puts it. `TextArea` and
   `TextField` both honour it. They move it back to a character boundary, carry it through what
