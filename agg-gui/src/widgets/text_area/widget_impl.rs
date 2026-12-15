@@ -1,7 +1,8 @@
 //! The `Widget` impl for [`TextArea`]: focus and input-method hooks, layout
 //! and the cached paint, the overlay pass (frame in band mode, scroll bar,
 //! caret), and the app-level overlays (context menu, touch selection
-//! handles and toolbar). Event handling is `event_impl.rs`.
+//! handles and toolbar, the suggestion list of `suggestions.rs`). Event
+//! handling is `event_impl.rs`.
 
 use super::*;
 
@@ -682,24 +683,38 @@ impl Widget for TextArea {
         self.context_menu.is_open()
     }
 
-    /// The open right-click menu's rows ("Cut Menu Item", ...) for GUI
-    /// automation.
+    /// The open right-click menu's rows ("Cut Menu Item", ...) and the open
+    /// suggestion list ("Text Suggestions") with its rows in view ("[apple]
+    /// Suggestion", `text_suggestion/names.rs`) for GUI automation.
     fn find_named_targets(&self, name: &str, out: &mut Vec<crate::NamedTarget>) {
         self.context_menu.named_row_targets(name, out);
+        if let Some(ctrl) = self.text_suggestions() {
+            ctrl.named_targets(name, out);
+        }
     }
 
-    /// The context menu and the touch selection's handles and toolbar paint
-    /// at app level so they can overflow the editor bounds.
+    /// The suggestion list, the context menu and the touch selection's
+    /// handles and toolbar paint at app level so they can overflow the
+    /// editor bounds.
     fn paint_global_overlay(&mut self, ctx: &mut dyn DrawCtx) {
+        self.suggest_paint(ctx);
         crate::widgets::touch_selection::paint(self, ctx);
         let font =
             crate::font_settings::current_system_font().unwrap_or_else(|| Arc::clone(&self.font));
         self.context_menu.paint(ctx, font, self.font_size);
     }
 
-    /// Presses on the touch handles and toolbar, which reach outside the
-    /// editor, come to it.
+    /// Presses on the suggestion list and on the touch handles and toolbar,
+    /// which reach outside the editor, come to it.
     fn hit_test_global_overlay(&self, local_pos: Point) -> bool {
-        crate::widgets::touch_selection::hit_test(self, local_pos)
+        self.text_suggestions()
+            .is_some_and(|c| c.contains(local_pos))
+            || crate::widgets::touch_selection::hit_test(self, local_pos)
+    }
+
+    /// The suggestion list is drawn unclipped over the window, so a scroll
+    /// that may carry the area out of view closes it (`suggestions.rs`).
+    fn on_ancestor_scrolled(&mut self) {
+        self.suggest_close();
     }
 }

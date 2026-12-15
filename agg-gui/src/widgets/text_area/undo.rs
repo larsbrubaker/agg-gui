@@ -263,8 +263,10 @@ impl TextArea {
     /// `SetTextAsUndoBaseline`): loading a document is not an undo step.
     /// Line ends are normalised to `'\n'`, the caret following its
     /// character. Fires [`on_change`](Self::on_change) as C#'s
-    /// `OnTextChanged` does.
+    /// `OnTextChanged` does. Closes an open suggestion list: its span was
+    /// the old text's.
     pub fn set_text_as_undo_baseline(&mut self, text: &str, char_index: usize) {
+        self.suggest_close();
         let (text, index) = normalize_with_capacity(text, char_index, buffer_capacity(text.len()));
         {
             let mut st = self.edit.borrow_mut();
@@ -283,12 +285,14 @@ impl TextArea {
     /// Replace the text programmatically (C#'s `Text` setter): line ends are
     /// normalised, and new text puts the caret at its start with nothing
     /// selected. It is not an undo step, but the next edit's undo returns to
-    /// it. Setting the text the area already holds changes nothing.
+    /// it. Setting the text the area already holds changes nothing; new text
+    /// closes an open suggestion list, whose span was the old text's.
     pub fn set_text(&mut self, text: &str) {
         let (text, _) = normalize_with_capacity(text, 0, buffer_capacity(text.len()));
         if self.edit.borrow().text == text {
             return;
         }
+        self.suggest_close();
         {
             let mut st = self.edit.borrow_mut();
             st.text = text;

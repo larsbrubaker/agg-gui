@@ -5,21 +5,15 @@
 //! click and wheel. Ports the event wiring of agg-sharp
 //! `TextSuggestionController.cs` and the input half of
 //! `TextSuggestionPopup.cs`; the controller's state is
-//! [`crate::widgets::text_suggestion`].
+//! [`crate::widgets::text_suggestion`], and the key map, shared with
+//! `TextArea`, is `text_suggestion/keys.rs`.
 
 use super::*;
 use crate::geometry::Point;
-use crate::widgets::text_suggestion::TextSuggestionController;
-
-/// A controller attached to a field: closing its list when the field is
-/// dropped, so `is_open()` / `popup_bounds()` never report a list nobody shows.
-pub(super) struct AttachedSuggestions(pub(super) TextSuggestionController);
-
-impl Drop for AttachedSuggestions {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
+pub(super) use crate::widgets::text_suggestion::AttachedSuggestions;
+use crate::widgets::text_suggestion::{
+    caret_in_insert, QueryKey, SuggestKey, TextSuggestionController,
+};
 
 impl TextField {
     /// Offer `controller`'s suggestions below the caret while this field is
@@ -53,10 +47,29 @@ impl TextField {
     /// also applies (C# has no per-field filter on this path; agg-gui's filter
     /// promises that every insertion, typed or pasted, is filtered).
     pub fn replace_range(&mut self, start: usize, len: usize, insert: &str) {
+        self.replace_range_with_caret(start, len, insert, None);
+    }
+
+    /// [`replace_range`](Self::replace_range), leaving the caret
+    /// `caret_offset` bytes into `insert` as given (carried through the
+    /// line-end normalisation and the char filter, kept inside the inserted
+    /// text) instead of after it; `None` is after it. An accepted suggestion
+    /// with a [`caret_offset`](crate::widgets::TextSuggestion::caret_offset)
+    /// replaces through here.
+    fn replace_range_with_caret(
+        &mut self,
+        start: usize,
+        len: usize,
+        raw: &str,
+        caret_offset: Option<usize>,
+    ) {
         if self.read_only {
             return;
         }
-        let insert = self.apply_char_filter(&insert.replace("\r\n", "\n").replace('\r', "\n"));
+        let prepare =
+            |s: &str| self.apply_char_filter(&s.replace("\r\n", "\n").replace('\r', "\n"));
+        let insert = prepare(raw);
+        let caret = caret_in_insert(raw, caret_offset, prepare, insert.len());
         if !self.text_filter_accepts_range(start, len, &insert) {
             return;
         }
@@ -76,7 +89,7 @@ impl TextField {
             if changed {
                 st.text.replace_range(lo..hi, &insert);
             }
-            st.cursor = lo + insert.len();
+            st.cursor = lo + caret;
             st.anchor = st.cursor;
             changed
         };
@@ -134,7 +147,10 @@ impl TextField {
             let st = self.edit.borrow();
             (st.text.clone(), st.cursor)
         };
-        if ctrl.requery(&text, caret, (self.active_font(), self.font_size)) {
+        // A field's text is one line and keeps no content version: the key
+        // is the text itself.
+        let key = QueryKey::Text(text.clone(), caret);
+        if ctrl.requery(&text, caret, key, (self.active_font(), self.font_size)) {
             self.suggest_place();
         }
         crate::animation::request_draw();
@@ -153,19 +169,20 @@ impl TextField {
         let Some(ctrl) = self.suggest_ctrl() else {
             return;
         };
-        let (start, len, insert) = {
+        let (start, len, insert, caret_offset) = {
             let st = ctrl.state.borrow();
             match st.suggestions.suggestions.get(index) {
                 Some(s) if st.is_open => (
                     st.suggestions.replace_start,
                     st.suggestions.replace_length,
                     s.insert_text.clone(),
+                    s.caret_offset,
                 ),
                 _ => return,
             }
         };
         ctrl.state.borrow_mut().accepting = true;
-        self.replace_range(start, len, &insert);
+        self.replace_range_with_caret(start, len, &insert, caret_offset);
         ctrl.state.borrow_mut().accepting = false;
         ctrl.close();
         self.suggest_requery();
@@ -188,44 +205,21 @@ impl TextField {
         let Some(ctrl) = self.suggest_ctrl() else {
             return false;
         };
-        if *key == Key::Char(' ') && mods.ctrl && !mods.alt && !mods.shift {
-            if !self.read_only {
+        let action = ctrl.preview_key(key, mods, false);
+        match action {
+            SuggestKey::Query if !self.read_only => {
                 // Forget the last query so an open list is asked again too.
                 ctrl.forget_last_query();
                 self.suggest_requery();
             }
             // Never a typed space, whatever the provider answered.
-            return true;
+            SuggestKey::Query => {}
+            SuggestKey::Accept(index) => self.suggest_accept(index),
+            // The footer comes and goes with the highlighted row's description.
+            SuggestKey::Moved => self.suggest_place(),
+            SuggestKey::Closed | SuggestKey::Pass | SuggestKey::ClosedPass => {}
         }
-        if !ctrl.is_open() || mods.ctrl || mods.alt || mods.meta {
-            return false;
-        }
-        let page = ctrl.visible_row_count().saturating_sub(1).max(1) as i64;
-        match key {
-            Key::ArrowDown if !mods.shift => ctrl.move_highlight(1, true),
-            Key::ArrowUp if !mods.shift => ctrl.move_highlight(-1, true),
-            Key::PageDown if !mods.shift => ctrl.move_highlight(page, false),
-            Key::PageUp if !mods.shift => ctrl.move_highlight(-page, false),
-            Key::Enter | Key::Tab if !mods.shift => {
-                let index = ctrl.highlight_index();
-                self.suggest_accept(index);
-                return true;
-            }
-            Key::Tab => {
-                // Shift+Tab keeps doing what it does in the field (focus the
-                // previous control); the list must not be left hanging.
-                ctrl.close();
-                return false;
-            }
-            Key::Escape => {
-                ctrl.close();
-                return true;
-            }
-            _ => return false,
-        }
-        // The footer comes and goes with the highlighted row's description.
-        self.suggest_place();
-        true
+        action.is_taken()
     }
 
     /// Paint the open list (from `paint_global_overlay`), recording where the

@@ -600,6 +600,22 @@ fn shift_enter_does_not_accept() {
     assert_eq!(h.text(), "a");
 }
 
+/// Not in the C# tests: with `with_accept_on_enter(false)` Enter closes the
+/// list and reaches the field, which submits; Tab still accepts.
+#[test]
+fn enter_without_accept_on_enter_closes_and_submits() {
+    let mut h = Harness::build_with(Mount::Plain, true, |c| c.with_accept_on_enter(false));
+    h.type_char('a');
+    h.key(Key::Enter, none());
+
+    assert!(!h.controller.is_open());
+    assert_eq!(h.text(), "a");
+    assert_eq!(h.enter_pressed.get(), 1, "the field submitted");
+    h.type_char('p');
+    h.key(Key::Tab, none());
+    assert_eq!(h.text(), "apple");
+}
+
 /// Shift+Tab closes the list and still does what Shift+Tab does.
 #[test]
 fn shift_tab_closes_and_is_not_consumed() {
@@ -671,7 +687,8 @@ fn dropping_an_open_controller_releases_the_open_count() {
     let ctrl = TextSuggestionController::new(|_: &str, c: usize| {
         TextSuggestionList::new(c, 0, vec![TextSuggestion::new("x")])
     });
-    assert!(ctrl.requery("", 0, (font(), FONT_SIZE)));
+    let key = super::QueryKey::Text(String::new(), 0);
+    assert!(ctrl.requery("", 0, key, (font(), FONT_SIZE)));
     assert!(super::any_list_open());
     drop(ctrl);
     assert!(!super::any_list_open());

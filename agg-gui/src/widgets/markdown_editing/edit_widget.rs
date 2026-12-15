@@ -8,7 +8,8 @@
 //! caret blink, the vertical scroll bar (which keeps the presses over it, C#'s
 //! `OverText`), the 50 ms auto-scroll timer, painting, the Raw blocks' hosts
 //! as children (`raw_hosts`), the image cache (`image_cache`) and the theme.
-//! Its events and painting are in `edit_widget_events`.
+//! Its events and painting are in `edit_widget_events`; its optional caret
+//! suggestion list is `editor_suggestions`.
 //!
 //! Differences from C#:
 //! - agg-gui has no `ThemeConfig`: the host gives the fonts and a
@@ -76,6 +77,11 @@ pub struct RichMarkdownEditWidget {
     /// The widget's id on agg-gui's focus channel: a focus request asks the
     /// `App` to focus it at its next layout (C#'s `Focus()`).
     pub(super) focus_id: crate::focus::FocusId,
+    /// The caret suggestion list, when attached (`editor_suggestions`).
+    pub(super) suggestions: Option<crate::widgets::text_suggestion::AttachedSuggestions>,
+    /// An input-method composition is in progress (between a non-empty
+    /// `ImePreedit` and its commit): no suggestion list then.
+    pub(super) composing: bool,
 }
 
 impl RichMarkdownEditWidget {
@@ -125,6 +131,8 @@ impl RichMarkdownEditWidget {
             auto_scroll_due: None,
             focus_wanted,
             focus_id,
+            suggestions: None,
+            composing: false,
         }
     }
 
@@ -147,8 +155,9 @@ impl RichMarkdownEditWidget {
     }
 
     /// Parses and shows `markdown` with the caret at its start, scrolled to
-    /// the top, with an empty history.
+    /// the top, with an empty history.  Closes an open suggestion list.
     pub fn set_markdown(&mut self, markdown: &str) -> Result<(), RichEditError> {
+        self.suggest_close();
         let result = self.state.set_markdown(markdown);
         self.sync_raw_hosts();
         result
@@ -166,12 +175,14 @@ impl RichMarkdownEditWidget {
     }
 
     /// Shows `document` (C#'s `Document` setter and `SetDocument`, an undo or
-    /// redo result) with `selection` clamped into it.
+    /// redo result) with `selection` clamped into it.  Closes an open
+    /// suggestion list.
     pub fn set_document(
         &mut self,
         document: RichDocument,
         selection: RichSelection,
     ) -> Result<(), RichEditError> {
+        self.suggest_close();
         let result = self.state.set_document(document, selection);
         self.sync_raw_hosts();
         result

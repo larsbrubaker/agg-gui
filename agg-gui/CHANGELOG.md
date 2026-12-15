@@ -8,7 +8,53 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Breaking
+
+- `TextSuggestion` has a new public field, `caret_offset: Option<usize>`. Code that builds one
+  with a struct literal must add `caret_offset: None` (or build it with `TextSuggestion::new`
+  and the `with_*` builders, which set it).
+
 ### Added
+
+- `TextSuggestion::with_caret_offset(usize)` leaves the caret inside the accepted text instead
+  of after it: a byte offset into `insert_text`, as a snippet's `$0` puts it. `TextArea` and
+  `TextField` both honour it. They move it back to a character boundary, carry it through what
+  they do to the insert (line ends become `'\n'`, a field's char filter), and keep it inside the
+  inserted text. The accept stays one undo step, and redo puts the caret back at the offset.
+
+- `TextArea::with_text_suggestions(TextSuggestionController)` and `TextArea::text_suggestions`
+  give the multi-line editor the caret suggestion list `TextField` has, for completions or
+  snippets. A typed character asks the provider. While the list is open, any other edit asks
+  again. Ctrl+Space asks on demand. Tab accepts the highlighted row. The accept replaces the
+  typed word with the row's `insert_text`, which may span lines, as one undo step. Escape closes
+  the list. Up and Down move the highlight, or close the list and move the caret when it has a
+  single row. Moving the caret, clicking, scrolling, losing focus, an input-method composition
+  and turning read-only all close it. It never opens over a selection or in a read-only area.
+  Text input (a soft keyboard's characters, an input-method commit) asks the provider as a
+  typed character does. `set_text` and `set_text_as_undo_baseline` close the list, and a list
+  whose text or caret changed through the shared `TextEditState` since it was asked closes
+  instead of accepting, so Tab then indents. The provider reads the area's buffer in place,
+  borrowed for the call: a keystroke costs the same with a controller attached as without, at
+  any document size. A provider must not write the area's `TextEditState` while it runs.
+- `TextSuggestionController::with_accept_on_enter(false)` makes Enter close the list and reach
+  the editor (a new line in a `TextArea`, the submit in a `TextField`), leaving accepting to Tab.
+  The default (`true`) keeps Enter accepting. `accepts_on_enter` reads the setting.
+- `RichMarkdownEditor::with_text_suggestions(TextSuggestionController)` and
+  `RichMarkdownEditWidget::with_text_suggestions` / `set_text_suggestions` /
+  `text_suggestions` give the rich Markdown editor the same caret suggestion list, with the
+  same keys: the list takes Tab before list indent, table cell moves and code indent. The
+  provider gets the plain text of the caret's block (a table cell's text; a code block's caret
+  line), no markdown punctuation, a hard break as `'\n'` and any other inline atom as
+  `SUGGESTION_ATOM_CHAR` (U+FFFC), with byte offsets into that text. An accept replaces the
+  typed word as one undo step, through the edit pipeline. The insert keeps the word's style, is
+  literal text, and dirties only the caret's block, so every other block keeps its source
+  bytes. An insert of several lines goes in as Paste puts plain lines in. In a code block it is
+  literal. The rich editor has no read-only mode, so a host showing a document it must not
+  change attaches no controller. Text input opens the list as typing does; `set_markdown` and
+  `set_document` close it, and a list whose document or caret changed through the editor's
+  state since it was asked closes instead of accepting.
+- `RichEditorState::document_changes` counts the document's changes (each raise of the
+  document-changed handlers).
 
 - `DrawCtx::fill_disjoint_circles` fills a batch of separate, equal-radius
   circles. The default implementation uses a single compound path.

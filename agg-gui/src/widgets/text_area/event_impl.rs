@@ -3,7 +3,10 @@
 //! on to `ime.rs`). The body of `Widget::on_event`, which `widget_impl.rs`
 //! delegates here; split out of it to keep both under the 800-line cap.
 //! A finger's presses go through touch selection first
-//! (`touch_select.rs`, [`crate::widgets::touch_selection`]).
+//! (`touch_select.rs`, [`crate::widgets::touch_selection`]); an attached
+//! suggestion list (`suggestions.rs`) takes its presses and keys next, before
+//! the area's own handling and its key intercept, and hears what each event
+//! did afterwards.
 
 use super::*;
 
@@ -28,8 +31,24 @@ impl TextArea {
         if let Some(result) = crate::widgets::touch_selection::route(self, event) {
             return result;
         }
+        if self.suggestions.is_none() {
+            let result = self.handle_input(event);
+            crate::widgets::touch_selection::after_event(self, event);
+            return result;
+        }
+        // The suggestion list's presses and keys come before the area's.
+        if let Some(result) = self.suggest_pointer(event) {
+            return result;
+        }
+        if let Event::KeyDown { key, modifiers } = event {
+            if let Some(result) = self.suggest_preview_key(key, *modifiers) {
+                return result;
+            }
+        }
+        let epoch_before = self.edit.borrow().epoch;
         let result = self.handle_input(event);
         crate::widgets::touch_selection::after_event(self, event);
+        self.suggest_after_event(event, result, epoch_before);
         result
     }
 

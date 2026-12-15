@@ -26,7 +26,7 @@ use crate::clipboard;
 use crate::widgets::markdown::{to_styled_html, HtmlStyleTheme};
 
 use super::block::RichBlockKind;
-use super::document::RichDocument;
+use super::document::{DocPosition, RichDocument};
 use super::edit_error::RichEditError;
 use super::edit_history::RichEditKind;
 use super::edit_operations as ops;
@@ -34,6 +34,7 @@ use super::editor_state::RichEditorState;
 use super::inline::RichInline;
 use super::markdown_writer;
 use super::paste_operations::{parse_clipboard_text, slice, visible_text};
+use super::selection::RichSelection;
 use super::style_operations::typing_style;
 
 /// The last copy's fragment and the plain text it put on the clipboard, which
@@ -155,39 +156,56 @@ impl RichEditorState {
                     .blocks
                     .get(caret.block_index)
                     .map_or(RichBlockKind::Paragraph, |b| b.kind);
-                if kind == RichBlockKind::CodeBlock {
-                    let plain = fragment.as_ref().map_or_else(|| text.clone(), visible_text);
-                    return Ok((ops::insert_text(document, caret, &plain, None)?, true));
-                }
-
-                let parsed;
-                let pasted = match &fragment {
-                    Some(fragment) => fragment,
-                    None => {
-                        parsed = parse_clipboard_text(&text);
-                        if let Some(line) = plain_line(&parsed) {
-                            let style: Option<RichInline> =
-                                if pending.is_empty() || kind == RichBlockKind::Raw {
-                                    None
-                                } else {
-                                    typing_style(document, caret)
-                                        .map(|base| pending.apply_pending(&base))
-                                };
-                            return Ok((
-                                ops::insert_text(document, caret, &line, style.as_ref())?,
-                                true,
-                            ));
-                        }
-                        &parsed
-                    }
+                let style: Option<RichInline> = if pending.is_empty() || kind == RichBlockKind::Raw
+                {
+                    None
+                } else {
+                    typing_style(document, caret).map(|base| pending.apply_pending(&base))
                 };
                 Ok((
-                    super::paste_insert::insert_document(document, caret, pasted)?,
+                    insert_pasted(document, caret, &text, fragment.as_ref(), style.as_ref())?,
                     true,
                 ))
             },
         )
     }
+}
+
+/// Puts pasted `text` (line endings already `\n`) in at `caret`, as Paste
+/// does once the selection is gone: `fragment` (the editor's own copy) when
+/// given; in a code block only plain text; a single plain line as typing
+/// would, in `plain_style` (the caret's style when `None`); anything else read
+/// as markdown, a single line break staying a line break
+/// ([`parse_clipboard_text`]), and inserted as a fragment.  A multi-line
+/// suggestion goes in this way too (`suggestion_text`).
+pub(super) fn insert_pasted(
+    document: &mut RichDocument,
+    caret: DocPosition,
+    text: &str,
+    fragment: Option<&RichDocument>,
+    plain_style: Option<&RichInline>,
+) -> Result<RichSelection, RichEditError> {
+    let kind = document
+        .blocks
+        .get(caret.block_index)
+        .map_or(RichBlockKind::Paragraph, |b| b.kind);
+    if kind == RichBlockKind::CodeBlock {
+        let plain = fragment.map_or_else(|| text.to_string(), visible_text);
+        return ops::insert_text(document, caret, &plain, None);
+    }
+
+    let parsed;
+    let pasted = match fragment {
+        Some(fragment) => fragment,
+        None => {
+            parsed = parse_clipboard_text(text);
+            if let Some(line) = plain_line(&parsed) {
+                return ops::insert_text(document, caret, &line, plain_style);
+            }
+            &parsed
+        }
+    };
+    super::paste_insert::insert_document(document, caret, pasted)
 }
 
 /// Keeps `fragment` as the latest copy, identified by its clipboard `text`.
