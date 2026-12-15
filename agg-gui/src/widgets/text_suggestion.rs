@@ -1,11 +1,17 @@
-//! Caret suggestions for a [`TextField`](super::TextField): a list hanging
-//! below the word being typed, the way code editors complete it.
+//! Caret suggestions for a [`TextField`](super::TextField), a
+//! [`TextArea`](super::TextArea) or the rich Markdown editor
+//! ([`RichMarkdownEditWidget`](super::markdown_editing::RichMarkdownEditWidget)):
+//! a list hanging below the word being typed, the way code editors complete
+//! it (or offer snippets).
 //!
 //! Ports agg-sharp `Gui/TextWidgets/TextSuggestion.cs`,
 //! `TextSuggestionController.cs` and `TextSuggestionPopup.cs`. The data types
 //! ([`TextSuggestion`], [`TextSuggestionList`], [`TextSuggestionProvider`])
-//! and the controller's state live here; the field side (key preview, accept,
-//! hit testing) is `text_field/suggestions.rs`, the list's drawing is
+//! and the controller's state live here; the key map the editors share is
+//! `text_suggestion/keys.rs`; the editor sides (requery, accept, placement,
+//! hit testing) are `text_field/suggestions.rs`,
+//! `text_area/suggestions.rs` and `markdown_editing/editor_suggestions.rs`;
+//! the list's drawing is
 //! `text_suggestion/paint.rs`, and the names automation finds the list and
 //! its rows by are `text_suggestion/names.rs`.
 //!
@@ -14,7 +20,10 @@
 //! refilters the list. The keys that drive the highlight (Up, Down, PageUp,
 //! PageDown, Enter, Tab, Escape) are taken before the field can edit, submit,
 //! tab away or scroll for them. Shift+Enter and Shift+Tab are left to the
-//! field, Shift+Tab closing the list on its way past. Ctrl+Space (Ctrl on Mac
+//! field, Shift+Tab closing the list on its way past; so is Enter when the
+//! controller does not accept on it
+//! ([`TextSuggestionController::with_accept_on_enter`]), as in an editor
+//! where Enter must always start a new line. Ctrl+Space (Ctrl on Mac
 //! too, as in VS Code: Cmd+Space belongs to Spotlight) asks the provider at
 //! the caret on demand.
 //!
@@ -39,9 +48,14 @@ use crate::geometry::{Point, Rect, Size};
 use crate::text::{measure_advance, Font};
 use crate::widgets::popup::Popup;
 
+mod keys;
 mod names;
 mod paint;
 
+pub(crate) use keys::SuggestKey;
+
+#[cfg(test)]
+mod caret_offset_tests;
 #[cfg(test)]
 mod controller_tests;
 
@@ -56,6 +70,11 @@ pub struct TextSuggestion {
     pub detail: Option<String>,
     /// One line shown below the list while this row is highlighted.
     pub description: Option<String>,
+    /// Where the caret goes once this row is accepted: a UTF-8 byte offset
+    /// into `insert_text`. `None` (the default) puts it after the insert. A
+    /// snippet uses it to leave the caret inside what it inserted (between
+    /// the brackets of `[]`). See [`with_caret_offset`](Self::with_caret_offset).
+    pub caret_offset: Option<usize>,
 }
 
 impl TextSuggestion {
@@ -67,7 +86,18 @@ impl TextSuggestion {
             insert_text,
             detail: None,
             description: None,
+            caret_offset: None,
         }
+    }
+
+    /// Leave the caret `offset` bytes into `insert_text` when this row is
+    /// accepted, instead of after it. The editor moves it back to a character
+    /// boundary, carries it through what it does to the insert first (line
+    /// ends become `'\n'`, a `TextField`'s char filter drops characters) and
+    /// keeps it inside the inserted text. The accept stays one undo step.
+    pub fn with_caret_offset(mut self, offset: usize) -> Self {
+        self.caret_offset = Some(offset);
+        self
     }
 
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
@@ -128,6 +158,12 @@ impl TextSuggestionList {
 /// convert: slice `&text[..caret]` and measure spans with `str::len`, not
 /// with a character count. (`TextField::set_cursor_position` alone takes a
 /// character index, as C#'s `SetCursorPosition`.) The two agree for ASCII.
+///
+/// A [`TextArea`](super::TextArea) hands over its buffer itself, borrowed
+/// for the call (a copy of a large document per keystroke would cost more
+/// than the typing), so a provider reads `text` near the caret and must not
+/// write that area's shared [`TextEditState`](super::TextEditState) while it
+/// runs (reading it is fine).
 pub trait TextSuggestionProvider {
     /// What may be typed at byte offset `caret` of `text`; see the trait
     /// docs for the offset convention.
@@ -166,7 +202,8 @@ pub(crate) struct State {
     pub(crate) is_open: bool,
     pub(crate) suggestions: TextSuggestionList,
     pub(crate) highlight: usize,
-    last_query: Option<(String, usize)>,
+    /// What the list was last asked at ([`QueryKey`]); `None` while closed.
+    last_query: Option<QueryKey>,
     /// Set while an accept rewrites the field, so the edit it makes is not
     /// taken for the user's own.
     pub(crate) accepting: bool,
@@ -178,6 +215,9 @@ pub(crate) struct State {
     /// List colours; `None` follows the visuals (see `paint.rs`).
     pub(crate) background: Option<Color>,
     pub(crate) highlight_color: Option<Color>,
+    /// Enter accepts the highlighted row (the default); otherwise it closes
+    /// the list and reaches the editor (`keys.rs`).
+    accept_on_enter: bool,
     /// The field's local origin in root logical space and the viewport, from
     /// the field's last overlay paint; placement clamps against them.
     pub(crate) root_offset: Option<Point>,
@@ -187,9 +227,16 @@ pub(crate) struct State {
 }
 
 /// Shows a [`TextSuggestionProvider`]'s suggestions below the caret of a
-/// [`TextField`](super::TextField). A cheap clonable handle: attach it with
-/// [`TextField::with_text_suggestions`](super::TextField::with_text_suggestions)
-/// and keep a clone to read its state.
+/// [`TextField`](super::TextField), a [`TextArea`](super::TextArea) or a
+/// [`RichMarkdownEditWidget`](super::markdown_editing::RichMarkdownEditWidget)
+/// (the editing area of a
+/// [`RichMarkdownEditor`](super::markdown_editing::RichMarkdownEditor)). A
+/// cheap clonable handle: attach it with
+/// [`TextField::with_text_suggestions`](super::TextField::with_text_suggestions),
+/// [`TextArea::with_text_suggestions`](super::TextArea::with_text_suggestions)
+/// or
+/// [`RichMarkdownEditWidget::with_text_suggestions`](super::markdown_editing::RichMarkdownEditWidget::with_text_suggestions)
+/// (one editor per controller) and keep a clone to read its state.
 #[derive(Clone)]
 pub struct TextSuggestionController {
     pub(crate) state: Rc<RefCell<State>>,
@@ -210,6 +257,7 @@ impl TextSuggestionController {
                 font_override: None,
                 background: None,
                 highlight_color: None,
+                accept_on_enter: true,
                 root_offset: None,
                 viewport: None,
                 rect: Rect::default(),
@@ -237,6 +285,21 @@ impl TextSuggestionController {
     pub fn with_highlight_color(self, color: Color) -> Self {
         self.state.borrow_mut().highlight_color = Some(color);
         self
+    }
+
+    /// Whether Enter accepts the highlighted row (`true`, the default, as
+    /// Tab does) or closes the list and goes on to the editor (`false`): a
+    /// note editor, where Enter must always start a new line, leaves
+    /// accepting to Tab.
+    pub fn with_accept_on_enter(self, accept: bool) -> Self {
+        self.state.borrow_mut().accept_on_enter = accept;
+        self
+    }
+
+    /// Whether Enter accepts the highlighted row; see
+    /// [`with_accept_on_enter`](Self::with_accept_on_enter).
+    pub fn accepts_on_enter(&self) -> bool {
+        self.state.borrow().accept_on_enter
     }
 
     pub fn is_open(&self) -> bool {
@@ -290,22 +353,25 @@ impl TextSuggestionController {
     }
 
     /// Asks the provider about `text` at `caret` for a focused field, showing
-    /// the answer or closing when there is none. `true` when the list was
-    /// (re)filled, so the caller places it again.
-    pub(crate) fn requery(&self, text: &str, caret: usize, font: (Arc<Font>, f64)) -> bool {
+    /// the answer or closing when there is none. `key` says what text and
+    /// caret these are ([`QueryKey`]): an open list already asked at the
+    /// same key is kept as it is. `true` when the list shows, so the caller
+    /// places it again.
+    pub(crate) fn requery(
+        &self,
+        text: &str,
+        caret: usize,
+        key: QueryKey,
+        font: (Arc<Font>, f64),
+    ) -> bool {
         {
             let mut st = self.state.borrow_mut();
             // Typing moves the caret and changes the text, and both say so:
             // ask once per state, not per event.
-            if st.is_open
-                && st
-                    .last_query
-                    .as_ref()
-                    .is_some_and(|(t, c)| t == text && *c == caret)
-            {
+            if st.is_open && st.last_query.as_ref() == Some(&key) {
                 return true;
             }
-            st.last_query = Some((text.to_string(), caret));
+            st.last_query = Some(key);
         }
         // The provider is app code: run it with no state borrowed.
         let list = self.provider.borrow_mut().get_suggestions(text, caret);
@@ -329,6 +395,26 @@ impl TextSuggestionController {
     /// the text and caret are unchanged (Ctrl+Space).
     pub(crate) fn forget_last_query(&self) {
         self.state.borrow_mut().last_query = None;
+    }
+
+    /// Whether the list is open and was asked at `key`: its span still
+    /// describes the editor's text and caret. An editor checks before it
+    /// accepts a row or paints the list, and closes a list that is not,
+    /// rather than rewrite bytes that moved under it (text set by the app,
+    /// an edit through a shared buffer, a caret placed from outside).
+    pub(crate) fn is_current(&self, key: &QueryKey) -> bool {
+        let st = self.state.borrow();
+        st.is_open && st.last_query.as_ref() == Some(key)
+    }
+
+    /// Closes the list when it is open but not [current](Self::is_current)
+    /// at `key`. `true` when it closed it.
+    pub(crate) fn close_if_stale(&self, key: &QueryKey) -> bool {
+        let stale = self.is_open() && !self.is_current(key);
+        if stale {
+            self.close();
+        }
+        stale
     }
 
     /// Moves the highlight by `delta` rows, wrapping at the ends when asked.
@@ -397,6 +483,55 @@ impl TextSuggestionController {
     pub(crate) fn contains(&self, local: Point) -> bool {
         let st = self.state.borrow();
         st.is_open && st.rect.contains(local)
+    }
+}
+
+/// What text and caret a list was asked at: an editor hands the controller
+/// one with every query, and the same one, built from its state now, before
+/// it accepts or paints (see [`TextSuggestionController::is_current`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum QueryKey {
+    /// The text itself and the caret: a [`TextField`](super::TextField)'s,
+    /// whose text keeps no content version and is one line, cheap to copy.
+    Text(String, usize),
+    /// A content version that advances with every change of the text, and
+    /// the caret's coordinates: a [`TextArea`](super::TextArea)'s content
+    /// epoch and byte offset (`[offset, 0, 0, 0]`), or a rich editor's
+    /// content version and caret block, row, column and offset. Equal keys
+    /// mean the same text without copying it, which a document of many
+    /// megabytes cannot afford per keystroke.
+    Version(u64, [usize; 4]),
+}
+
+/// Where the caret goes in an accepted insert: `offset` (a byte offset into
+/// the row's `raw` insert text, [`TextSuggestion::caret_offset`]) moved back
+/// to a character boundary, then carried through `prepare`, what the editor
+/// does to the insert before inserting it (normalising line ends, filtering
+/// characters), by preparing the text before it. Clamped to `prepared_len`,
+/// the length of the prepared insert. `None` is the end of the insert.
+pub(crate) fn caret_in_insert(
+    raw: &str,
+    offset: Option<usize>,
+    prepare: impl Fn(&str) -> String,
+    prepared_len: usize,
+) -> usize {
+    match offset {
+        None => prepared_len,
+        Some(offset) => {
+            let at = crate::widgets::text_field_core::floor_char_boundary(raw, offset);
+            prepare(&raw[..at]).len().min(prepared_len)
+        }
+    }
+}
+
+/// A controller attached to an editor: closing its list when the editor is
+/// dropped, so `is_open()` / `popup_bounds()` never report a list nobody
+/// shows.
+pub(crate) struct AttachedSuggestions(pub(crate) TextSuggestionController);
+
+impl Drop for AttachedSuggestions {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }
 

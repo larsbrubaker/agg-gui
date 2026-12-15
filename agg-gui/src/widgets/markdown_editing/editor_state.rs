@@ -65,6 +65,15 @@ pub struct RichEditorState {
     scroll_top: f64,
     pub(super) viewport_height: f64,
     placements: u64,
+    /// How many times the document-changed handlers have been raised: an
+    /// edit, undo, redo or relayout of changed blocks.  The widget compares it
+    /// around an event to tell an edit from a caret move
+    /// (`editor_suggestions`).
+    document_changes: u64,
+    /// How many documents have been shown with [`Self::set_document`] (a
+    /// load, an undo or redo): with `document_changes`, the content version
+    /// ([`Self::content_version`]).
+    documents_set: u64,
     /// Mac (Option word steps, Cmd+arrows to line and document ends) or
     /// Windows/Linux key bindings; defaults to [`platform::use_mac_key_bindings`].
     pub use_mac_key_bindings: bool,
@@ -107,6 +116,8 @@ impl RichEditorState {
             scroll_top: 0.0,
             viewport_height: 0.0,
             placements: 0,
+            document_changes: 0,
+            documents_set: 0,
             use_mac_key_bindings: platform::use_mac_key_bindings(),
             copy_font_size: 11.0,
             line_clipboard_when_empty: false,
@@ -168,6 +179,23 @@ impl RichEditorState {
     /// `SetSelectionAfterEdit`).
     pub fn placements(&self) -> u64 {
         self.placements
+    }
+
+    /// How many times the document has changed (every raise of the
+    /// document-changed handlers): equal before and after an event when the
+    /// event changed nothing.
+    pub fn document_changes(&self) -> u64 {
+        self.document_changes
+    }
+
+    /// A version of the document's content: it advances with every change
+    /// (an edit, an undo or redo, a relayout after an edit of
+    /// [`Self::document_mut`]) and with every document shown, loads
+    /// included, which raise no document-changed handlers.  The suggestion
+    /// list checks it to tell whether the text it was asked about is still
+    /// there (`editor_suggestions`).
+    pub(super) fn content_version(&self) -> u64 {
+        self.document_changes.wrapping_add(self.documents_set)
     }
 
     /// The pending style for the next typed text.
@@ -252,6 +280,7 @@ impl RichEditorState {
         selection: RichSelection,
     ) -> Result<(), RichEditError> {
         self.document = document;
+        self.documents_set = self.documents_set.wrapping_add(1);
         self.ensure_a_block();
         let clamped = RichSelection {
             anchor: self.clamp(selection.anchor),
@@ -394,6 +423,7 @@ impl RichEditorState {
             &changed,
         )?;
         self.restore_scroll(scroll);
+        self.document_changes += 1;
         raise(&mut self.document_changed);
         Ok(())
     }
@@ -402,6 +432,7 @@ impl RichEditorState {
     pub fn relayout_all(&mut self) -> Result<(), RichEditError> {
         self.ensure_a_block();
         self.relayout_view_all()?;
+        self.document_changes += 1;
         raise(&mut self.document_changed);
         Ok(())
     }
@@ -533,6 +564,7 @@ impl RichEditorState {
     }
 
     pub(super) fn raise_document_changed(&mut self) {
+        self.document_changes += 1;
         raise(&mut self.document_changed);
     }
 }

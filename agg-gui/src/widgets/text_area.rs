@@ -53,6 +53,10 @@
 //!     `stateful_highlight.rs`), cached per line so an edit re-highlights only
 //!     the lines whose state it changed, and only down to the last painted row.
 //!
+//!   * caret suggestions ([`with_text_suggestions`](TextArea::with_text_suggestions),
+//!     `suggestions.rs`): a completion or snippet list hanging below the word
+//!     being typed, shared with `TextField`.
+//!
 //!   * undo / redo (`undo.rs`, agg-sharp's `TextEditUndoHistory`): every
 //!     edit one step, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and Ctrl+Y, and
 //!     [`set_text_as_undo_baseline`](TextArea::set_text_as_undo_baseline) so
@@ -356,6 +360,8 @@ pub struct TextArea {
     /// Copy with nothing selected copies the caret's line; see
     /// `text_area/line_clipboard.rs`.
     line_clipboard_when_empty: bool,
+    /// Caret suggestions; see `text_area/suggestions.rs`.
+    suggestions: Option<crate::widgets::text_suggestion::AttachedSuggestions>,
 }
 
 impl TextArea {
@@ -432,6 +438,7 @@ impl TextArea {
             enabled_cell: None,
             read_only: false,
             line_clipboard_when_empty: false,
+            suggestions: None,
         }
     }
 
@@ -600,6 +607,7 @@ mod rows;
 mod scroll;
 mod sig;
 mod stateful_highlight;
+mod suggestions;
 mod text_edit;
 mod text_filter;
 mod touch_select;
@@ -705,6 +713,8 @@ mod strip_highlight_tests;
 mod strip_spacing_tests;
 #[cfg(test)]
 mod strip_stale_tests;
+#[cfg(test)]
+mod suggestions_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
