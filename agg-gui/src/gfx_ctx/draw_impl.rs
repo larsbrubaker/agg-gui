@@ -731,6 +731,12 @@ pub(crate) fn apply_clip<PF: agg_rust::pixfmt_rgba::PixelFormat>(
     clip: Option<(f64, f64, f64, f64)>,
 ) {
     if let Some((x, y, w, h)) = clip {
+        // clip_box_i normalizes reversed inclusive endpoints. An empty
+        // intersection would become a visible strip after rounding.
+        if w <= 0. || h <= 0. {
+            rb.reset_clipping(false);
+            return;
+        }
         let x1 = x.floor() as i32;
         let y1 = y.floor() as i32;
         let x2 = (x + w).ceil() as i32 - 1;

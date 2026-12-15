@@ -41,6 +41,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- Empty nested clips in the software renderer no longer leave thin strokes
+  outside a scroll view.
+
 - A GIF could decode into far more memory than its file size: the `image` crate's GIF decoder
   sets no limits, and composites every frame onto the whole logical screen, so a 35-byte GIF
   claiming a 12000×12000 screen decoded to 576 MB (a 65535×65535 one overflowed on wasm32), and
