@@ -4,9 +4,11 @@
 //! keyboard shortcuts (`KeyDown` handling in `widget_impl`) and the
 //! [`TextContextMenu`] items, so the two entry points can never drift.
 //! Presentation and event plumbing live in the shared
-//! [`crate::widgets::text_context_menu`] module. Cut needs a selection, and
-//! Cut and Paste are refused while the area is read-only (`read_only.rs`);
-//! Copy and Select All always work.
+//! [`crate::widgets::text_context_menu`] module. Cut and Paste are refused
+//! while the area is read-only (`read_only.rs`); Copy and Select All always
+//! work. Copy and Cut need a selection unless the area works on the caret's
+//! line when nothing is selected, which also makes Paste insert a copied line
+//! above the caret's line (`line_clipboard.rs`).
 
 use super::*;
 use crate::widgets::text_context_menu::TextMenuAction;
@@ -19,16 +21,22 @@ impl TextArea {
         self
     }
 
-    /// Copy the selection to the clipboard (no-op with an empty selection).
+    /// Copy the selection to the clipboard. With an empty selection it copies
+    /// the caret's line when [`with_line_clipboard_when_empty`](Self::with_line_clipboard_when_empty)
+    /// is on (`line_clipboard.rs`), and nothing otherwise.
     pub(super) fn clipboard_copy(&mut self) {
         let sel = self.selected_text();
         if !sel.is_empty() {
             clipboard_set(&sel);
+        } else if self.line_clipboard_when_empty {
+            crate::clipboard::set_line_text(&self.caret_line_for_copy());
         }
     }
 
-    /// Cut = copy the selection then delete it. A read-only area neither
-    /// copies nor deletes.
+    /// Cut = copy the selection then delete it. With an empty selection it
+    /// cuts the caret's line when [`with_line_clipboard_when_empty`](Self::with_line_clipboard_when_empty)
+    /// is on (`line_clipboard.rs`), and does nothing otherwise. A read-only
+    /// area neither copies nor deletes.
     pub(super) fn clipboard_cut(&mut self) {
         if self.read_only {
             return;
@@ -37,17 +45,22 @@ impl TextArea {
         if !sel.is_empty() {
             clipboard_set(&sel);
             self.delete(0);
+        } else if self.line_clipboard_when_empty {
+            self.cut_caret_line();
         }
     }
 
     /// Paste the clipboard text at the caret / over the selection (not while
-    /// read-only).
+    /// read-only); a line copied or cut with nothing selected goes in above
+    /// the caret's line instead (`line_clipboard.rs`).
     pub(super) fn clipboard_paste(&mut self) {
         if self.read_only {
             return;
         }
         if let Some(t) = clipboard_get() {
-            self.insert_str(&t);
+            if !self.paste_as_line(&t) {
+                self.insert_str(&t);
+            }
         }
     }
 
@@ -75,7 +88,12 @@ impl TextArea {
             self.move_cursor_to(off, false);
         }
         let has_sel = self.selection().map(|(l, h)| l != h).unwrap_or(false);
-        self.context_menu.open(pos, has_sel, !self.read_only);
+        let editable = !self.read_only;
+        // Copy and Cut work without a selection while they take the caret's
+        // line.
+        let can_copy = has_sel || self.line_clipboard_when_empty;
+        self.context_menu
+            .open_with_enabled(pos, can_copy && editable, can_copy, editable);
         self.focus_time = Some(crate::clock::now());
         crate::animation::request_draw();
     }

@@ -40,7 +40,8 @@ pub fn slice(
     selection: RichSelection,
 ) -> Result<RichDocument, RichEditError> {
     let mut fragment = RichDocument::new();
-    if selection.is_empty() || document.blocks.is_empty() {
+    // A whole-block selection of an empty block still copies the block.
+    if (selection.is_empty() && !selection.whole_block) || document.blocks.is_empty() {
         return Ok(fragment);
     }
 

@@ -112,6 +112,22 @@ impl TextArea {
         }
     }
 
+    /// [`committed_text`](Self::committed_text) and the caret in it: where the
+    /// composition starts while one is showing (a stale one counts as none,
+    /// as [`drop_stale_composition`](Self::drop_stale_composition) would
+    /// treat it). What the line clipboard's Copy reads, so it never copies
+    /// uncommitted preedit text (`line_clipboard.rs`).
+    pub(super) fn committed_text_and_caret(&self) -> (String, usize) {
+        let st = self.edit.borrow();
+        match self.composition.as_ref().filter(|c| c.epoch == st.epoch) {
+            Some(c) => {
+                drop(st);
+                (self.committed_text(), c.start)
+            }
+            None => (st.text.clone(), st.cursor),
+        }
+    }
+
     /// The committed text before the caret, or before the selection or the
     /// composition (which input replaces): what the on-screen keyboard's
     /// dictation reads ([`Widget::text_before_caret`]).

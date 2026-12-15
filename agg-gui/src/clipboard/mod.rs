@@ -35,13 +35,18 @@
 //! `router.rs` decides between the in-process and the system clipboard;
 //! `backend.rs` holds the per-build instance it runs on; `system_paste.rs`
 //! reads the system clipboard for a Paste button where that is asynchronous
-//! (the browser).
+//! (the browser); `line_copy.rs` remembers which text a whole-line copy wrote
+//! ([`set_line_text`], [`is_line_copy`]), and every other write here forgets
+//! it.
 
 mod backend;
+mod line_copy;
 pub(crate) mod system_paste;
 // The router only exists where there is a native clipboard to route.
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "clipboard", test)))]
 mod router;
+
+pub use line_copy::{is_line_copy, set_line_rich_text, set_line_text};
 
 /// A picture on the clipboard: RGBA8 pixels, rows top to bottom, alpha not
 /// premultiplied (what `arboard` and the browser's `getImageData` both hand
@@ -151,21 +156,30 @@ thread_local! {
 #[must_use = "dropping the guard uninstalls the simulated clipboard"]
 pub struct SimulatedClipboard {
     previous: Option<Contents>,
+    /// The thread's line-copy marker before the simulation (`line_copy.rs`).
+    previous_line_copy: Option<String>,
 }
 
 impl Drop for SimulatedClipboard {
     fn drop(&mut self) {
         let previous = self.previous.take();
         let _ = SIMULATED.try_with(|slot| *slot.borrow_mut() = previous);
+        line_copy::replace(self.previous_line_copy.take());
     }
 }
 
 /// Install an empty in-process clipboard for this thread until the returned
 /// guard is dropped: every read and write of plain or rich text and of
-/// pictures goes to it instead of the system clipboard.
+/// pictures goes to it instead of the system clipboard. It starts without a
+/// line-copy marker ([`is_line_copy`]); the outer marker comes back with the
+/// outer clipboard.
 pub fn simulate() -> SimulatedClipboard {
     let previous = SIMULATED.with(|slot| slot.borrow_mut().replace(Contents::default()));
-    SimulatedClipboard { previous }
+    let previous_line_copy = line_copy::replace(None);
+    SimulatedClipboard {
+        previous,
+        previous_line_copy,
+    }
 }
 
 /// Use the operating system's clipboard from now on, for the whole process.
@@ -207,8 +221,10 @@ pub fn get_text() -> Option<String> {
     backend::get_text()
 }
 
-/// Write plain text to the clipboard.
+/// Write plain text to the clipboard. It is not a line copy
+/// ([`set_line_text`] is).
 pub fn set_text(text: &str) {
+    line_copy::forget();
     if set_simulated(text) {
         return;
     }
@@ -233,6 +249,7 @@ fn set_simulated(text: &str) -> bool {
 /// system clipboard would read it; a [`simulate`]d one keeps it as given (C#'s
 /// `SimulatedClipboard.SetTextAndHtml`).
 pub fn set_rich_text(plain_text: &str, html_text: &str) {
+    line_copy::forget();
     let simulated = SIMULATED.with(|slot| match slot.borrow_mut().as_mut() {
         Some(simulated) => {
             simulated.put_rich_text(plain_text, html_text);
@@ -295,6 +312,7 @@ pub fn set_image_rgba(data: &[u8], width: u32, height: u32) -> bool {
     let Some(image) = ClipboardImage::new(width, height, data.to_vec()) else {
         return false;
     };
+    line_copy::forget();
     let image = match SIMULATED.with(|slot| match slot.borrow_mut().as_mut() {
         Some(simulated) => {
             simulated.put_image(image);
