@@ -4,7 +4,7 @@
 //! restores the drawing exactly.
 use super::*;
 use crate::Modifiers;
-fn editor(data: &str) -> SvgEditor {
+pub(super) fn editor(data: &str) -> SvgEditor {
     let e = SvgEditor::new(Arc::new(
         Font::from_slice(include_bytes!("../../../../demo/assets/CascadiaCode.ttf")).unwrap(),
     ));
@@ -19,6 +19,11 @@ fn press(e: &mut SvgEditor, p: Point) {
         modifiers: Modifiers::default(),
     });
 }
+/// Selects the shape whose fill is at `p`, which is what makes a drag on that fill move it.
+fn select_shape(e: &mut SvgEditor, p: Point) {
+    press(e, p);
+    release(e, p);
+}
 fn release(e: &mut SvgEditor, p: Point) {
     e.on_event(&Event::MouseUp {
         pos: p,
@@ -26,7 +31,7 @@ fn release(e: &mut SvgEditor, p: Point) {
         modifiers: Modifiers::default(),
     });
 }
-fn key(e: &mut SvgEditor, key: Key) {
+pub(super) fn key(e: &mut SvgEditor, key: Key) {
     e.on_event(&Event::KeyDown {
         key,
         modifiers: Modifiers {
@@ -46,6 +51,9 @@ fn edge_body_and_close_have_single_step_undo_and_redo() {
     ] {
         let mut e = editor(BOX);
         let before = e.path();
+        if moved.len() == 4 {
+            select_shape(&mut e, Point::new(x, y));
+        }
         press(&mut e, Point::new(x, y));
         for i in 1..=10 {
             e.on_event(&Event::MouseMove {
@@ -73,10 +81,12 @@ fn edge_body_and_close_have_single_step_undo_and_redo() {
 fn escape_rolls_back_and_open_interiors_are_empty() {
     let mut e = editor(BOX);
     let before = e.path();
+    select_shape(&mut e, Point::new(50., 50.));
     press(&mut e, Point::new(50., 50.));
     e.on_event(&Event::MouseMove {
         pos: Point::new(60., 70.),
     });
+    assert_ne!(before, e.path());
     key(&mut e, Key::Escape);
     release(&mut e, Point::new(60., 70.));
     assert_eq!(before, e.path());
@@ -153,10 +163,10 @@ fn holes_allow_marquee_and_grid_snaps_the_edge_as_a_unit() {
 }
 
 /// Outline, hole, island in the hole, and a second ring beside them.
-const RINGS: &str = "M0 0 H100 V100 H0 Z M20 20 H80 V80 H20 Z M40 40 H60 V60 H40 Z \
+pub(super) const RINGS: &str = "M0 0 H100 V100 H0 Z M20 20 H80 V80 H20 Z M40 40 H60 V60 H40 Z \
                      M200 0 H300 V100 H200 Z M220 20 H280 V80 H220 Z";
 
-fn shifted(path: &Path, moved: &[usize], dx: f64, dy: f64) -> Path {
+pub(super) fn shifted(path: &Path, moved: &[usize], dx: f64, dy: f64) -> Path {
     let contours = path.contours.iter().enumerate().map(|(i, c)| {
         if moved.contains(&i) {
             c.map(|p| Point::new(p.x + dx, p.y + dy))
@@ -170,7 +180,7 @@ fn shifted(path: &Path, moved: &[usize], dx: f64, dy: f64) -> Path {
 }
 
 #[test]
-fn dragging_a_fill_moves_its_outline_and_holes_as_one() {
+fn dragging_a_selected_fill_moves_its_outline_and_holes_as_one() {
     for (x, y, moved) in [
         (10., 50., vec![0, 1]),
         (50., 50., vec![2]),
@@ -178,6 +188,7 @@ fn dragging_a_fill_moves_its_outline_and_holes_as_one() {
     ] {
         let mut e = editor(RINGS);
         let before = e.path();
+        select_shape(&mut e, Point::new(x, y));
         press(&mut e, Point::new(x, y));
         for i in 1..=7 {
             e.on_event(&Event::MouseMove {
@@ -226,6 +237,7 @@ fn a_fill_under_another_shapes_hole_moves_and_deletes_its_own_shape() {
     for (x, moved, left) in [(180., [0, 1], 2..4), (60., [2, 3], 0..2)] {
         let mut e = editor(&data);
         let before = e.path();
+        select_shape(&mut e, Point::new(x, 0.5));
         press(&mut e, Point::new(x, 0.5));
         e.on_event(&Event::MouseMove {
             pos: Point::new(x + 6., 4.5),
@@ -312,6 +324,7 @@ fn mirrored_shapes_move_with_their_holes_on_both_sides() {
     e.host.state.borrow_mut().zoom = 1.;
     e.host.state.borrow_mut().command(AXES[0]);
     let before = e.path();
+    select_shape(&mut e, Point::new(10., 50.));
     press(&mut e, Point::new(10., 50.));
     e.on_event(&Event::MouseMove {
         pos: Point::new(15., 53.),
@@ -329,6 +342,7 @@ fn mirrored_shapes_move_with_their_holes_on_both_sides() {
     e.host.state.borrow_mut().zoom = 1.;
     e.host.state.borrow_mut().command(AXES[0]);
     let before = e.path();
+    select_shape(&mut e, Point::new(50., 30.));
     press(&mut e, Point::new(50., 30.));
     e.on_event(&Event::MouseMove {
         pos: Point::new(55., 33.),

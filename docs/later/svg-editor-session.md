@@ -85,7 +85,7 @@ $steps = @(Get-Content demo-ui/examples/leaf.txt) + @("png target/leaf.png", "pa
 $steps | cargo run -q -p demo-ui --example svg_project
 ```
 
-The [camera](../../demo-ui/examples/camera.txt) and [leaf](../../demo-ui/examples/leaf.txt) scripts are editable. The [runner](../../demo-ui/examples/svg_project.rs) reads one line per action. Use `button Pen`, `click x y`, `drag x1 y1 x2 y2`, `key {ENTER}`, `key {ESC}`, or `paste` followed by one line of path data or SVG. For multi-point edits use `ctrl-click x y`, `shift-click x y` or `shift-drag x1 y1 x2 y2`. Read back `selection` for the anchor count, `path` or `svg` for geometry, or use `png filename.png`. The origin is the bottom left of a 760 × 520 window. The clipboard is isolated. Another automation client can pipe these commands to the example.
+The [camera](../../demo-ui/examples/camera.txt) and [leaf](../../demo-ui/examples/leaf.txt) scripts are editable. The [runner](../../demo-ui/examples/svg_project.rs) reads one line per action. Use `button Pen`, `click x y`, `drag x1 y1 x2 y2`, `key {ENTER}`, `key {ESC}`, or `paste` followed by one line of path data or SVG. For multi-point edits use `ctrl-click x y`, `shift-click x y`, `shift-drag x1 y1 x2 y2` or `alt-drag x1 y1 x2 y2`. Read back `selection` for the anchor count, `path` or `svg` for geometry, or use `png filename.png`. The origin is the bottom left of a 760 × 520 window. The clipboard is isolated. Another automation client can pipe these commands to the example.
 
 From the MatterCAD root, run the two checks below. The exported fixture is `test-data/Svg/agg-editor-camera.svg`.
 

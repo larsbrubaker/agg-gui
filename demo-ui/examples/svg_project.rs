@@ -34,13 +34,13 @@ fn command(ui: &mut AutomationRunner, line: &str) -> Result<(), String> {
     let (verb, args) = line.split_once(' ').unwrap_or((line, ""));
     match verb {
         "" | "#" => return Ok(()),
-        "ctrl-click" | "shift-click" | "shift-drag" => {
+        "ctrl-click" | "shift-click" | "shift-drag" | "alt-click" | "alt-drag" => {
             use agg_gui_automation::ModifierKeys;
             let (key, action) = verb.split_once('-').unwrap();
-            let modifier = if key == "ctrl" {
-                ModifierKeys::CONTROL
-            } else {
-                ModifierKeys::SHIFT
+            let modifier = match key {
+                "ctrl" => ModifierKeys::CONTROL,
+                "alt" => ModifierKeys::ALT,
+                _ => ModifierKeys::SHIFT,
             };
             ui.press_modifier_keys(modifier);
             let result = command(ui, &format!("{action} {args}"));
@@ -147,6 +147,47 @@ mod tests {
         assert_eq!(a.anchor(1), b.anchor(1));
         for i in [2, 3] {
             assert!(b.anchor(i).x > a.anchor(i).x && b.anchor(i).y < a.anchor(i).y);
+        }
+        command(&mut ui, "button Undo").unwrap();
+        assert_eq!(property(&ui, "path"), before);
+    }
+
+    /// Two rectangles drawn apart: a click selects one, Shift the other too, any edge drags both,
+    /// and Alt takes points back out, all with the keys and buttons the window sends.
+    #[test]
+    fn a_whole_selection_drags_from_an_edge_and_alt_takes_points_out() {
+        let mut ui = session();
+        for step in [
+            "button Clear",
+            "button Rectangle",
+            "drag 120 120 300 310",
+            "button Rectangle",
+            "drag 430 130 610 350",
+        ] {
+            command(&mut ui, step).unwrap();
+        }
+        let before = property(&ui, "path");
+        command(&mut ui, "key ^a").unwrap();
+        command(&mut ui, "alt-drag 60 60 340 400").unwrap();
+        assert_eq!(property(&ui, "selected_points"), "4");
+        command(&mut ui, "alt-click 500 250").unwrap();
+        assert_eq!(property(&ui, "selected_points"), "4");
+        assert_eq!(property(&ui, "path"), before);
+
+        command(&mut ui, "click 200 200").unwrap();
+        assert_eq!(property(&ui, "selected_points"), "4");
+        command(&mut ui, "shift-click 500 350").unwrap();
+        assert_eq!(property(&ui, "selected_points"), "8");
+        command(&mut ui, "drag 300 200 320 230").unwrap();
+        let [old, new] = [&before, &property(&ui, "path")].map(|d| Path::parse(d).unwrap());
+        let step = new.contours[0].start.x - old.contours[0].start.x;
+        assert!(step > 0.);
+        for (a, b) in old.contours.iter().zip(&new.contours) {
+            for i in 0..4 {
+                let (a, b) = (a.anchor(i), b.anchor(i));
+                assert!((b.x - a.x - step).abs() < 1e-9);
+                assert!((b.y - a.y - 1.5 * step).abs() < 1e-9);
+            }
         }
         command(&mut ui, "button Undo").unwrap();
         assert_eq!(property(&ui, "path"), before);

@@ -75,8 +75,23 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   commands) and `EditorCommand` let an app put its own document, undo and painting behind
   `SvgEditor::with_host`, while `SvgEditor::dispatch` keeps the keys and gestures the same in
   every host. `SvgEditor::new` still builds the self-contained editor.
-- Path editor: drag an edge or a fill to move that edge or the whole shape; double-click an edge
-  to split it there (mirrored copies split too); a ring shows where a double-click would split.
+- Path editor: click a shape, by its fill or an edge, to select all of its points, holes
+  included. Dragging any selected point, edge, or the fill of a shape that is selected whole moves
+  the whole selection as one undo step. Every curve stays the kind it was, except that a drag with
+  a mirror guide on turns quadratic curves into cubic ones of the same shape. With a guide on, what
+  the mouse has hold of follows it, its image mirrors that, and every shape that is selected whole
+  keeps its form: one that is its own image slides along the guide. An edge outside the selection
+  drags on its own. A drag from a fill that is not selected, or from empty canvas, draws a box.
+  With Shift a box adds and a click toggles the point or the shape; with Alt a box takes points
+  out. Ctrl+Alt-drag zooms. Escape or a lost mouse puts back both the path and the selection. The
+  canvas rings the points a box is about to select, and the line under it names these gestures.
+- `svg_editor::Gesture` and `GestureHost`: those rules for any editor. A host keeps a `Gesture`,
+  passes it the press, moves, release, Escape (`call_off`) and lost capture, and answers for its
+  own points (named by any `Copy + Ord` type), selection, hit testing and drags. `Gesture::take`
+  takes it out of the host for a call; a debug build panics if the host asks it anything
+  meanwhile. `Band` is the rubber band to paint. `EditorHost` is unchanged, so a host takes them up when it wants to.
+- Path editor: double-click an edge to split it there (mirrored copies split too), and keep the
+  button down to put the new point where it belongs; a ring shows where a double-click would split.
   `hit_shape` and `ShapeHit` give the same picking to a host.
 - `svg_editor::shape_contours(contours, contour)` gives the contours that make up one shape: the
   filled outline a contour belongs to, then the holes directly in it. An island in a hole, a

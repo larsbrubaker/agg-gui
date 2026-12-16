@@ -235,8 +235,10 @@ cargo run
 cargo dev
 ```
 
-Open **SVG Editor** under **Graphics** to draw a compound path. Select a
-point, drag on empty canvas to select a group, or Ctrl-click to toggle a point.
+Open **SVG Editor** under **Graphics** to draw a compound path. Click a shape to
+select all of its points, or drag a box around some, then drag any of them to
+move the selection. With Shift a box adds and a click toggles; with Alt a box
+takes points out. Ctrl-click toggles a point, and Ctrl-drag pans.
 Adjust the selection with the X and Y fields or change its handles with **Sharp**, **Matched**, **Aligned** or
 **Free**. Enable either or both mirror guides to edit reflected points together.
 Choose the side to keep by selecting a point before enabling the guide. The
