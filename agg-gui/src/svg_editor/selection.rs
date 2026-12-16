@@ -116,7 +116,12 @@ impl Contour {
     }
 }
 
-pub(super) fn hit(contours: &[Contour], p: Point, selected: Option<Pick>) -> Option<Pick> {
+/// The anchor at `p`, or else a curve handle there of one of the contours whose handles are drawn.
+pub(super) fn hit(
+    contours: &[Contour],
+    p: Point,
+    shows_handles: impl Fn(usize) -> bool,
+) -> Option<Pick> {
     for (contour, c) in contours.iter().enumerate().rev() {
         for index in 0..=c.segments.len() {
             if distance(c.anchor(index), p) <= 7. {
@@ -128,8 +133,11 @@ pub(super) fn hit(contours: &[Contour], p: Point, selected: Option<Pick>) -> Opt
             }
         }
     }
-    if let Some(Pick { contour, .. }) = selected {
-        for (index, part, _, h) in contours[contour].controls() {
+    for (contour, c) in contours.iter().enumerate().rev() {
+        if !shows_handles(contour) {
+            continue;
+        }
+        for (index, part, _, h) in c.controls() {
             if distance(h, p) <= 7. {
                 return Some(Pick {
                     contour,

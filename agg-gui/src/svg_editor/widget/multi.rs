@@ -1,4 +1,5 @@
-//! An empty-canvas drag previews the selected canonical anchors. The
+//! What a press takes: a point, an edge, or a fill with its holes. An
+//! empty-canvas drag previews the selected canonical anchors. The
 //! snapshot lets a shrinking band and Escape restore the previous set.
 use super::*;
 use selection::Part;
@@ -71,7 +72,7 @@ impl State {
             return;
         }
         let screen = self.screen();
-        let picked = hit(&screen, pos, self.pick);
+        let picked = hit(&screen, pos, |c| self.shows_handles(c));
         if let Some(p) = picked.filter(|p| p.part == Part::Anchor) {
             let key = (p.contour, p.index);
             if command || shift {
@@ -106,6 +107,8 @@ impl State {
                         part: Part::Anchor,
                     });
                 } else {
+                    let shape = shape_contours(&screen, contour);
+                    self.shape = shape.into_iter().map(|c| (c, 0)).collect();
                     self.select(Some(Pick {
                         contour,
                         index: 0,

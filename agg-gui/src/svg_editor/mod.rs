@@ -6,9 +6,11 @@ mod document;
 mod fit;
 mod geometry;
 mod icons;
+mod nesting;
 mod path;
 mod selection;
 pub use geometry::{hit_shape, ShapeHit};
+pub use nesting::{shape_contours, shapes};
 
 mod widget;
 use crate::draw_ctx::FillRule;

@@ -322,13 +322,22 @@ impl Document {
         modes.all(|m| m == first).then_some(first)
     }
 
+    /// Apply `op` to what `pick` grabs, and to its mirrored partners. For an anchor, `points` is
+    /// the whole selection. For a fill, it names the contours that move or go as one rigid
+    /// shape, by any slot in each; when empty, the picked contour alone.
     pub fn edit(&mut self, pick: Pick, op: Edit, points: &BTreeSet<Slot>) {
         let group = pick.part == Part::Anchor && points.len() > 1;
         let (j, i) = self.slot(pick);
+        let mut members = BTreeSet::from([j]);
+        if pick.part == Part::Body {
+            members.extend(points.iter().map(|&(c, _)| c));
+        }
         if let Edit::Drag(from, to, _) = op {
             if !group && self.axes == [None, None] && matches!(pick.part, Part::Body | Part::Anchor)
             {
-                self.path.contours[j].drag(pick, from, to);
+                for contour in members {
+                    self.path.contours[contour].drag(Pick { contour, ..pick }, from, to);
+                }
                 return;
             }
         }
@@ -342,6 +351,9 @@ impl Document {
             }
         }
         let mut slots = vec![(j, i)];
+        if pick.part == Part::Body {
+            slots = members.iter().map(|&c| (c, i)).collect();
+        }
         if group {
             // Lead from the grabbed point. A reflected pair in the band
             // has a single leader, including the diagonal with both axes.
@@ -407,7 +419,11 @@ impl Document {
                     Part::Body => {
                         let mut delta = P::new(b.x - a.x, b.y - a.y);
                         for (axis, _, map) in &maps {
-                            if map[j].get(i).is_some_and(|p| p.contour == j) {
+                            // A contour that mirrors itself holds the whole shape on the axis.
+                            if members
+                                .iter()
+                                .any(|&c| map[c].get(i).is_some_and(|p| p.contour == c))
+                            {
                                 if *axis == 0 {
                                     delta.x = 0.;
                                 } else {
@@ -416,9 +432,11 @@ impl Document {
                             }
                         }
                         slots.clear();
-                        for (k, v) in path[j].anchors.iter_mut().enumerate() {
-                            v.move_to(P::new(v.position.x + delta.x, v.position.y + delta.y));
-                            slots.push((j, k));
+                        for &c in &members {
+                            for (k, v) in path[c].anchors.iter_mut().enumerate() {
+                                v.move_to(P::new(v.position.x + delta.x, v.position.y + delta.y));
+                                slots.push((c, k));
+                            }
                         }
                     }
                     Part::Anchor if group => {

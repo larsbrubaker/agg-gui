@@ -44,6 +44,9 @@ struct State {
     redo: Vec<Document>,
     pick: Option<Pick>,
     points: BTreeSet<Slot>,
+    /// One slot per contour of the shape a press on a fill took: its outline and holes. Read
+    /// only while `pick` is a fill, which always sets it.
+    shape: BTreeSet<Slot>,
     band: Option<multi::Band>,
     drag: Option<(Point, Document)>,
     coordinate_start: Option<Document>,
@@ -74,6 +77,14 @@ impl State {
             },
             selection::Part::Body => None,
         }
+    }
+    /// The curve handles on screen are those of the picked contour, or of every contour of a
+    /// picked fill's shape.
+    fn shows_handles(&self, contour: usize) -> bool {
+        self.pick.is_some_and(|p| {
+            p.contour == contour
+                || (p.part == selection::Part::Body && self.shape.contains(&(contour, 0)))
+        })
     }
     fn coordinate(&mut self, axis: usize, value: f64) {
         let (Some(pick), Some(from)) = (self.pick, self.selected_point()) else {
@@ -232,7 +243,12 @@ impl State {
                 "Delete" => {
                     if let Some(pick) = self.pick.take() {
                         let old = self.doc.clone();
-                        self.doc.edit(pick, Edit::Delete, &self.points);
+                        let points = if pick.part == selection::Part::Body {
+                            &self.shape
+                        } else {
+                            &self.points
+                        };
+                        self.doc.edit(pick, Edit::Delete, points);
                         self.points.clear();
                         self.record(old);
                     }
@@ -479,7 +495,7 @@ impl Widget for Standalone {
         for (i, c) in contours.iter().enumerate() {
             c.paint_nodes(
                 ctx,
-                s.pick.is_some_and(|p| p.contour == i),
+                s.shows_handles(i),
                 |k| s.points.contains(&(i, k)),
                 ink,
                 accent,
@@ -636,10 +652,17 @@ impl EditorHost for Standalone {
                     Point::new((q.x / step).round() * step, (q.y / step).round() * step),
                 );
             }
-            s.doc.edit(pick, Edit::Drag(*p, to, 4. / s.zoom), &s.points);
+            let points = if pick.part == selection::Part::Body {
+                &s.shape
+            } else {
+                &s.points
+            };
+            s.doc.edit(pick, Edit::Drag(*p, to, 4. / s.zoom), points);
         } else {
             let screen = s.screen();
-            let ghost = if s.editor.tool() == Tool::Select && hit(&screen, pos, s.pick).is_none() {
+            let ghost = if s.editor.tool() == Tool::Select
+                && hit(&screen, pos, |c| s.shows_handles(c)).is_none()
+            {
                 match hit_shape(&screen, pos, 5.) {
                     Some(ShapeHit::Edge {
                         contour,

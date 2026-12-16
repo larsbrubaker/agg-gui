@@ -75,9 +75,16 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   commands) and `EditorCommand` let an app put its own document, undo and painting behind
   `SvgEditor::with_host`, while `SvgEditor::dispatch` keeps the keys and gestures the same in
   every host. `SvgEditor::new` still builds the self-contained editor.
-- Path editor: drag an edge or a fill to move that edge or the whole contour; double-click an edge
+- Path editor: drag an edge or a fill to move that edge or the whole shape; double-click an edge
   to split it there (mirrored copies split too); a ring shows where a double-click would split.
   `hit_shape` and `ShapeHit` give the same picking to a host.
+- `svg_editor::shape_contours(contours, contour)` gives the contours that make up one shape: the
+  filled outline a contour belongs to, then the holes directly in it. An island in a hole, a
+  contour that only crosses the outline, an open contour and one with a coordinate that is not
+  finite are shapes of their own. Pass it `ShapeHit::Body`'s contour to act on everything a click
+  on a fill should take.
+  `svg_editor::shapes(contours)` lists every shape of a path. Both work out the whole path's
+  nesting, so call them on a press rather than on every mouse move.
 - Path editor: **Fit curves** replaces runs of three or more selected samples (or the whole
   drawing) with cubic curves within half a screen pixel, keeping existing curves and corners
   (`Path::fit_curves`). It is refused, with a message, while mirroring is on.
@@ -115,6 +122,16 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the line copy only while it is the same text.
 
 ### Fixed
+
+- Path editor: `hit_shape` reports a body exactly where the even-odd fill paints, and its contour
+  is the outline of a shape that fills the point: the one `shape_contours` starts with. It used to
+  depend on the order the contours were stored in, so a click on an island in a hole could answer
+  with the outline around both. Where shapes cross, it is the shape with the smallest outline
+  among those that fill the point. It also passes over the parts of a path that are out of reach,
+  so a mouse move over a large traced path costs far less. Edge hits are unchanged.
+- Path editor: dragging or deleting a fill takes the holes in it along, as one undo step, and a
+  picked fill shows the curve handles of its holes too, ready to drag. Only the outline moved,
+  went or showed its handles before.
 
 - Empty nested clips in the software renderer no longer leave thin strokes
   outside a scroll view.
