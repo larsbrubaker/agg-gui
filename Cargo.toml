@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "agg-view3d",
     "agg-path-edit",
     "agg-os",
     "agg-gui",
