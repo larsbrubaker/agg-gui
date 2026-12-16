@@ -63,8 +63,12 @@
 //!     hold whose landing carried a time only once a whole frame has begun
 //!     after the deadline: the shell delivers the input that arrived during
 //!     that frame before the next one starts, so a move the finger made
-//!     before the deadline has been counted by then. Without event times a
-//!     poll fires as soon as the clock passes the deadline.
+//!     before the deadline has been counted by then. That frame must also have
+//!     begun after the landing was handled: a slow frame can hold the landing
+//!     back too, a frame can begin before the page takes it, and the browser
+//!     hands over the finger's next move or its lift only once the page has
+//!     taken the landing. Without event times a poll fires as soon as the
+//!     clock passes the deadline.
 //!   - A widget that wants the finger after its long press (a text field
 //!     selecting words as the finger slides) claims it while handling the
 //!     right press ([`long_press::claim_long_press_drag`]). `App` then holds
@@ -171,7 +175,9 @@ pub struct TouchMouseEmu {
     /// The landing carried its own event time, so the frame poll waits for a
     /// whole frame after the deadline before firing (see the module docs).
     timed: bool,
-    /// When [`Self::poll`] last ran (the start of the last frame).
+    /// When [`Self::poll`] last ran (the start of the last frame) since the
+    /// primary finger's landing was handled; `None` until a frame begins
+    /// after it.
     last_frame_poll: Option<Instant>,
     /// True once the long press fired: the finger's later moves and its
     /// lift emit nothing, unless the press is [`Self::held`].
@@ -225,6 +231,9 @@ impl TouchMouseEmu {
             self.suppressed = false;
             self.held_since = Some(at);
             self.timed = event_time.is_some();
+            // A frame that began before this landing was handled is not one
+            // the finger's later events could have reached (module docs).
+            self.last_frame_poll = None;
             self.spent = false;
             self.held = false;
             self.caught = false;

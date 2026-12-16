@@ -138,6 +138,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A finger that lands while a frame is slow is no longer taken for a long press when the page
+  runs another frame before it handles the landing. A browser passes on the finger's next move
+  or its lift only after the page has handled the landing, so a quick tap on a button or a drag
+  on a 3D view handled late used to become a right click and do nothing. The frame poll now
+  waits for a whole frame that began after the landing was handled.
+
 - Path editor: `hit_shape` reports a body exactly where the even-odd fill paints, and its contour
   is the outline of a shape that fills the point: the one `shape_contours` starts with. It used to
   depend on the order the contours were stored in, so a click on an island in a hole could answer
