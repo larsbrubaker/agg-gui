@@ -31,6 +31,8 @@ pub(crate) struct PaintOutcome {
     /// A frame reached the compositor. `false` means the surface would not
     /// hand out a texture (minimized, occluded, lost) — nothing was drawn.
     pub(crate) painted: bool,
+    /// The surface cannot make progress until an external event.
+    pub(crate) awaiting_event: bool,
     /// A pending deterministic capture fired this frame.
     pub(crate) captured: bool,
     /// The surface refused the frame because a failed configure is backing
@@ -145,6 +147,7 @@ impl Painter {
             FrameAcquire::Skip(wake) => {
                 schedule_skipped_frame(wake, || window.request_redraw());
                 return Ok(PaintOutcome {
+                    awaiting_event: matches!(wake, RetryWake::OnEvent),
                     retry_at: retry_deadline(wake, Instant::now()),
                     ..PaintOutcome::default()
                 });
@@ -210,7 +213,7 @@ impl Painter {
                 return Ok(PaintOutcome {
                     painted: true,
                     captured: true,
-                    retry_at: None,
+                    ..PaintOutcome::default()
                 });
             }
         }
@@ -226,7 +229,7 @@ impl Painter {
         Ok(PaintOutcome {
             painted: true,
             captured: false,
-            retry_at: None,
+            ..PaintOutcome::default()
         })
     }
 }

@@ -8,6 +8,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Fixed
+
+- An occluded surface that requests an event wake no longer spins the event
+  loop while animations, continuous drawing or a screenshot are pending.
+  Timed UI actions and the screenshot timeout still wake the loop.
+
 ## [0.11.0] - 2026-12-12
 
 ### Changed

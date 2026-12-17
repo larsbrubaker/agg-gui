@@ -214,6 +214,7 @@ where
         input_since_frame: false,
         pending_resize: None,
         surface_retry_at: None,
+        awaiting_event: false,
         bounds_store: config.bounds_store,
         bounds_auto,
         windowed_size,

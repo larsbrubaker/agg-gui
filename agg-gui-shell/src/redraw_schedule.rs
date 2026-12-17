@@ -34,8 +34,10 @@ pub(crate) fn paint_blocked(minimized: Option<bool>, surface_configured: bool) -
 /// after this iteration's paint.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LoopState {
-    /// A deterministic capture is still waiting for its frame.
-    pub(crate) capture_pending: bool,
+    /// The last acquisition requested an external wake (e.g. occlusion).
+    pub(crate) awaiting_event: bool,
+    /// Give-up time of a pending deterministic capture.
+    pub(crate) capture_deadline: Option<Instant>,
     /// `RedrawPolicy::Continuous`.
     pub(crate) continuous: bool,
     /// `App::wants_draw()` (immediate request or a due deadline).
@@ -48,11 +50,15 @@ pub(crate) struct LoopState {
     pub(crate) surface_retry_at: Option<Instant>,
     /// `App::next_draw_deadline()`.
     pub(crate) app_deadline: Option<Instant>,
+    /// Timed UI work can be hidden by an overdue draw while occluded.
+    pub(crate) ui_deadline: Option<Instant>,
     pub(crate) now: Instant,
 }
 
 /// The `ControlFlow` to park the loop in.
 ///
+/// - After an event-only skip, drawing waits for an external event such
+///   as a window becoming visible again. Future timers still wake the loop.
 /// - While a failed surface configure is backing off, nothing can be
 ///   presented before the retry is due, so continuous mode, a pending
 ///   capture and app draw requests are all served by waiting for that
@@ -67,11 +73,25 @@ pub(crate) struct LoopState {
 /// - Otherwise: `Poll` while anything wants frames, `WaitUntil` for an app
 ///   deadline, `Wait` when idle.
 pub(crate) fn next_control_flow(s: &LoopState) -> ControlFlow {
+    if s.awaiting_event {
+        // An overdue animation cannot clear until paint succeeds. Keep the
+        // deadline in the app for the reveal, but don't wake repeatedly on it.
+        // Timed UI actions drain independently of paint in about_to_wait.
+        return s
+            .app_deadline
+            .filter(|&at| at > s.now)
+            .into_iter()
+            .chain(s.ui_deadline)
+            .chain(s.capture_deadline)
+            .min()
+            .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
+    }
     if let Some(retry) = s.surface_retry_at.filter(|&at| at > s.now) {
         let wake = s.app_deadline.map_or(retry, |app| app.min(retry));
         return ControlFlow::WaitUntil(wake);
     }
-    let poll = s.capture_pending || (!s.paint_blocked && (s.continuous || s.app_wants_draw));
+    let poll =
+        s.capture_deadline.is_some() || (!s.paint_blocked && (s.continuous || s.app_wants_draw));
     if poll {
         ControlFlow::Poll
     } else if let Some(t) = s.app_deadline {
@@ -88,12 +108,14 @@ mod tests {
 
     fn idle(now: Instant) -> LoopState {
         LoopState {
-            capture_pending: false,
+            awaiting_event: false,
+            capture_deadline: None,
             continuous: false,
             app_wants_draw: false,
             paint_blocked: false,
             surface_retry_at: None,
             app_deadline: None,
+            ui_deadline: None,
             now,
         }
     }
@@ -127,7 +149,7 @@ mod tests {
         let now = Instant::now();
         let retry = now + Duration::from_millis(400);
         let s = LoopState {
-            capture_pending: true,
+            capture_deadline: Some(now + Duration::from_secs(15)),
             continuous: true,
             app_wants_draw: true,
             surface_retry_at: Some(retry),
@@ -172,11 +194,49 @@ mod tests {
         assert_eq!(next_control_flow(&continuous), ControlFlow::Wait);
         // A pending capture keeps polling so its give-up timer still runs.
         let capture = LoopState {
-            capture_pending: true,
+            capture_deadline: Some(now + Duration::from_secs(15)),
             paint_blocked: paint_blocked(Some(true), false),
             ..idle(now)
         };
         assert_eq!(next_control_flow(&capture), ControlFlow::Poll);
+    }
+
+    #[test]
+    fn occluded_surface_sleeps_even_with_continuous_or_overdue_draws() {
+        let now = Instant::now();
+        let mut s = LoopState {
+            awaiting_event: true,
+            continuous: true,
+            app_wants_draw: true,
+            app_deadline: Some(now - Duration::from_millis(1)),
+            ..idle(now)
+        };
+        assert_eq!(next_control_flow(&s), ControlFlow::Wait);
+        s.continuous = false;
+        assert_eq!(next_control_flow(&s), ControlFlow::Wait);
+        s.awaiting_event = false;
+        assert_eq!(next_control_flow(&s), ControlFlow::Poll);
+    }
+
+    #[test]
+    fn occluded_capture_wakes_for_timeout_or_earlier_new_work() {
+        let now = Instant::now();
+        let timeout = now + Duration::from_secs(15);
+        let tick = now + Duration::from_millis(500);
+        let mut s = LoopState {
+            awaiting_event: true,
+            capture_deadline: Some(timeout),
+            app_deadline: Some(now),
+            ..idle(now)
+        };
+        assert_eq!(next_control_flow(&s), ControlFlow::WaitUntil(timeout));
+        s.ui_deadline = Some(tick);
+        assert_eq!(next_control_flow(&s), ControlFlow::WaitUntil(tick));
+        s.ui_deadline = None;
+        s.app_deadline = Some(tick);
+        assert_eq!(next_control_flow(&s), ControlFlow::WaitUntil(tick));
+        s.app_deadline = Some(timeout + Duration::from_secs(1));
+        assert_eq!(next_control_flow(&s), ControlFlow::WaitUntil(timeout));
     }
 
     #[test]
@@ -194,7 +254,7 @@ mod tests {
         };
         assert_eq!(next_control_flow(&continuous), ControlFlow::Poll);
         let capture = LoopState {
-            capture_pending: true,
+            capture_deadline: Some(now + Duration::from_secs(15)),
             ..idle(now)
         };
         assert_eq!(next_control_flow(&capture), ControlFlow::Poll);

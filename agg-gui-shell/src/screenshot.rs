@@ -29,7 +29,7 @@ pub(crate) fn should_capture(painted: u64, settle_frames: u32) -> bool {
 /// gives up. Generous: the first surface configuration can take a while on a
 /// cold start, and a window that is merely being dragged or resized still
 /// paints inside this.
-const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Has a still-pending capture waited too long for a presentable surface?
 ///

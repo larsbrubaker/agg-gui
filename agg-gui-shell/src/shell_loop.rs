@@ -84,6 +84,8 @@ pub(crate) struct ShellLoop<H: ShellHost> {
     /// When a backed-off surface configure retry is due, from the last
     /// paint. Holds the loop in `WaitUntil` instead of `Poll` meanwhile.
     pub(crate) surface_retry_at: Option<Instant>,
+    /// The last frame was skipped with RetryWake::OnEvent.
+    pub(crate) awaiting_event: bool,
     pub(crate) bounds_store: Option<Box<dyn WindowBoundsStore>>,
     pub(crate) bounds_auto: BoundsAutoSave,
     /// Last size seen while the window was neither maximized nor fullscreen —
@@ -527,12 +529,18 @@ impl<H: ShellHost> ShellLoop<H> {
         // `AboutToWait`, which paints. Asking for a redraw as well would paint
         // the same state twice per iteration while anything is animating.
         let state = LoopState {
-            capture_pending,
+            awaiting_event: self.awaiting_event,
+            capture_deadline: capture_pending
+                .then_some(self.screenshot_last_paint + crate::screenshot::CAPTURE_TIMEOUT),
             continuous: self.policy == RedrawPolicy::Continuous,
             app_wants_draw: self.app.wants_draw(),
             paint_blocked: self.paint_blocked(),
             surface_retry_at: self.surface_retry_at,
             app_deadline: self.app.next_draw_deadline(),
+            ui_deadline: self
+                .awaiting_event
+                .then(agg_gui::ui_thread::next_due)
+                .flatten(),
             now: Instant::now(),
         };
         elwt.set_control_flow(next_control_flow(&state));
@@ -620,6 +628,7 @@ impl<H: ShellHost> ShellLoop<H> {
         match outcome {
             Ok(outcome) => {
                 self.surface_retry_at = outcome.retry_at;
+                self.awaiting_event = outcome.awaiting_event;
                 if outcome.painted {
                     self.input_since_frame = false;
                     self.screenshot_last_paint = Instant::now();
