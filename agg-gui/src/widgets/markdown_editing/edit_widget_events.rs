@@ -161,7 +161,7 @@ impl RichMarkdownEditWidget {
     }
 
     // After any input: the Raw hosts follow the document, and a placed selection restarts the blink.
-    fn after_input(&mut self) {
+    pub(super) fn after_input(&mut self) {
         self.sync_raw_hosts();
         self.restart_blink_on_placement();
     }
@@ -245,6 +245,70 @@ impl RichMarkdownEditWidget {
         ctx.restore();
         self.blink.tick(self.focused);
     }
+
+    /// The editor's own event handling (the widget's `on_event` less the
+    /// suggestion list, `editor_suggestions`).
+    fn handle_event(&mut self, event: &Event) -> EventResult {
+        match event {
+            Event::MouseDown {
+                pos,
+                button,
+                modifiers,
+            } => self.mouse_down(*pos, *button, *modifiers),
+            Event::MouseLeave => {
+                self.vbar.clear_hover();
+                EventResult::Ignored
+            }
+            Event::MouseMove { pos } => self.mouse_move(*pos),
+            Event::MouseUp { .. } => self.mouse_up(),
+            Event::MouseWheel { delta_y, .. } => {
+                // The wheel's delta is in notches; a notch moves the text as
+                // far as it moves a `ScrollView`, so the editor scrolls at
+                // the same speed as everything else in the app.
+                let before = self.state.scroll_offset_from_top();
+                self.set_scroll_offset_from_top(before - delta_y * crate::wheel::PIXELS_PER_NOTCH);
+                if self.state.scroll_offset_from_top() != before {
+                    EventResult::Consumed
+                } else {
+                    EventResult::Ignored
+                }
+            }
+            Event::KeyDown { key, modifiers } => self.key_down(key, *modifiers),
+            // Committed input-method text types like a pasted run of
+            // characters. The composition itself (`Event::ImePreedit`) is not
+            // drawn inline here; the OS candidate window shows it.
+            Event::TextInput { text } => {
+                self.composing = false;
+                let result = self.state.type_text(text);
+                let handled = result.is_ok();
+                if handled {
+                    let _ = self.state.scroll_caret_into_view();
+                }
+                self.after_input();
+                if handled {
+                    EventResult::Consumed
+                } else {
+                    EventResult::Ignored
+                }
+            }
+            Event::FocusGained => {
+                self.set_focus(true);
+                EventResult::Consumed
+            }
+            // Shown by the OS candidate window, not inline; tracked only so
+            // no suggestion list opens over a composition.
+            Event::ImePreedit { text, .. } => {
+                self.composing = !text.is_empty();
+                EventResult::Ignored
+            }
+            Event::FocusLost => {
+                self.composing = false;
+                self.set_focus(false);
+                EventResult::Consumed
+            }
+            _ => EventResult::Ignored,
+        }
+    }
 }
 
 impl Widget for RichMarkdownEditWidget {
@@ -308,57 +372,22 @@ impl Widget for RichMarkdownEditWidget {
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {
-        match event {
-            Event::MouseDown {
-                pos,
-                button,
-                modifiers,
-            } => self.mouse_down(*pos, *button, *modifiers),
-            Event::MouseLeave => {
-                self.vbar.clear_hover();
-                EventResult::Ignored
-            }
-            Event::MouseMove { pos } => self.mouse_move(*pos),
-            Event::MouseUp { .. } => self.mouse_up(),
-            Event::MouseWheel { delta_y, .. } => {
-                // The wheel's delta is in notches; a notch moves the text as
-                // far as it moves a `ScrollView`, so the editor scrolls at
-                // the same speed as everything else in the app.
-                let before = self.state.scroll_offset_from_top();
-                self.set_scroll_offset_from_top(before - delta_y * crate::wheel::PIXELS_PER_NOTCH);
-                if self.state.scroll_offset_from_top() != before {
-                    EventResult::Consumed
-                } else {
-                    EventResult::Ignored
-                }
-            }
-            Event::KeyDown { key, modifiers } => self.key_down(key, *modifiers),
-            // Committed input-method text types like a pasted run of
-            // characters. The composition itself (`Event::ImePreedit`) is not
-            // drawn inline here; the OS candidate window shows it.
-            Event::TextInput { text } => {
-                let result = self.state.type_text(text);
-                let handled = result.is_ok();
-                if handled {
-                    let _ = self.state.scroll_caret_into_view();
-                }
-                self.after_input();
-                if handled {
-                    EventResult::Consumed
-                } else {
-                    EventResult::Ignored
-                }
-            }
-            Event::FocusGained => {
-                self.set_focus(true);
-                EventResult::Consumed
-            }
-            Event::FocusLost => {
-                self.set_focus(false);
-                EventResult::Consumed
-            }
-            _ => EventResult::Ignored,
+        if self.suggestions.is_none() {
+            return self.handle_event(event);
         }
+        // The suggestion list's presses and keys come before the editor's.
+        if let Some(result) = self.suggest_pointer(event) {
+            return result;
+        }
+        if let Event::KeyDown { key, modifiers } = event {
+            if let Some(result) = self.suggest_preview_key(key, *modifiers) {
+                return result;
+            }
+        }
+        let changes_before = self.state.document_changes();
+        let result = self.handle_event(event);
+        self.suggest_after_event(event, result, changes_before);
+        result
     }
 
     fn is_focusable(&self) -> bool {
@@ -397,6 +426,33 @@ impl Widget for RichMarkdownEditWidget {
             self.after_input();
         }
         true
+    }
+
+    /// The open suggestion list (`editor_suggestions`) and its rows in view,
+    /// for GUI automation (`text_suggestion/names.rs`).
+    fn find_named_targets(&self, name: &str, out: &mut Vec<crate::NamedTarget>) {
+        if let Some(ctrl) = self.text_suggestions() {
+            ctrl.named_targets(name, out);
+        }
+    }
+
+    /// The suggestion list paints at app level, so it can hang past the
+    /// editor's bounds.
+    fn paint_global_overlay(&mut self, ctx: &mut dyn DrawCtx) {
+        self.suggest_paint(ctx);
+    }
+
+    /// Presses on the suggestion list, which may reach outside the editor,
+    /// come to it.
+    fn hit_test_global_overlay(&self, local_pos: Point) -> bool {
+        self.text_suggestions()
+            .is_some_and(|c| c.contains(local_pos))
+    }
+
+    /// The suggestion list is drawn unclipped over the window, so a scroll
+    /// that may carry the editor out of view closes it.
+    fn on_ancestor_scrolled(&mut self) {
+        self.suggest_close();
     }
 
     fn needs_draw(&self) -> bool {

@@ -23,7 +23,17 @@ impl TextArea {
     /// the edit is one undo step (`undo.rs`). The text filter judges it first
     /// and may refuse it or cut it short (`text_filter.rs`).
     pub(super) fn insert_str(&mut self, s: &str) {
-        self.insert_str_as(s, EditKind::Other);
+        self.insert_str_as(s, EditKind::Other, None);
+    }
+
+    /// [`insert_str`](Self::insert_str), leaving the caret `caret` bytes
+    /// into the inserted text (after line-ending normalisation; moved back
+    /// to a character boundary and kept inside it) rather than after it. The
+    /// undo step's caret is that one too, so redo puts it back there. An
+    /// accepted suggestion with a caret offset inserts through here
+    /// (`suggestions.rs`).
+    pub(super) fn insert_str_with_caret(&mut self, s: &str, caret: usize) {
+        self.insert_str_as(s, EditKind::Other, Some(caret));
     }
 
     /// Insert one typed character at the cursor as [`insert_str`](Self::insert_str)
@@ -31,11 +41,12 @@ impl TextArea {
     /// (`undo_group.rs`).
     pub(super) fn insert_typed_char(&mut self, c: char) {
         let mut buf = [0u8; 4];
-        self.insert_str_as(c.encode_utf8(&mut buf), EditKind::Typed(c));
+        self.insert_str_as(c.encode_utf8(&mut buf), EditKind::Typed(c), None);
     }
 
-    /// [`insert_str`](Self::insert_str), recording the edit as `kind`.
-    fn insert_str_as(&mut self, s: &str, kind: EditKind) {
+    /// [`insert_str`](Self::insert_str), recording the edit as `kind`, the
+    /// caret `caret` bytes into the insert (`None`: after it).
+    fn insert_str_as(&mut self, s: &str, kind: EditKind, caret: Option<usize>) {
         if self.read_only {
             return;
         }
@@ -50,7 +61,10 @@ impl TextArea {
         let lo = lo.min(st.text.len());
         let hi = hi.min(st.text.len());
         let edit = replace_recorded(&mut st.text, lo..hi, s);
-        st.cursor = lo + s.len();
+        let in_insert = caret.map_or(s.len(), |c| {
+            crate::widgets::text_field_core::floor_char_boundary(s, c)
+        });
+        st.cursor = lo + in_insert;
         st.anchor = st.cursor;
         st.note_text_change();
         drop(st);

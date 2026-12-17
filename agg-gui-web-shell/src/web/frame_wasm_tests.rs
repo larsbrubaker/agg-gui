@@ -1,7 +1,7 @@
 //! Browser-runtime tests of the frame loop's failed-frame handling, through
 //! the production wiring in `frame.rs` and `frame_run.rs`: a run that throws
 //! partway, leaving the GPU state and the canvas cursor borrowed as a trap
-//! does, is reported once by the microtask queued as it began; afterwards no
+//! does, is reported once by a microtask queued when it throws; afterwards no
 //! run runs, no listener runs, and a GPU completion, the report probe and a
 //! cursor sync all return without panicking. The page-hide flush alone still
 //! reaches the host (its last chance to save before the reload), and skips
@@ -103,6 +103,38 @@ async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
     });
     let event = web_sys::Event::new("probe").expect("Event");
 
+    // Firefox can process queued microtasks inside a WebGL call when
+    // navigating away. Drain just the tasks queued by this run before
+    // returning from its body, while the guard is still active.
+    #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+        const pending = [];
+        let original;
+        export function holdTasks() {
+            original = globalThis.queueMicrotask;
+            globalThis.queueMicrotask = cb => pending.push(cb);
+        }
+        export function flushTasks() {
+            globalThis.queueMicrotask = original;
+            for (const cb of pending.splice(0)) cb();
+        }
+    ")]
+    extern "C" {
+        #[wasm_bindgen::prelude::wasm_bindgen(js_name = holdTasks)]
+        fn hold_tasks();
+        #[wasm_bindgen::prelude::wasm_bindgen(js_name = flushTasks)]
+        fn flush_tasks();
+    }
+    hold_tasks();
+    assert_eq!(
+        guarded(|| {
+            flush_tasks();
+            NextTick::Frame
+        }),
+        NextTick::Frame
+    );
+    assert!(running(), "a nested microtask stopped a live frame");
+    assert_eq!(FATAL_REPORTS.with(Cell::get), 0);
+
     // A run that finishes is no failure.
     assert_eq!(guarded(count_run), NextTick::Sleep);
     drain_microtasks().await;
@@ -136,7 +168,12 @@ async fn a_frame_cut_short_stops_the_page_once_and_nothing_panics_after() {
             wasm_bindgen::throw_str("a frame threw partway")
         });
     });
-    assert!(thrown.is_err(), "the run threw");
+    let error = thrown.expect_err("the run threw");
+    assert_eq!(
+        js_sys::Error::from(error).message().as_string().as_deref(),
+        Some("a frame threw partway"),
+        "the browser sees the original exception"
+    );
     assert_eq!(
         FATAL_REPORTS.with(Cell::get),
         0,

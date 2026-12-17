@@ -3,7 +3,9 @@
 //! another app pastes even though the page's own clipboard is empty, and it
 //! lands when the read resolves. `TextField`, `TextArea` and `RichTextEdit`,
 //! driven by a mouse through `App`, with the browser's asynchronous read
-//! simulated ([`crate::clipboard::system_paste::simulate`]).
+//! simulated ([`crate::clipboard::system_paste::simulate`]). A line a
+//! `TextArea` copied with nothing selected still pastes as a whole line when
+//! the read brings back the same text.
 
 use std::sync::Arc;
 
@@ -55,12 +57,25 @@ fn paste_through_menu<T: 'static>(
     menu_center: impl Fn(&T, TextMenuAction) -> Option<Point>,
     text: impl Fn(&T) -> String,
 ) -> (String, String) {
+    paste_read_through_menu(widget, menu_center, text, || {}, "XYZ")
+}
+
+/// [`paste_through_menu`], with `copy` run on the simulated clipboard first
+/// and the read resolved with `read`.
+fn paste_read_through_menu<T: 'static>(
+    widget: Box<dyn Widget>,
+    menu_center: impl Fn(&T, TextMenuAction) -> Option<Point>,
+    text: impl Fn(&T) -> String,
+    copy: impl FnOnce(),
+    read: &str,
+) -> (String, String) {
     let _profile = crate::input_profile::profile_test_lock();
     crate::input_profile::set_input_profile(crate::input_profile::InputProfile::Desktop);
     crate::set_device_scale(1.0);
     crate::ux_scale::set_ux_scale(1.0);
     let _clipboard = crate::clipboard::simulate();
     let reads = system_paste::simulate();
+    copy();
     let mut app = App::new(Box::new(Board::new(W, H).place(RECT, widget)));
     frame(&mut app);
     let middle = Point::new(RECT.x + 40.0, RECT.y + RECT.height * 0.5);
@@ -85,7 +100,7 @@ fn paste_through_menu<T: 'static>(
         before,
         "nothing pasted before it resolves"
     );
-    reads.resolve(Some("XYZ"));
+    reads.resolve(Some(read));
     frame(&mut app);
     let after = text(get::<T>(&mut app));
     (before, after)
@@ -128,4 +143,37 @@ fn a_rich_text_edits_menu_paste_reads_the_system_clipboard() {
         |e| e.plain_text(),
     );
     assert!(after.contains("XYZ") && after.contains("abc"), "{after:?}");
+}
+
+#[test]
+fn a_text_areas_line_copy_read_back_pastes_as_a_whole_line() {
+    let area = TextArea::new(font())
+        .with_text("abc")
+        .with_line_clipboard_when_empty(true);
+    let (_, after) = paste_read_through_menu::<TextArea>(
+        Box::new(area),
+        |a, x| a.menu_action_center(x),
+        |a| a.text(),
+        || crate::clipboard::set_line_text("XYZ\n"),
+        "XYZ\n",
+    );
+    assert_eq!(after, "XYZ\nabc", "the line goes in above the caret's line");
+}
+
+#[test]
+fn a_read_of_other_text_after_a_line_copy_pastes_at_the_caret() {
+    let area = TextArea::new(font())
+        .with_text("abc")
+        .with_line_clipboard_when_empty(true);
+    let (_, after) = paste_read_through_menu::<TextArea>(
+        Box::new(area),
+        |a, x| a.menu_action_center(x),
+        |a| a.text(),
+        || crate::clipboard::set_line_text("XYZ\n"),
+        "other\n",
+    );
+    assert!(
+        after.contains("other") && !after.starts_with("other"),
+        "{after:?}"
+    );
 }

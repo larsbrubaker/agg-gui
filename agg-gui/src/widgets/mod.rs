@@ -96,6 +96,7 @@ pub mod tooltip;
 pub(crate) mod touch_selection;
 pub mod tree_view;
 pub mod tumble_cube;
+pub mod weighted_wrap_row;
 pub mod window;
 pub mod window_title_bar;
 
@@ -208,4 +209,5 @@ pub use tooltip::{
 };
 pub use tree_view::{NodeGlyph, NodeIcon, ScrollAlign, TreeView, TreeViewEvent};
 pub use tumble_cube::{TumbleCube, TumbleCubeCamera, TumbleCubeGpuRenderer};
+pub use weighted_wrap_row::WeightedWrapRow;
 pub use window::{ClickAwayAction, CloseReason, Window, WindowShadow};

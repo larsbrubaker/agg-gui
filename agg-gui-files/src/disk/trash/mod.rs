@@ -12,11 +12,17 @@
 //! build has no disk folders, so there is nothing to trash there and every call fails. A move into
 //! that directory and back out on restore crosses volumes when it has to (`cross_volume.rs`: a
 //! rename, else a copy and the original's removal).
+//!
+//! Both of those moves first claim the name they move onto (`cross_volume::claim`: an empty file
+//! or folder, made only if nothing is there), so two moves at once never pick the same name: a
+//! trash into the directory takes the next free numbered name instead, and a restore whose path
+//! another restore or the user has taken meanwhile fails, never overwriting it. The freedesktop
+//! step claims its name the same way, by making the item's `.trashinfo` record exclusively.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use cross_volume::{move_item, FileOps, SYSTEM};
+use cross_volume::{claim, move_item, FileOps, MoveError, SYSTEM};
 
 mod cross_volume;
 #[cfg(test)]
@@ -105,25 +111,41 @@ fn system_trash(original: &Path) -> Result<TrashedItem, String> {
 }
 
 /// Puts a trashed item back at its original path. Refuses when something new already has that
-/// path, so a restore never overwrites the user's work. An item on another volume than its
-/// original path is copied back and removed from the trash (`cross_volume::move_item`).
+/// path, so a restore never overwrites the user's work, nor another restore to the same path
+/// running at the same moment (the path is claimed before the item moves). An item on another
+/// volume than its original path is copied back and removed from the trash
+/// (`cross_volume::move_item`).
 pub fn restore_from_trash(item: &TrashedItem) -> Result<(), String> {
     restore_with(item, &SYSTEM)
 }
 
 /// [`restore_from_trash`] with the file operations as a parameter (the tests' cross-device rename).
 fn restore_with(item: &TrashedItem, ops: &FileOps) -> Result<(), String> {
-    if std::fs::symlink_metadata(&item.original).is_ok() {
-        return Err(format!(
+    let original = &item.original;
+    let taken = || {
+        format!(
             "{}: an item with this name is already there",
-            item.original.display()
-        ));
+            original.display()
+        )
+    };
+    if std::fs::symlink_metadata(original).is_ok() {
+        return Err(taken());
     }
-    if let Some(parent) = item.original.parent() {
+    let folder = std::fs::symlink_metadata(&item.in_trash)
+        .map_err(|e| format!("{}: {e}", original.display()))?
+        .is_dir();
+    if let Some(parent) = original.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    move_item(&item.in_trash, &item.original, ops)
-        .map_err(|e| format!("{}: {e}", item.original.display()))?;
+    match claim(original, folder) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
+        Err(e) => return Err(format!("{}: {e}", original.display())),
+    }
+    move_item(&item.in_trash, original, folder, ops).map_err(|e| match e {
+        MoveError::NameTaken => taken(),
+        MoveError::Failed(e) => format!("{}: {e}", original.display()),
+    })?;
     if let Some(info) = &item.info_file {
         // The item is back; a leftover record would only list a missing file in the trash.
         let _ = std::fs::remove_file(info);
@@ -132,7 +154,8 @@ fn restore_with(item: &TrashedItem, ops: &FileOps) -> Result<(), String> {
 }
 
 /// The trash as a plain folder (the test directory): the item moves in under a name no other
-/// item there has. A directory on another volume than the item gets a copy of it, and the
+/// item there has, claimed before the move, so items trashed at the same moment under one name
+/// each get their own. A directory on another volume than the item gets a copy of it, and the
 /// original is removed (`cross_volume::move_item`).
 fn move_into_directory(original: &Path, directory: &Path) -> Result<TrashedItem, String> {
     move_into_directory_with(original, directory, &SYSTEM)
@@ -149,22 +172,35 @@ fn move_into_directory_with(
     let name = original
         .file_name()
         .ok_or_else(|| format!("{}: no name", original.display()))?;
-    let in_trash = unique_path(directory, Path::new(name));
-    move_item(original, &in_trash, ops).map_err(|e| format!("{}: {e}", original.display()))?;
-    Ok(TrashedItem {
-        original: original.to_path_buf(),
-        in_trash,
-        info_file: None,
-    })
+    let failed = |e: std::io::Error| format!("{}: {e}", original.display());
+    let folder = std::fs::symlink_metadata(original)
+        .map_err(failed)?
+        .is_dir();
+    // `directory/name`, or `directory/<stem> 2<.ext>`, `... 3`, ... while those are taken.
+    for n in 1..=MOST_NUMBERED_NAMES {
+        let in_trash = directory.join(numbered_name(Path::new(name), n));
+        match claim(&in_trash, folder) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(failed(e)),
+        }
+        match move_item(original, &in_trash, folder, ops) {
+            Ok(()) => {
+                return Ok(TrashedItem {
+                    original: original.to_path_buf(),
+                    in_trash,
+                    info_file: None,
+                })
+            }
+            Err(MoveError::NameTaken) => continue,
+            Err(MoveError::Failed(e)) => return Err(failed(e)),
+        }
+    }
+    Err(format!("{}: no free name in the trash", original.display()))
 }
 
-/// `directory/name`, or `directory/<stem> 2<.ext>`, `... 3`, ... when that is taken.
-fn unique_path(directory: &Path, name: &Path) -> PathBuf {
-    (1u64..)
-        .map(|n| directory.join(numbered_name(name, n)))
-        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
-        .unwrap_or_else(|| directory.join(name))
-}
+/// How many numbered names a trash into a directory tries before it gives up.
+const MOST_NUMBERED_NAMES: u64 = 100_000;
 
 /// `name` for `n` = 1, else `<stem> <n><.ext>`.
 pub(super) fn numbered_name(name: &Path, n: u64) -> PathBuf {

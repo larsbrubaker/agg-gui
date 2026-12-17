@@ -152,6 +152,14 @@ pub trait DrawCtx {
     /// subpath that precedes it.
     fn circle(&mut self, cx: f64, cy: f64, r: f64);
 
+    /// Fill non-overlapping circles of equal radius with the current paint.
+    /// Replaces the current path and leaves it empty. Backends may tessellate
+    /// one circle and translate it to each center. Use a compound path instead
+    /// when circles overlap and the winding rule determines the result.
+    fn fill_disjoint_circles(&mut self, centers: &[(f64, f64)], radius: f64) {
+        defaults::fill_disjoint_circles(self, centers, radius);
+    }
+
     #[doc = include_str!("draw_ctx/docs/ellipse.md")]
     #[allow(clippy::too_many_arguments)]
     fn ellipse(

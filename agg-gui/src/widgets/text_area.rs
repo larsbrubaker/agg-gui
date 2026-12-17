@@ -53,6 +53,10 @@
 //!     `stateful_highlight.rs`), cached per line so an edit re-highlights only
 //!     the lines whose state it changed, and only down to the last painted row.
 //!
+//!   * caret suggestions ([`with_text_suggestions`](TextArea::with_text_suggestions),
+//!     `suggestions.rs`): a completion or snippet list hanging below the word
+//!     being typed, shared with `TextField`.
+//!
 //!   * undo / redo (`undo.rs`, agg-sharp's `TextEditUndoHistory`): every
 //!     edit one step, Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z and Ctrl+Y, and
 //!     [`set_text_as_undo_baseline`](TextArea::set_text_as_undo_baseline) so
@@ -353,6 +357,11 @@ pub struct TextArea {
     /// Read-only: focus, selection and copy without edits; see
     /// `text_area/read_only.rs`.
     read_only: bool,
+    /// Copy with nothing selected copies the caret's line; see
+    /// `text_area/line_clipboard.rs`.
+    line_clipboard_when_empty: bool,
+    /// Caret suggestions; see `text_area/suggestions.rs`.
+    suggestions: Option<crate::widgets::text_suggestion::AttachedSuggestions>,
 }
 
 impl TextArea {
@@ -428,6 +437,8 @@ impl TextArea {
             enabled: true,
             enabled_cell: None,
             read_only: false,
+            line_clipboard_when_empty: false,
+            suggestions: None,
         }
     }
 
@@ -555,87 +566,6 @@ impl TextArea {
     fn mark_dirty(&mut self) {
         self.cached_wrap_width = -1.0;
     }
-
-    // ── Content-alignment geometry ────────────────────────────────────────
-    //
-    // Alignment shifts where wrapped lines sit inside the padded inner rect.
-    // These helpers are the single source of truth for that offset math so
-    // paint, cursor overlay, hit-testing and cursor-position queries all agree.
-
-    /// Resolved horizontal alignment (cell binding wins over the static value).
-    fn resolved_h_align(&self) -> TextHAlign {
-        self.h_align_cell
-            .as_ref()
-            .map(|c| c.get())
-            .unwrap_or(self.content_h_align)
-    }
-
-    /// Resolved vertical alignment (cell binding wins over the static value).
-    fn resolved_v_align(&self) -> TextVAlign {
-        self.v_align_cell
-            .as_ref()
-            .map(|c| c.get())
-            .unwrap_or(self.content_v_align)
-    }
-
-    /// Inner content width (widget width minus horizontal padding).
-    fn inner_width(&self) -> f64 {
-        (self.bounds.width
-            - self.padding * 2.0
-            - crate::widgets::scrollbar::editor_gutter(self.vbar.content, self.inner_height()))
-        .max(0.0)
-    }
-
-    /// Vertical shift (downward, in the Y-up frame) applied to the whole line
-    /// block to honour [`TextVAlign`]. `0` for `Top`.
-    fn v_align_shift(&self) -> f64 {
-        let content_h = self.row_count() as f64 * self.cached_line_h;
-        let inner_h = (self.bounds.height - self.padding * 2.0).max(0.0);
-        let slack = (inner_h - content_h).max(0.0);
-        match self.resolved_v_align() {
-            TextVAlign::Top => 0.0,
-            TextVAlign::Center => slack * 0.5,
-            TextVAlign::Bottom => slack,
-        }
-    }
-
-    /// Y coordinate (Y-up) of the TOP edge of visual line 0.
-    ///
-    /// Folds in the internal vertical scroll offset: as the user scrolls down
-    /// (`vbar.offset` grows), line 0 rises above the visible top edge and lower
-    /// lines come into view. Every geometry query (paint, hit-test, cursor
-    /// overlay, scroll-to-cursor) routes through here, so they all agree.
-    fn content_top_y(&self) -> f64 {
-        // While rastering the over-scan band, positioning uses the band's fixed
-        // anchor (set in `paint`), so the cached bitmap is stable as the user
-        // scrolls and only the blit offset moves. Everywhere else (hit-test,
-        // caret overlay, scroll math) uses the live offset.
-        let offset = self.render_band_offset.get().unwrap_or(self.vbar.offset);
-        self.bounds.height - self.padding - self.v_align_shift() + offset
-    }
-
-    /// Y coordinate (Y-up) of the top edge of visual line `i`.
-    fn line_top_y(&self, i: usize) -> f64 {
-        self.content_top_y() - i as f64 * self.cached_line_h
-    }
-
-    /// Horizontal start (x) of a line's rendered text, honouring [`TextHAlign`].
-    /// Only a centred or right-aligned line is measured: a left-aligned one
-    /// starts at the padding whatever its width, and an unwrapped line can be
-    /// megabytes long.
-    fn line_x_start(&self, line: &RowRef<'_>) -> f64 {
-        let slack = || {
-            // Kept with a long row once measured (`long_row.rs`).
-            let line_w = self.row_width(line);
-            (self.inner_width() - line_w).max(0.0)
-        };
-        let shift = match self.resolved_h_align() {
-            TextHAlign::Left => 0.0,
-            TextHAlign::Center => slack() * 0.5,
-            TextHAlign::Right => slack(),
-        };
-        self.padding + shift - self.h_offset
-    }
 }
 
 pub use history::TextAreaHistory;
@@ -663,6 +593,7 @@ mod ime;
 mod keyboard_hints;
 mod layout_park;
 mod lazy_wrap;
+mod line_clipboard;
 mod line_index;
 mod line_query;
 mod line_tree;
@@ -676,6 +607,7 @@ mod rows;
 mod scroll;
 mod sig;
 mod stateful_highlight;
+mod suggestions;
 mod text_edit;
 mod text_filter;
 mod touch_select;
@@ -736,6 +668,10 @@ mod lazy_wrap_tests;
 #[cfg(test)]
 mod lazy_wrap_view_tests;
 #[cfg(test)]
+mod line_clipboard_tests;
+#[cfg(test)]
+mod line_cut_paste_tests;
+#[cfg(test)]
 mod line_index_tests;
 #[cfg(test)]
 mod line_query_tests;
@@ -777,6 +713,8 @@ mod strip_highlight_tests;
 mod strip_spacing_tests;
 #[cfg(test)]
 mod strip_stale_tests;
+#[cfg(test)]
+mod suggestions_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

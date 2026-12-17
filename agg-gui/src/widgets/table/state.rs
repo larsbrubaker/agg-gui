@@ -27,6 +27,7 @@ pub(crate) struct TableState {
     /// header can stay aligned with the scrolled body.
     pub(crate) h_offset: Rc<Cell<f64>>,
     pub(crate) resizable: Rc<Cell<bool>>,
+    pub(crate) bands: Option<super::RowBands>,
     pub(crate) striped: Rc<Cell<bool>>,
     pub(crate) overline_pred: Rc<RefCell<Option<RowPredicate>>>,
     pub(crate) sense_click: Rc<Cell<bool>>,
@@ -55,6 +56,7 @@ impl TableState {
             content_w: Rc::new(Cell::new(0.0)),
             h_offset: Rc::new(Cell::new(0.0)),
             resizable: Rc::new(Cell::new(true)),
+            bands: None,
             striped: Rc::new(Cell::new(false)),
             overline_pred: Rc::new(RefCell::new(None)),
             sense_click: Rc::new(Cell::new(false)),

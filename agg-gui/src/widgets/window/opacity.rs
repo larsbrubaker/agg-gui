@@ -20,6 +20,20 @@ use super::*;
 use crate::widget::CompositingLayer;
 
 impl Window {
+    /// Pace open and close fades on both retained and software renderers.
+    /// The callback is read during the transition. Zero settles immediately.
+    /// Without this option the default retained fade and direct software
+    /// rendering are unchanged.
+    pub fn with_visibility_fps(mut self, fps: impl Fn() -> u32 + 'static) -> Self {
+        self.visibility_fps = Some(Box::new(fps));
+        self
+    }
+
+    pub(super) fn tick_visibility(&mut self) -> f64 {
+        let fps = self.visibility_fps.as_ref().map(|read| read());
+        self.visibility_anim.tick_at_rate(fps)
+    }
+
     /// Whole-window opacity, `0.0` (invisible) to `1.0` (opaque, the default).
     pub fn backbuffer_opacity(&self) -> f64 {
         self.backbuffer_opacity
@@ -48,7 +62,11 @@ impl Window {
     /// The transient compositing layer that applies the opacity when the
     /// retained backbuffer path is not in use, or `None` when opaque.
     pub(super) fn opacity_layer(&self) -> Option<CompositingLayer> {
-        if self.backbuffer_opacity >= 1.0 {
+        if !self.is_visible() && self.frame_visibility.is_none() {
+            return None;
+        }
+        let alpha = self.backbuffer_opacity * self.frame_visibility.unwrap_or(1.);
+        if alpha >= 1.0 {
             return None;
         }
         let (left, bottom, right, top) = if self.chrome {
@@ -56,12 +74,6 @@ impl Window {
         } else {
             (0.0, 0.0, 0.0, 0.0)
         };
-        Some(CompositingLayer::new(
-            left,
-            bottom,
-            right,
-            top,
-            self.backbuffer_opacity,
-        ))
+        Some(CompositingLayer::new(left, bottom, right, top, alpha))
     }
 }

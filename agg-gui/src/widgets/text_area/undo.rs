@@ -138,6 +138,17 @@ impl TextArea {
         history.undo.break_group_if_caret_moved(&st);
     }
 
+    /// [`begin_undoable_edit`](Self::begin_undoable_edit), then make the
+    /// caret and selection as they are now the ones undoing the next step
+    /// puts back, for an edit away from the caret (the line clipboard's cut
+    /// and line paste, `line_clipboard.rs`) where the caret the last step left
+    /// would be the wrong place to return to.
+    pub(super) fn begin_undoable_edit_at_caret(&mut self) {
+        self.begin_undoable_edit();
+        let st = self.edit.borrow();
+        self.history.inner_mut().undo.take_caret(&st);
+    }
+
     /// Make the edit just applied one undo step of its own (C#'s
     /// `RecordEdit`). An edit that left the text as it was (a backspace at
     /// the start) adds no step. The history finds what changed by comparing
@@ -252,8 +263,10 @@ impl TextArea {
     /// `SetTextAsUndoBaseline`): loading a document is not an undo step.
     /// Line ends are normalised to `'\n'`, the caret following its
     /// character. Fires [`on_change`](Self::on_change) as C#'s
-    /// `OnTextChanged` does.
+    /// `OnTextChanged` does. Closes an open suggestion list: its span was
+    /// the old text's.
     pub fn set_text_as_undo_baseline(&mut self, text: &str, char_index: usize) {
+        self.suggest_close();
         let (text, index) = normalize_with_capacity(text, char_index, buffer_capacity(text.len()));
         {
             let mut st = self.edit.borrow_mut();
@@ -272,12 +285,14 @@ impl TextArea {
     /// Replace the text programmatically (C#'s `Text` setter): line ends are
     /// normalised, and new text puts the caret at its start with nothing
     /// selected. It is not an undo step, but the next edit's undo returns to
-    /// it. Setting the text the area already holds changes nothing.
+    /// it. Setting the text the area already holds changes nothing; new text
+    /// closes an open suggestion list, whose span was the old text's.
     pub fn set_text(&mut self, text: &str) {
         let (text, _) = normalize_with_capacity(text, 0, buffer_capacity(text.len()));
         if self.edit.borrow().text == text {
             return;
         }
+        self.suggest_close();
         {
             let mut st = self.edit.borrow_mut();
             st.text = text;

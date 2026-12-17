@@ -59,14 +59,16 @@ impl TextArea {
     }
 
     /// Change the read-only flag after the area is built. Turning it on
-    /// cancels an input-method composition in progress; focus, the caret and
-    /// the selection stay.
+    /// cancels an input-method composition in progress and closes the
+    /// suggestion list (`suggestions.rs`); focus, the caret and the
+    /// selection stay.
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only == read_only {
             return;
         }
         if read_only {
             self.end_composition(true);
+            self.suggest_close();
         }
         self.read_only = read_only;
         crate::animation::request_draw();

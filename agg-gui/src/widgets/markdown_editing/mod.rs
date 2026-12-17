@@ -84,12 +84,16 @@
 //!   `RichEditorKeyboard.Apply`); `editor_keyboard` its keys
 //!   (`RichEditorKeyboard.cs`), [`editor_mouse`] its mouse
 //!   (`RichEditorMouse.cs`) and `editor_clipboard` cut, copy and paste
-//!   (`RichEditorClipboard.cs`).
+//!   (`RichEditorClipboard.cs`), with `editor_line_clipboard` the Rust-only
+//!   whole-block copy, cut and paste with nothing selected, and
+//!   `suggestion_text` the text a caret suggestion provider is asked about
+//!   and an accepted suggestion's edit.
 //! * [`edit_widget`] — [`RichMarkdownEditWidget`], the editor as an agg-gui
 //!   widget over the state (`RichMarkdownEditWidget.cs`); `edit_widget_events`
 //!   its events, scroll bar, auto-scroll and painting, [`raw_hosts`] the Raw
 //!   blocks' rendered hosts and [`image_cache`] its images
-//!   (`RichImageCache.cs`).
+//!   (`RichImageCache.cs`); `editor_suggestions` its Rust-only caret
+//!   suggestion list ([`crate::widgets::TextSuggestionController`]).
 //! * [`format_toolbar`] — [`MarkdownFormatToolbar`], the formatting strip
 //!   acting through [`RichEditCommands`] (`MarkdownFormatToolbar.cs`), with
 //!   `format_toolbar_widgets` its buttons, groups and size list
@@ -126,8 +130,10 @@ pub mod edit_widget;
 mod edit_widget_events;
 mod editor_clipboard;
 mod editor_keyboard;
+mod editor_line_clipboard;
 pub mod editor_mouse;
 pub mod editor_state;
+mod editor_suggestions;
 mod escaping;
 pub mod format_toolbar;
 mod format_toolbar_cells;
@@ -157,6 +163,7 @@ pub mod rich_markdown_editor;
 pub mod selection;
 mod selection_offsets;
 pub mod style_operations;
+mod suggestion_text;
 pub mod table_code_operations;
 pub mod table_layout;
 mod toolbar_icons;
@@ -197,4 +204,5 @@ pub use link_editor::{with_scheme, MarkdownLinkEditor};
 pub use raw_hosts::{RichRawHost, RichRawHosts};
 pub use rich_markdown_editor::RichMarkdownEditor;
 pub use selection::RichSelection;
+pub use suggestion_text::SUGGESTION_ATOM_CHAR;
 pub use table_layout::{RichTableCellLayout, RichTableGridSnap, RichTableLayout};

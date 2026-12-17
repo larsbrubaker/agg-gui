@@ -1,10 +1,11 @@
 //! A trash directory on another volume than the item (`cross_volume.rs`), tested on one volume: the
 //! move into the directory (`move_into_directory_with`) and the restore out of it (`restore_with`)
 //! are given a rename that reports a cross-device move, as one between two volumes does, or a file
-//! copy that fails part way. Unit tests rather than `tests/disk/trash.rs` because those two
-//! operations are a parameter the public functions fix to `std::fs`'s own. Every test works in its
-//! own scratch folder under the system temp folder and never touches the process's trash
-//! directory (`set_trash_directory`), which `tests/disk` sets.
+//! copy that fails part way, or a rename that refuses a folder onto a folder, as `MoveFileExW` does
+//! on a volume without POSIX rename semantics. Unit tests rather than `tests/disk/trash.rs` because
+//! those two operations are a parameter the public functions fix to `std::fs`'s own. Every test
+//! works in its own scratch folder under the system temp folder and never touches the process's
+//! trash directory (`set_trash_directory`), which `tests/disk` sets.
 
 use std::cell::Cell;
 use std::io;
@@ -307,16 +308,21 @@ fn a_folder_holding_a_symbolic_link_stays_put_across_volumes() {
     assert_eq!(tree(&trash), vec![(String::new(), None)]);
 }
 
-/// What another thread trashing a same-named folder into the same directory leaves at the
-/// destination when it takes the name between `unique_path`'s look and this move: a folder of its
-/// own, with a file in it.
+/// What a writer that ignores the move's claim leaves at the claimed name: it replaced the move's
+/// placeholder with a folder of its own, with a file in it.
 fn their_folder(to: &Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir()) {
+        std::fs::remove_dir(to)?;
+    } else {
+        std::fs::remove_file(to)?;
+    }
     std::fs::create_dir_all(to.join("Theirs"))?;
     std::fs::write(to.join("Theirs").join("t.stl"), b"theirs")
 }
 
-/// A cross-device move onto a folder that appeared at the chosen name meanwhile fails and leaves
-/// that folder and everything in it as it was, and the original too.
+/// A cross-device move onto a claimed name whose placeholder a writer that ignores claims
+/// replaced meanwhile fails and leaves that folder and everything in it as it was, and the
+/// original too.
 #[test]
 fn a_folder_never_replaces_a_destination_taken_meanwhile() {
     let scratch = Scratch::new();
@@ -345,7 +351,7 @@ fn a_folder_never_replaces_a_destination_taken_meanwhile() {
     assert_eq!(tree(&folder), before, "the original is as it was");
 }
 
-/// The same for a file: the file that appeared at the chosen name keeps its bytes.
+/// The same for a file: the bytes written over the placeholder at the claimed name are kept.
 #[test]
 fn a_file_never_overwrites_a_destination_taken_meanwhile() {
     let scratch = Scratch::new();
@@ -365,8 +371,8 @@ fn a_file_never_overwrites_a_destination_taken_meanwhile() {
     assert_eq!(std::fs::read(&path).unwrap(), b"mine");
 }
 
-/// An item that is itself a symbolic link is refused before anything is made, so a destination
-/// that appeared meanwhile is left alone.
+/// An item that is itself a symbolic link is refused before anything is copied, so what a writer
+/// put at the claimed name meanwhile is left alone.
 #[cfg(unix)]
 #[test]
 fn a_symbolic_link_refused_across_volumes_leaves_a_taken_destination_alone() {
@@ -519,4 +525,84 @@ fn a_folder_that_cannot_be_removed_after_the_copy_keeps_the_copy_and_names_it() 
     let copy = trash.join("Brackets");
     assert!(error.contains(&copy.display().to_string()), "{error}");
     assert_eq!(tree(&copy), before, "the whole copy is kept");
+}
+
+/// A rename that refuses to rename a folder onto anything that is there, as `MoveFileExW` does on
+/// a volume without POSIX rename semantics (FAT, exFAT), even onto an empty folder.
+fn refuses_folder_onto_folder(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() && std::fs::symlink_metadata(to).is_ok() {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    std::fs::rename(from, to)
+}
+
+/// Where a folder can't be renamed onto its empty placeholder, the placeholder is given up and the
+/// folder renamed onto the name, into the trash and back out, whole and with nothing left behind.
+#[test]
+fn a_folder_moves_where_a_folder_cannot_replace_its_placeholder() {
+    let scratch = Scratch::new();
+    let trash = scratch.path().join("Trash");
+    let folder = brackets(scratch.path());
+    let before = tree(&folder);
+    let ops = FileOps {
+        rename: &refuses_folder_onto_folder,
+        ..SYSTEM
+    };
+
+    let trashed = move_into_directory_with(&folder, &trash, &ops).unwrap();
+    assert_eq!(trashed.in_trash, trash.join("Brackets"));
+    assert!(!folder.exists());
+    assert_eq!(tree(&trashed.in_trash), before);
+
+    restore_with(&trashed, &ops).unwrap();
+    assert_eq!(tree(&folder), before);
+    assert_eq!(
+        tree(&trash),
+        vec![(String::new(), None)],
+        "the trash is empty"
+    );
+}
+
+/// When something takes the name in the instant the placeholder is given up, the folder is not
+/// put over it: the trash takes the next name, and a restore fails, each leaving what took the
+/// name as it was.
+#[test]
+fn a_name_taken_while_its_placeholder_is_given_up_is_left_alone() {
+    let scratch = Scratch::new();
+    let trash = scratch.path().join("Trash");
+    let folder = brackets(scratch.path());
+    let before = tree(&folder);
+    // The first time the name is free again, a folder of someone else's appears there.
+    let taken = Cell::new(false);
+    let racing = |from: &Path, to: &Path| -> io::Result<()> {
+        if from.is_dir() && std::fs::symlink_metadata(to).is_err() && !taken.get() {
+            taken.set(true);
+            std::fs::create_dir(to)?;
+            std::fs::write(to.join("t.stl"), b"theirs")?;
+        }
+        refuses_folder_onto_folder(from, to)
+    };
+    let ops = FileOps {
+        rename: &racing,
+        ..SYSTEM
+    };
+    let theirs = vec![
+        (String::new(), None),
+        ("t.stl".to_string(), Some(b"theirs".to_vec())),
+    ];
+
+    let trashed = move_into_directory_with(&folder, &trash, &ops).unwrap();
+    assert_eq!(trashed.in_trash, trash.join("Brackets 2"), "the next name");
+    assert_eq!(tree(&trash.join("Brackets")), theirs);
+    assert_eq!(tree(&trashed.in_trash), before);
+
+    taken.set(false);
+    let error = restore_with(&trashed, &ops).unwrap_err();
+    assert!(error.contains("already there"), "{error}");
+    assert_eq!(tree(&folder), theirs, "what took the path is as it was");
+    assert_eq!(
+        tree(&trashed.in_trash),
+        before,
+        "the item stays in the trash"
+    );
 }

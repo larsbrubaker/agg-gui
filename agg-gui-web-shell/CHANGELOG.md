@@ -8,6 +8,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Fixed
+
+- A nested microtask during a Firefox WebGL frame can no longer stop a
+  healthy app during reload. Actual exceptions and traps still stop the
+  frame loop and report the original error to the browser.
+
 ## [0.10.0] - 2026-12-12
 
 ### Changed

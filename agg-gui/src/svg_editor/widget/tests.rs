@@ -1,9 +1,10 @@
 //! Tests of the self-contained `SvgEditor` driven through its own events: edge and fill drags,
-//! double-click splits, Fit curves on sampled outlines (slices of cylinders and rounded cubes)
-//! and the grid snap, each checked for one undo step that restores the drawing exactly.
+//! double-click splits, fills moving and deleted with their holes, Fit curves on sampled outlines
+//! (slices of cylinders and rounded cubes) and the grid snap, each checked for one undo step that
+//! restores the drawing exactly.
 use super::*;
 use crate::Modifiers;
-fn editor(data: &str) -> SvgEditor {
+pub(super) fn editor(data: &str) -> SvgEditor {
     let e = SvgEditor::new(Arc::new(
         Font::from_slice(include_bytes!("../../../../demo/assets/CascadiaCode.ttf")).unwrap(),
     ));
@@ -18,6 +19,11 @@ fn press(e: &mut SvgEditor, p: Point) {
         modifiers: Modifiers::default(),
     });
 }
+/// Selects the shape whose fill is at `p`, which is what makes a drag on that fill move it.
+fn select_shape(e: &mut SvgEditor, p: Point) {
+    press(e, p);
+    release(e, p);
+}
 fn release(e: &mut SvgEditor, p: Point) {
     e.on_event(&Event::MouseUp {
         pos: p,
@@ -25,7 +31,7 @@ fn release(e: &mut SvgEditor, p: Point) {
         modifiers: Modifiers::default(),
     });
 }
-fn key(e: &mut SvgEditor, key: Key) {
+pub(super) fn key(e: &mut SvgEditor, key: Key) {
     e.on_event(&Event::KeyDown {
         key,
         modifiers: Modifiers {
@@ -45,6 +51,9 @@ fn edge_body_and_close_have_single_step_undo_and_redo() {
     ] {
         let mut e = editor(BOX);
         let before = e.path();
+        if moved.len() == 4 {
+            select_shape(&mut e, Point::new(x, y));
+        }
         press(&mut e, Point::new(x, y));
         for i in 1..=10 {
             e.on_event(&Event::MouseMove {
@@ -72,10 +81,12 @@ fn edge_body_and_close_have_single_step_undo_and_redo() {
 fn escape_rolls_back_and_open_interiors_are_empty() {
     let mut e = editor(BOX);
     let before = e.path();
+    select_shape(&mut e, Point::new(50., 50.));
     press(&mut e, Point::new(50., 50.));
     e.on_event(&Event::MouseMove {
         pos: Point::new(60., 70.),
     });
+    assert_ne!(before, e.path());
     key(&mut e, Key::Escape);
     release(&mut e, Point::new(60., 70.));
     assert_eq!(before, e.path());
@@ -150,6 +161,196 @@ fn holes_allow_marquee_and_grid_snaps_the_edge_as_a_unit() {
     assert_eq!(e.path().contours[0].anchor(1), Point::new(100., 10.));
     assert_eq!(e.path().contours[1].start, Point::new(25., 25.));
 }
+
+/// Outline, hole, island in the hole, and a second ring beside them.
+pub(super) const RINGS: &str = "M0 0 H100 V100 H0 Z M20 20 H80 V80 H20 Z M40 40 H60 V60 H40 Z \
+                     M200 0 H300 V100 H200 Z M220 20 H280 V80 H220 Z";
+
+pub(super) fn shifted(path: &Path, moved: &[usize], dx: f64, dy: f64) -> Path {
+    let contours = path.contours.iter().enumerate().map(|(i, c)| {
+        if moved.contains(&i) {
+            c.map(|p| Point::new(p.x + dx, p.y + dy))
+        } else {
+            c.clone()
+        }
+    });
+    Path {
+        contours: contours.collect(),
+    }
+}
+
+#[test]
+fn dragging_a_selected_fill_moves_its_outline_and_holes_as_one() {
+    for (x, y, moved) in [
+        (10., 50., vec![0, 1]),
+        (50., 50., vec![2]),
+        (210., 50., vec![3, 4]),
+    ] {
+        let mut e = editor(RINGS);
+        let before = e.path();
+        select_shape(&mut e, Point::new(x, y));
+        press(&mut e, Point::new(x, y));
+        for i in 1..=7 {
+            e.on_event(&Event::MouseMove {
+                pos: Point::new(x + i as f64, y - 2. * i as f64),
+            });
+        }
+        release(&mut e, Point::new(x + 7., y - 14.));
+        let after = e.path();
+        assert_eq!(after, shifted(&before, &moved, 7., -14.));
+        assert_eq!(e.host.state.borrow().undo.len(), 1);
+        key(&mut e, Key::Char('z'));
+        assert_eq!(e.path(), before);
+        key(&mut e, Key::Char('y'));
+        assert_eq!(e.path(), after);
+    }
+}
+
+#[test]
+fn deleting_a_clicked_fill_takes_its_holes_and_leaves_the_island() {
+    let mut e = editor(RINGS);
+    let before = e.path();
+    press(&mut e, Point::new(10., 50.));
+    release(&mut e, Point::new(10., 50.));
+    assert_eq!(e.path(), before);
+    e.host.command(EditorCommand::Delete);
+    assert_eq!(e.path().contours, before.contours[2..]);
+    key(&mut e, Key::Char('z'));
+    assert_eq!(e.path(), before);
+}
+
+/// Two rings that overlap, outline and hole each. The press is in the first ring's metal and
+/// also inside the second ring's hole, the smallest contour there.
+#[test]
+fn a_fill_under_another_shapes_hole_moves_and_deletes_its_own_shape() {
+    let circle = |x: f64, r: f64| {
+        let (l, h) = (x - r, x + r);
+        let k = r * 0.5522847498;
+        format!(
+            "M{h} 0 C{h} {k} {a} {r} {x} {r} C{b} {r} {l} {k} {l} 0 \
+             C{l} -{k} {b} -{r} {x} -{r} C{a} -{r} {h} -{k} {h} 0 Z ",
+            a = x + k,
+            b = x - k,
+        )
+    };
+    let data = circle(0., 200.) + &circle(0., 160.) + &circle(240., 200.) + &circle(240., 160.);
+    for (x, moved, left) in [(180., [0, 1], 2..4), (60., [2, 3], 0..2)] {
+        let mut e = editor(&data);
+        let before = e.path();
+        select_shape(&mut e, Point::new(x, 0.5));
+        press(&mut e, Point::new(x, 0.5));
+        e.on_event(&Event::MouseMove {
+            pos: Point::new(x + 6., 4.5),
+        });
+        release(&mut e, Point::new(x + 6., 4.5));
+        assert_eq!(e.path(), shifted(&before, &moved, 6., 4.));
+        key(&mut e, Key::Char('z'));
+        // Undo asks for the view to be fitted again.
+        e.host.state.borrow_mut().zoom = 1.;
+        press(&mut e, Point::new(x, 0.5));
+        release(&mut e, Point::new(x, 0.5));
+        e.host.command(EditorCommand::Delete);
+        assert_eq!(e.path().contours, before.contours[left]);
+        key(&mut e, Key::Char('z'));
+        assert_eq!(e.path(), before);
+    }
+}
+
+/// With a fill picked, the curve handles of its hole are drawn and can be dragged, and those of
+/// a neighbouring shape are not.
+#[test]
+fn a_picked_fill_shows_the_handles_of_all_its_contours() {
+    let data = "M0 0 C30 -30 170 -30 200 0 V200 H0 Z M60 60 C80 90 120 90 140 60 V140 H60 Z \
+                M300 0 C320 30 380 30 400 0 V100 H300 Z";
+    let accent = |e: &mut SvgEditor, at: Point| {
+        let (w, h) = (600, 500);
+        e.layout(Size::new(w as f64, h as f64));
+        e.set_bounds(Rect::new(0., 0., w as f64, h as f64));
+        let mut fb = crate::Framebuffer::new(w, h);
+        e.paint(&mut crate::GfxCtx::new(&mut fb));
+        let i = 4 * (at.y as usize * w as usize + at.x as usize);
+        let p = &fb.pixels()[i..i + 3];
+        // The handle's own teal, which neither the fill's tint nor the paper comes near.
+        p[0] < 40 && p[1] > 100 && p[2] > 140
+    };
+    let mut e = editor(data);
+    e.host.state.borrow_mut().origin = Point::new(50., 100.);
+    let (outline, hole, other) = (
+        Point::new(80., 70.),
+        Point::new(130., 190.),
+        Point::new(370., 130.),
+    );
+    for p in [outline, hole, other] {
+        assert!(!accent(&mut e, p), "{p:?} before the press");
+    }
+    press(&mut e, Point::new(70., 250.));
+    release(&mut e, Point::new(70., 250.));
+    assert!(accent(&mut e, outline));
+    assert!(accent(&mut e, hole));
+    assert!(!accent(&mut e, other));
+    press(&mut e, hole);
+    e.on_event(&Event::MouseMove {
+        pos: Point::new(137., 193.),
+    });
+    release(&mut e, Point::new(137., 193.));
+    let Segment::Cubic(h, ..) = e.path().contours[1].segments[0] else {
+        panic!("expected a curve")
+    };
+    assert_eq!(h, Point::new(87., 93.));
+}
+
+/// A band dragged from the empty canvas and cancelled gives the clicked fill back, holes included.
+#[test]
+fn a_cancelled_band_restores_the_clicked_shape() {
+    let mut e = editor(RINGS);
+    press(&mut e, Point::new(10., 50.));
+    release(&mut e, Point::new(10., 50.));
+    press(&mut e, Point::new(150., 150.));
+    e.on_event(&Event::MouseMove {
+        pos: Point::new(170., 170.),
+    });
+    key(&mut e, Key::Escape);
+    e.host.command(EditorCommand::Delete);
+    assert_eq!(e.path().contours.len(), 3);
+}
+
+#[test]
+fn mirrored_shapes_move_with_their_holes_on_both_sides() {
+    // Two rings that mirror each other: the far one follows the other way.
+    let mut e = editor(RINGS);
+    let rings =
+        "M0 0 H100 V100 H0 Z M20 20 H80 V80 H20 Z M200 0 V100 H300 V0 Z M220 20 V80 H280 V20 Z";
+    e.load(rings).unwrap();
+    e.host.state.borrow_mut().zoom = 1.;
+    e.host.state.borrow_mut().command(AXES[0]);
+    let before = e.path();
+    select_shape(&mut e, Point::new(10., 50.));
+    press(&mut e, Point::new(10., 50.));
+    e.on_event(&Event::MouseMove {
+        pos: Point::new(15., 53.),
+    });
+    release(&mut e, Point::new(15., 53.));
+    let near = shifted(&before, &[0, 1], 5., 3.);
+    assert_eq!(e.path(), shifted(&near, &[2, 3], -5., 3.));
+    e.host.command(EditorCommand::Delete);
+    assert!(e.path().contours.is_empty());
+
+    // One ring across the mirror line, its two holes mirroring each other: it only moves along
+    // the line, and stays rigid.
+    e.load("M0 0 H100 V60 H0 Z M10 20 H30 V40 H10 Z M90 20 V40 H70 V20 Z")
+        .unwrap();
+    e.host.state.borrow_mut().zoom = 1.;
+    e.host.state.borrow_mut().command(AXES[0]);
+    let before = e.path();
+    select_shape(&mut e, Point::new(50., 30.));
+    press(&mut e, Point::new(50., 30.));
+    e.on_event(&Event::MouseMove {
+        pos: Point::new(55., 33.),
+    });
+    release(&mut e, Point::new(55., 33.));
+    assert_eq!(e.path(), shifted(&before, &[0, 1, 2], 0., 3.));
+}
+
 #[test]
 fn a_closed_sampled_ring_keeps_its_seam_and_bends_on_the_return() {
     let mut path = Path::parse("M10 0 L7 7 L0 10 L-7 7 L-10 0 L-7 -7 L0 -10 L7 -7 Z").unwrap();

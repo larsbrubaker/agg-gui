@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Fixed
+
+- Two items with one name trashed at the same moment into a trash directory set with
+  `set_trash_directory` could both pick the same free name, and the second move replaced the
+  first item (a folder failed instead); two restores to one path at once could likewise overwrite
+  each other, or an item the user had just made there. A trash into the directory and a restore
+  now claim the name first (an empty file or folder, made only if nothing is there): a trash takes
+  the next free numbered name, and a restore whose path is taken fails and leaves the item in the
+  trash. Where a folder can't be renamed onto its empty placeholder (Windows on a FAT or exFAT
+  volume), the placeholder is given up and the folder renamed onto the name; should something take
+  the name in that instant, the trash tries the next name and a restore fails, never replacing
+  what took it.
+
 ## [0.0.9]
 
 ### Added

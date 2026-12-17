@@ -721,15 +721,36 @@ impl Tween {
     /// [`request_draw_tagged`]) so the host keeps drawing frames until
     /// completion, and a running tween is named in the provenance trace.
     pub fn tick(&mut self) -> f64 {
+        self.tick_at_rate(None)
+    }
+
+    /// A rate-limited host can paint for unrelated reasons between deadlines.
+    /// Keep the same value until the next frame, and skip missed frames.
+    pub(crate) fn tick_at_rate(&mut self, fps: Option<u32>) -> f64 {
         if let Some(start) = self.start_time {
             let elapsed = crate::clock::since(start).as_secs_f64();
+            let elapsed = match fps {
+                Some(0) => self.duration,
+                Some(rate) if elapsed < self.duration => {
+                    let hz = f64::from(rate);
+                    let frame = (elapsed * hz + 1e-6).floor();
+                    let next = ((frame + 1.) / hz).min(self.duration);
+                    request_draw_after(Duration::from_secs_f64((next - elapsed).max(0.)));
+                    frame / hz
+                }
+                _ => elapsed,
+            };
             let p = (elapsed / self.duration).min(1.0);
             let eased = 1.0 - (1.0 - p).powi(3);
-            self.current = self.start_value + (self.target - self.start_value) * eased;
+            // A lower rate can round elapsed time back past the last paint.
+            let value = self.start_value + (self.target - self.start_value) * eased;
+            if fps.is_none() || (value - self.current) * (self.target - self.start_value) >= 0. {
+                self.current = value;
+            }
             if p >= 1.0 {
                 self.current = self.target;
                 self.start_time = None;
-            } else {
+            } else if fps.is_none() {
                 request_draw_tagged("animation.tween");
             }
         }

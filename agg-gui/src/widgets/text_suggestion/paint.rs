@@ -2,7 +2,8 @@
 //! `TextSuggestionPopup.OnDraw`): a rounded panel, the highlighted row
 //! tinted, each label on the left with its detail right aligned and dimmer,
 //! and the highlighted row's description in a footer line. Called from the
-//! owning `TextField`'s `paint_global_overlay`, in the field's local space;
+//! `paint_global_overlay` of the editor that owns the list (a `TextField`, a
+//! `TextArea` or a `RichMarkdownEditWidget`), in that editor's local space;
 //! the state it draws is `super::State`.
 
 use std::sync::Arc;

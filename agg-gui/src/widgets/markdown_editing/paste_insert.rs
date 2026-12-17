@@ -3,14 +3,16 @@
 //! helpers `InsertIntoCell`, `JoinCaretGroups`, `UseLineEnding` and
 //! `LikeTarget`).  Fragments come from [`super::paste_operations::slice`] (a
 //! copy inside the editor) or [`super::paste_operations::parse_clipboard_text`]
-//! (text from outside it).
+//! (text from outside it).  [`insert_blocks_before`] pastes a fragment as
+//! blocks of their own above a block, for the line clipboard's paste of a
+//! copied block (`editor_line_clipboard`).
 //!
 //! C#'s `HashSet<RichBlock>` of blocks that joined the caret's list (matched
 //! by reference) becomes one flag per pasted block here.
 
 use super::block::{RichBlock, RichBlockKind};
 use super::document::{DocPosition, RichDocument};
-use super::edit_error::{check_position, RichEditError};
+use super::edit_error::{check_block, check_position, RichEditError};
 use super::edit_operations::{blank_line, end_of, insert_text, split_block};
 use super::group_repair;
 use super::inline::RichInline;
@@ -143,6 +145,51 @@ pub fn insert_document(
         end_of(document, last_index)
     };
     Ok(RichSelection::at(caret))
+}
+
+/// Pastes `fragment`'s blocks as blocks of their own just above block
+/// `index`, which keeps its content, and returns how many went in (the block
+/// is now that much further down).  Unlike [`insert_document`] nothing merges
+/// into the text of the block below: a pasted paragraph stays a paragraph and
+/// a heading a heading.  The pasted blocks join the block's list, quote or
+/// alignment wrapper as a paste at its caret would, and take the document's
+/// line ending.  The first pasted block takes over the gap above the block.
+/// The block is not marked dirty, so a save keeps its source bytes.
+pub fn insert_blocks_before(
+    document: &mut RichDocument,
+    index: usize,
+    fragment: &RichDocument,
+) -> Result<usize, RichEditError> {
+    check_block(document, index)?;
+    if fragment.blocks.is_empty() {
+        return Ok(0);
+    }
+
+    let blank = blank_line(document).to_string();
+    let mut pasted = fragment.blocks.clone();
+    detach(&mut pasted, &blank);
+    use_line_ending(&mut pasted, &blank[..blank.len() / 2]);
+    let target = &mut document.blocks[index];
+    let joined_list = join_caret_groups(target, &mut pasted);
+    for block in &mut pasted {
+        block.separator_before = blank.clone();
+        block.dirty = true;
+    }
+    // The block below keeps its bytes: only its separator changes, which the
+    // writer writes whether or not a block is dirty, and a list, quote or
+    // wrapper the pasted (dirty) blocks join is regenerated whole for their
+    // sake (`group_writer::unchanged_groups`).
+    pasted[0].separator_before = std::mem::replace(&mut target.separator_before, blank);
+
+    let count = pasted.len();
+    document.blocks.splice(index..index, pasted);
+    for (j, joined) in joined_list.iter().enumerate() {
+        if *joined {
+            group_repair::adopt_level_style(&mut document.blocks, index + j);
+        }
+    }
+    group_repair::repair(document, index, index + count);
+    Ok(count)
 }
 
 /// A paste into a table cell: a lone paragraph goes in with its styles (a

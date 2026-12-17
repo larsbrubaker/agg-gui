@@ -29,6 +29,11 @@
 //!   decoded picture, stored together through [`set_paste_rich`] before that
 //!   Ctrl+V, so the paste handler reads them through `clipboard::get_text`,
 //!   `clipboard::get_html` and `clipboard::get_image_rgba`.
+//!   A paste leaves the line-copy mark (`clipboard::is_line_copy`) alone:
+//!   every keyboard paste arrives this way, carrying back this page's own
+//!   copy when nothing else was copied since, and the mark is matched against
+//!   the pasted text, so a whole-line copy still pastes as a whole line while
+//!   text copied anywhere else does not.
 //!
 //! * **Paste button**: the touch toolbar's Paste reads the system clipboard
 //!   itself ([`read_system`], `navigator.clipboard.readText()`), since no

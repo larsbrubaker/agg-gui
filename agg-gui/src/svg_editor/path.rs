@@ -18,6 +18,17 @@ impl Segment {
         }
     }
 
+    /// Its control points and its end, without the point it starts from.
+    pub(super) fn points(self) -> impl Iterator<Item = Point> {
+        match self {
+            Self::Line(p) => [None, None, Some(p)],
+            Self::Quadratic(a, p) => [Some(a), None, Some(p)],
+            Self::Cubic(a, b, p) => [Some(a), Some(b), Some(p)],
+        }
+        .into_iter()
+        .flatten()
+    }
+
     pub(super) fn map(self, f: impl Fn(Point) -> Point) -> Self {
         match self {
             Self::Line(p) => Self::Line(f(p)),
@@ -84,16 +95,7 @@ impl Contour {
     }
 
     pub(super) fn points(&self) -> impl Iterator<Item = Point> + '_ {
-        std::iter::once(self.start).chain(
-            self.segments
-                .iter()
-                .flat_map(|s| match *s {
-                    Segment::Line(p) => [None, None, Some(p)],
-                    Segment::Quadratic(a, p) => [Some(a), None, Some(p)],
-                    Segment::Cubic(a, b, p) => [Some(a), Some(b), Some(p)],
-                })
-                .flatten(),
-        )
+        std::iter::once(self.start).chain(self.segments.iter().flat_map(|s| s.points()))
     }
 }
 

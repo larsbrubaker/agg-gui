@@ -8,6 +8,9 @@
 //! [`RichMarkdownEditor::on_link_requested`]; both the button and the
 //! shortcut then go to it.
 //!
+//! A host offering completions or snippets attaches a suggestion list with
+//! [`RichMarkdownEditor::with_text_suggestions`] (`editor_suggestions`).
+//!
 //! The toolbar does not hold the editor (see `format_toolbar`): this widget
 //! hands it the editor's state after every event that reaches it, at every
 //! layout, and in each of its own calls ([`RichMarkdownEditor::sync`]), so a
@@ -23,6 +26,7 @@ use crate::geometry::{Rect, Size};
 use crate::layout_props::{HAnchor, VAnchor, WidgetBase};
 use crate::text::Font;
 use crate::widget::Widget;
+use crate::widgets::text_suggestion::TextSuggestionController;
 
 use super::edit_error::RichEditError;
 use super::edit_widget::RichMarkdownEditWidget;
@@ -221,6 +225,21 @@ impl RichMarkdownEditor {
         self.sync()?;
         let (toolbar, editor) = self.parts();
         toolbar.remove_link(editor.state_mut())
+    }
+
+    /// Offer `controller`'s caret suggestions while the text is edited (the
+    /// editing widget's
+    /// [`RichMarkdownEditWidget::with_text_suggestions`]): a list below the
+    /// word being typed, Tab accepting a row.  The provider is asked about
+    /// the plain text of the caret's block (`suggestion_text.rs`).
+    pub fn with_text_suggestions(mut self, controller: TextSuggestionController) -> Self {
+        self.editor_mut().set_text_suggestions(Some(controller));
+        self
+    }
+
+    /// The attached suggestion controller, if any.
+    pub fn text_suggestions(&self) -> Option<&TextSuggestionController> {
+        self.editor().text_suggestions()
     }
 
     /// Adds a handler that replaces the link row with a host's own dialog,

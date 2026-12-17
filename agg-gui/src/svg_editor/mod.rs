@@ -1,14 +1,25 @@
-//! Shared vector editor. Embed [SvgEditor] with its toolbar, or drive
-//! [PathEditor] with a host's viewport, selection policy and undo buffer.
-//! All canvas input and drawing use local, Y-up logical pixels.
+//! Shared vector editor. Embed [SvgEditor] with its toolbar, or put a host's
+//! own viewport, points and undo buffer behind it: [EditorHost] is the canvas's
+//! keys and buttons, [PathEditor] the drawing tools, and [Gesture] what a press
+//! selects and drags, which it decides for every editor alike and has the
+//! host's [GestureHost] carry out. All canvas input and drawing use local, Y-up
+//! logical pixels.
 
 mod document;
 mod fit;
 mod geometry;
+mod gesture;
 mod icons;
+mod leaders;
+mod nesting;
 mod path;
 mod selection;
 pub use geometry::{hit_shape, ShapeHit};
+pub use gesture::{
+    Band, BandMode, Gesture, GestureHost, Grab, Grabbed, Names, Outlines, Travel, ViewMove,
+    DRAG_THRESHOLD,
+};
+pub use nesting::{shape_contours, shapes};
 
 mod widget;
 use crate::draw_ctx::FillRule;

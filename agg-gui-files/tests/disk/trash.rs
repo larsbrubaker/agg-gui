@@ -5,8 +5,10 @@
 //! the last round-trips one temporary file through the host's own trash and back, since that is
 //! the only way to check the system's call, and leaves nothing behind.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Barrier;
 
 use agg_gui_files::disk::{
     move_to_system_trash, move_to_trash, newest_recycle_bin_match, parse_recycle_bin_record,
@@ -106,6 +108,108 @@ fn restore_never_overwrites_a_new_item_with_the_old_name() {
     assert!(restore_from_trash(&trashed).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     assert!(trashed.in_trash.exists(), "the old item stays in the trash");
+}
+
+/// Many threads trash a same-named file and a same-named folder at once into the one trash
+/// directory: each item gets a name of its own there, so none is lost or overwritten and each
+/// keeps its own content.
+#[test]
+fn same_named_items_trashed_at_once_each_keep_their_own_place() {
+    const THREADS: usize = 24;
+    let dirs: Vec<TempDir> = (0..THREADS).map(|_| TempDir::new()).collect();
+    for (i, dir) in dirs.iter().enumerate() {
+        std::fs::write(dir.path().join("Same.stl"), format!("file {i}")).unwrap();
+        std::fs::create_dir(dir.path().join("Same")).unwrap();
+        std::fs::write(
+            dir.path().join("Same").join("in.stl"),
+            format!("folder {i}"),
+        )
+        .unwrap();
+    }
+    let barrier = Barrier::new(THREADS);
+    let trashed: Vec<(TrashedItem, TrashedItem)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = dirs
+            .iter()
+            .map(|dir| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let file = move_to_trash(&dir.path().join("Same.stl"));
+                    let folder = move_to_trash(&dir.path().join("Same"));
+                    (file.unwrap(), folder.unwrap())
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    let places: HashSet<&Path> = trashed
+        .iter()
+        .flat_map(|(file, folder)| [file.in_trash.as_path(), folder.in_trash.as_path()])
+        .collect();
+    assert_eq!(places.len(), 2 * THREADS, "every item has its own place");
+    for (i, (file, folder)) in trashed.iter().enumerate() {
+        assert_eq!(
+            std::fs::read_to_string(&file.in_trash).unwrap(),
+            format!("file {i}")
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.in_trash.join("in.stl")).unwrap(),
+            format!("folder {i}")
+        );
+        restore_from_trash(file).unwrap();
+        restore_from_trash(folder).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file.original).unwrap(),
+            format!("file {i}")
+        );
+    }
+}
+
+/// Many threads restore items that all had one path, at once: exactly one gets the path back,
+/// and every other stays in the trash with its own content; none overwrites another.
+#[test]
+fn restores_to_one_path_at_once_never_overwrite_each_other() {
+    const THREADS: usize = 16;
+    let dir = TempDir::new();
+    let path = dir.path().join("Part.stl");
+    let trashed: Vec<TrashedItem> = (0..THREADS)
+        .map(|i| {
+            std::fs::write(&path, format!("version {i}")).unwrap();
+            move_to_trash_in(&path)
+        })
+        .collect();
+    let barrier = Barrier::new(THREADS);
+    let restored: Vec<bool> = std::thread::scope(|scope| {
+        let handles: Vec<_> = trashed
+            .iter()
+            .map(|item| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    restore_from_trash(item).is_ok()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    let winners: Vec<usize> = (0..THREADS).filter(|i| restored[*i]).collect();
+    assert_eq!(winners.len(), 1, "exactly one restore takes the path");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("version {}", winners[0])
+    );
+    for (i, item) in trashed.iter().enumerate() {
+        if i != winners[0] {
+            assert_eq!(
+                std::fs::read_to_string(&item.in_trash).unwrap(),
+                format!("version {i}"),
+                "the item stays in the trash"
+            );
+            std::fs::remove_file(&item.in_trash).unwrap();
+        }
+    }
 }
 
 #[cfg(unix)]

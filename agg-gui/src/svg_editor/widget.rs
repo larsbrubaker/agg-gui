@@ -1,7 +1,12 @@
 //! Standalone host for the shared editor, including keyboard commands,
 //! clipboard SVG exchange, view navigation and gesture-sized undo steps.
-mod multi;
+//! Selecting and dragging follow the shared rules of `../gesture.rs`;
+//! `widget/gestures.rs` carries them out here, and `widget/hints.rs` is the
+//! line of text under the canvas that teaches them.
+mod gestures;
+mod hints;
 use super::document::{Document, Edit, Mode, Slot};
+use super::gesture::Gesture;
 use super::selection::{hit, Pick};
 use super::*;
 use crate::{widgets::Button, EventResult, Font, Rect, Size, Widget};
@@ -44,10 +49,13 @@ struct State {
     redo: Vec<Document>,
     pick: Option<Pick>,
     points: BTreeSet<Slot>,
-    band: Option<multi::Band>,
-    drag: Option<(Point, Document)>,
+    gesture: Gesture<Pick>,
+    /// The drawing as the drag in progress found it.
+    base: Option<Document>,
+    /// Where the point is that lands on the grid in the drag in progress, once a move has worked
+    /// it out: it is the same for the whole drag.
+    snapping: Option<Option<Point>>,
     coordinate_start: Option<Document>,
-    pan: Option<Point>,
     ghost: Option<Point>,
     grid: Option<f64>,
     zoom: f64,
@@ -57,23 +65,7 @@ struct State {
 
 impl State {
     fn selected_point(&self) -> Option<Point> {
-        let pick = self.pick?;
-        let c = self.doc.path.contours.get(pick.contour)?;
-        if pick.index > c.segments.len() {
-            return None;
-        }
-        match pick.part {
-            selection::Part::Anchor => Some(c.anchor(pick.index)),
-            selection::Part::First => match *c.segments.get(pick.index)? {
-                Segment::Cubic(h, _, _) | Segment::Quadratic(h, _) => Some(h),
-                _ => None,
-            },
-            selection::Part::Second => match *c.segments.get(pick.index)? {
-                Segment::Cubic(_, h, _) => Some(h),
-                _ => None,
-            },
-            selection::Part::Body => None,
-        }
+        self.place(self.pick?)
     }
     fn coordinate(&mut self, axis: usize, value: f64) {
         let (Some(pick), Some(from)) = (self.pick, self.selected_point()) else {
@@ -89,13 +81,14 @@ impl State {
             to.y = value;
         }
         let old = self.doc.clone();
-        self.doc
-            .edit(pick, Edit::Drag(from, to, 1e-8), &self.points);
-        if old.path.contours[pick.contour].segments.len()
-            != self.doc.path.contours[pick.contour].segments.len()
-        {
-            self.select(None);
-        }
+        let edit = Edit::Drag {
+            from,
+            to,
+            merge: 1e-8,
+            held: Grabbed::Point,
+        };
+        self.doc.edit(pick, edit, &self.points);
+        self.drop_renumbered(&old, pick);
         if self.coordinate_start.is_none() {
             self.record(old);
         }
@@ -106,21 +99,26 @@ impl State {
             .path
             .contours
             .iter()
-            .map(|c| {
-                c.map(|p| {
-                    Point::new(
-                        self.origin.x + p.x * self.zoom,
-                        self.origin.y + p.y * self.zoom,
-                    )
-                })
-            })
+            .map(|c| c.map(|p| self.on_screen(p)))
             .collect()
+    }
+    fn on_screen(&self, p: Point) -> Point {
+        Point::new(
+            self.origin.x + p.x * self.zoom,
+            self.origin.y + p.y * self.zoom,
+        )
     }
     fn local(&self, p: Point) -> Point {
         Point::new(
             (p.x - self.origin.x) / self.zoom,
             (p.y - self.origin.y) / self.zoom,
         )
+    }
+    /// Scales the view by `factor`, with what is at `at` staying there.
+    fn zoom_about(&mut self, at: Point, factor: f64) {
+        let p = self.local(at);
+        self.zoom = (self.zoom * factor).clamp(1e-6, 1e6);
+        self.origin = Point::new(at.x - p.x * self.zoom, at.y - p.y * self.zoom);
     }
     fn fit(&mut self, w: f64, h: f64) {
         let (lo, hi) = self
@@ -150,7 +148,8 @@ impl State {
     fn replace(&mut self, path: Path) {
         self.editor.choose(Tool::Select);
         self.select(None);
-        self.drag = None;
+        self.gesture = Gesture::default();
+        self.base = None;
         let old = std::mem::replace(&mut self.doc, Document::new(path));
         self.record(old);
         self.zoom = 0.;
@@ -179,7 +178,9 @@ impl State {
                 }
                 name if AXES.contains(&name) => {
                     let old = self.doc.clone();
-                    let pick = self.doc.toggle(usize::from(name == AXES[1]), self.pick);
+                    let pick = self.pick.filter(|_| self.points.len() < 2);
+                    let axis = usize::from(name == AXES[1]);
+                    let pick = self.doc.toggle(axis, pick, &self.points);
                     if self.doc.path != old.path {
                         self.select(pick);
                     }
@@ -294,8 +295,7 @@ impl SvgEditor {
                         let s = enabled.borrow();
                         match name {
                             name if Mode::named(name).is_some() => {
-                                s.pick.is_some_and(|p| p.part != selection::Part::Body)
-                                    && s.drag.is_none()
+                                s.pick.is_some() && !s.gesture.is_editing()
                             }
                             "Undo" => !s.undo.is_empty() || s.editor.in_progress(),
                             "Redo" => !s.redo.is_empty(),
@@ -476,14 +476,17 @@ impl Widget for Standalone {
         ctx.stroke();
         let contours = s.screen();
         s.editor.paint(ctx, &contours, ink, accent, 1.8);
+        // While a box is drawn, the points it is about to select are the ones shown selected.
+        let band = s.gesture.band();
+        let shown = Cell::new(0);
         for (i, c) in contours.iter().enumerate() {
-            c.paint_nodes(
-                ctx,
-                s.pick.is_some_and(|p| p.contour == i),
-                |k| s.points.contains(&(i, k)),
-                ink,
-                accent,
-            );
+            let selected = |k| {
+                let selected = s.points.contains(&(i, k));
+                let selected = band.map_or(selected, |b| b.would_select(c.anchor(k), selected));
+                shown.set(shown.get() + usize::from(selected));
+                selected
+            };
+            c.paint_nodes(ctx, s.shows_handles(i), selected, ink, accent);
         }
         s.editor.paint_draft(ctx, accent);
         if let Some(p) = s.ghost {
@@ -493,43 +496,33 @@ impl Widget for Standalone {
             ctx.circle(p.x, p.y, 5.);
             ctx.stroke();
         }
-        if let Some(band) = &s.band {
+        if let Some(band) = band {
             band.paint(ctx, accent);
         }
         ctx.restore();
-        let count = format!(
-            "{} points selected    \u{2022}    Drag to move    \u{2022}    Delete to remove",
-            s.points.len()
-        );
-        let hint=match s.editor.tool(){
-            Tool::Select if s.points.len()>1=>count.as_str(),
-            Tool::Select=>"Drag an edge or fill · Double-click to split    \u{2022}    Ctrl-click toggles points    \u{2022}    Ctrl-drag pans",
-            Tool::Pen=>"Click for corners, drag for curves    \u{2022}    Click start to close    \u{2022}    Enter for open    \u{2022}    Esc cancels",
-            _=>"Drag across the canvas to draw    \u{2022}    Esc cancels",
-        };
         ctx.set_font(self.font.clone());
         ctx.set_font_size(13.);
         ctx.set_fill_color(ink);
+        let mut room = w - 20.;
         if self.show_coordinates.get() {
+            room -= 223.;
             let bg = ctx.visuals().widget_bg;
             ctx.set_fill_color(bg);
             ctx.begin_path();
             ctx.rounded_rect(w - 223., 0., 223., 30., 5.);
             ctx.fill();
             ctx.set_fill_color(ink);
-            if w < 620. {
+            if w < 620. && !s.message.is_empty() {
                 return;
             }
         }
-        ctx.fill_text(
-            if s.message.is_empty() {
-                hint
-            } else {
-                &s.message
-            },
-            10.,
-            9.,
-        );
+        if s.message.is_empty() {
+            let width = |text: &str| ctx.measure_text(text).map_or(0., |m| m.width);
+            let hint = hints::hint(s.editor.tool(), shown.get(), room, width);
+            ctx.fill_text(&hint, 10., 9.);
+        } else {
+            ctx.fill_text(&s.message, 10., 9.);
+        }
     }
     // A numeric drag streams changes. Capture one undo step for the whole
     // gesture, while typed values are still committed individually.
@@ -554,11 +547,9 @@ impl Widget for Standalone {
         let s = &mut *state;
         match event {
             Event::MouseWheel { pos, delta_y, .. }
-                if !s.editor.in_progress() && s.drag.is_none() && s.band.is_none() =>
+                if !s.editor.in_progress() && !s.gesture.is_editing() =>
             {
-                let p = s.local(*pos);
-                s.zoom = (s.zoom * 1.15_f64.powf(delta_y.signum())).clamp(1e-6, 1e6);
-                s.origin = Point::new(pos.x - p.x * s.zoom, pos.y - p.y * s.zoom);
+                s.zoom_about(*pos, 1.15_f64.powf(delta_y.signum()));
             }
 
             _ => return EventResult::Ignored,
@@ -578,10 +569,10 @@ impl EditorHost for Standalone {
             s.message.clear();
         }
         if matches!(event, Event::MouseCaptureLost) {
-            s.cancel_gesture();
+            s.gesture(|g, s| g.capture_lost(s));
             return Some(EventResult::Ignored);
         }
-        if (s.drag.is_some() || s.band.is_some()) && matches!(event, Event::KeyDown { .. }) {
+        if s.gesture.is_editing() && matches!(event, Event::KeyDown { .. }) {
             if matches!(
                 event,
                 Event::KeyDown {
@@ -589,7 +580,7 @@ impl EditorHost for Standalone {
                     ..
                 }
             ) {
-                s.cancel_gesture();
+                s.gesture(|g, s| g.call_off(s));
             }
             return Some(EventResult::Consumed);
         }
@@ -608,82 +599,47 @@ impl EditorHost for Standalone {
         s.record(old);
     }
     fn press(&mut self, pos: Point, button: MouseButton, m: &crate::Modifiers) {
-        self.state
-            .borrow_mut()
-            .press(pos, button, m.ctrl || m.meta, m.shift);
+        let s = &mut *self.state.borrow_mut();
+        s.gesture(|g, s| g.press(s, pos, button, m));
     }
     fn motion(&mut self, pos: Point) -> bool {
         let mut state = self.state.borrow_mut();
         let s = &mut *state;
-        if s.band.is_some() {
-            s.update_band(pos);
+        if s.gesture(|g, s| g.motion(s, pos)) {
             return true;
         }
-        if let Some(p) = s.pan {
-            s.origin = offset(s.origin, p, pos);
-            s.pan = Some(pos);
-        } else if let (Some(pick), Some((p, base))) = (s.pick, &s.drag) {
-            s.doc = base.clone();
-            let mut to = s.local(pos);
-            if let Some(step) = s.grid {
-                let anchor = s
-                    .selected_point()
-                    .unwrap_or_else(|| base.path.contours[pick.contour].start);
-                let q = offset(anchor, *p, to);
-                to = offset(
-                    *p,
-                    anchor,
-                    Point::new((q.x / step).round() * step, (q.y / step).round() * step),
-                );
-            }
-            s.doc.edit(pick, Edit::Drag(*p, to, 4. / s.zoom), &s.points);
-        } else {
-            let screen = s.screen();
-            let ghost = if s.editor.tool() == Tool::Select && hit(&screen, pos, s.pick).is_none() {
-                match hit_shape(&screen, pos, 5.) {
-                    Some(ShapeHit::Edge {
-                        contour,
-                        segment,
-                        t,
-                    }) => {
-                        let c = &screen[contour];
-                        let seg = c
-                            .segments
-                            .get(segment)
-                            .copied()
-                            .unwrap_or(Segment::Line(c.start));
-                        Some(seg.split(c.anchor(segment), t).0.end())
-                    }
-                    _ => None,
+        let screen = s.screen();
+        let ghost = if s.editor.tool() == Tool::Select
+            && hit(&screen, pos, |c| s.shows_handles(c)).is_none()
+        {
+            match hit_shape(&screen, pos, 5.) {
+                Some(ShapeHit::Edge {
+                    contour,
+                    segment,
+                    t,
+                }) => {
+                    let c = &screen[contour];
+                    let seg = c
+                        .segments
+                        .get(segment)
+                        .copied()
+                        .unwrap_or(Segment::Line(c.start));
+                    Some(seg.split(c.anchor(segment), t).0.end())
                 }
-            } else {
-                None
-            };
-            if ghost != s.ghost {
-                s.ghost = ghost;
-                crate::animation::request_draw();
+                _ => None,
             }
-            return false;
+        } else {
+            None
+        };
+        if ghost != s.ghost {
+            s.ghost = ghost;
+            crate::animation::request_draw();
         }
-        true
+        false
     }
     fn release(&mut self, pos: Point) {
-        let mut state = self.state.borrow_mut();
-        let s = &mut *state;
-        if s.band.is_some() {
-            s.update_band(pos);
-            s.band = None;
-        }
-        s.pan = None;
-        if let Some((_, old)) = s.drag.take() {
-            if s.pick.is_some_and(|p| {
-                old.path.contours[p.contour].segments.len()
-                    != s.doc.path.contours[p.contour].segments.len()
-            }) {
-                s.select(None);
-            }
-            s.record(old);
-        }
+        let s = &mut *self.state.borrow_mut();
+        s.gesture(|g, s| g.release(s, pos));
     }
     fn command(&mut self, cmd: EditorCommand) -> bool {
         use EditorCommand::*;
@@ -702,5 +658,9 @@ impl EditorHost for Standalone {
     }
 }
 
+#[cfg(test)]
+mod gesture_tests;
+#[cfg(test)]
+mod mirror_tests;
 #[cfg(test)]
 mod tests;

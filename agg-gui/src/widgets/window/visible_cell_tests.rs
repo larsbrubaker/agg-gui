@@ -55,3 +55,50 @@ fn rust_only_try_set_visible_still_drives_a_wired_visible_cell() {
     assert!(!cell.get());
     assert!(!Widget::is_visible(&w));
 }
+
+#[test]
+fn window_fade_composes_once_and_releases_input_while_closing() {
+    use std::time::Duration;
+    let _clock = crate::clock::scoped_virtual(None);
+    let (w, cell) = wired(false);
+    let rate = Rc::new(Cell::new(30));
+    let fps = rate.clone();
+    let mut w = w
+        .with_visibility_fps(move || fps.get())
+        .with_backbuffer_opacity(0.8);
+    cell.set(true);
+    assert_eq!(w.backbuffer_spec().alpha, 0.);
+    crate::clock::advance(Duration::from_millis(20));
+    assert_eq!(w.backbuffer_spec().alpha, 0.);
+    crate::clock::advance(Duration::from_millis(20));
+    let partial = w.backbuffer_spec().alpha;
+    assert!(partial > 0. && partial < 0.8);
+    assert_eq!(w.compositing_layer().unwrap().alpha, partial);
+    cell.set(false);
+    assert_eq!(w.backbuffer_spec().alpha, partial);
+    assert!(w.blocks_child_interaction());
+    assert!(w.is_visible());
+    rate.set(0);
+    assert_eq!(w.backbuffer_spec().alpha, 0.);
+    assert!(!w.is_visible());
+    cell.set(true);
+    assert_eq!(w.backbuffer_spec().alpha, 0.8);
+}
+
+#[test]
+fn lowering_the_rate_cannot_rewind_a_fade() {
+    let _clock = crate::clock::scoped_virtual(None);
+    let (w, cell) = wired(false);
+    let rate = Rc::new(Cell::new(120));
+    let fps = rate.clone();
+    let mut w = w.with_visibility_fps(move || fps.get());
+    cell.set(true);
+    assert_eq!(w.backbuffer_spec().alpha, 0.);
+    crate::clock::advance(std::time::Duration::from_millis(26));
+    let previous = w.backbuffer_spec().alpha;
+    assert!(previous > 0.);
+    rate.set(30);
+    assert_eq!(w.backbuffer_spec().alpha, previous);
+    crate::clock::advance(std::time::Duration::from_millis(10));
+    assert!(w.backbuffer_spec().alpha > previous);
+}

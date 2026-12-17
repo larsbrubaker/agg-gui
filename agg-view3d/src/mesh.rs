@@ -1,0 +1,170 @@
+use crate::{camera::OrbitCamera, render::Renderer, viewport::paint_scene, wheel_zoom_notches};
+use agg_gui::{DrawCtx, Point, Rect};
+use glam::{Mat4, Vec3};
+use std::{cell::RefCell, rc::Rc};
+
+/// Triangle soup for inspection, including open and non-manifold surfaces.
+/// Normalize once at load time so the same depth range works at any model scale.
+pub struct TriangleMesh {
+    pub(crate) vertices: Vec<[f32; 3]>,
+    // Extents along the home camera axes, computed once on the loading thread.
+    home_extent: Vec3,
+}
+
+impl TriangleMesh {
+    pub fn new(mut vertices: Vec<[f32; 3]>) -> Result<Self, &'static str> {
+        if vertices.is_empty() || !vertices.len().is_multiple_of(3) {
+            return Err("No complete triangles");
+        }
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for &p in &vertices {
+            let v = Vec3::from(p);
+            if !v.is_finite() {
+                return Err("Non-finite vertex");
+            }
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        let center = (lo + hi) * 0.5;
+        let radius = (hi - lo).length() * 0.5;
+        if !radius.is_finite() || radius <= 0. || !center.is_finite() {
+            return Err("Invalid model bounds");
+        }
+        let rotation = OrbitCamera::default().orientation.conjugate();
+        let mut home_extent = Vec3::ZERO;
+        for p in &mut vertices {
+            let v = (Vec3::from(*p) - center) / radius;
+            home_extent = home_extent.max((rotation * v).abs());
+            *p = v.to_array();
+        }
+        Ok(Self {
+            vertices,
+            home_extent,
+        })
+    }
+
+    pub fn triangles(&self) -> usize {
+        self.vertices.len() / 3
+    }
+}
+
+/// Interactive view for a single mesh. The host owns the toolbar and routes
+/// drags in AGG's logical Y-up coordinates, including captured drags.
+#[derive(Default)]
+pub struct MeshViewer {
+    pub camera: OrbitCamera,
+    pub wireframe: bool,
+    scene: Rc<RefCell<Renderer>>,
+    aspect: f32,
+    fitted: bool,
+    home_extent: Option<Vec3>,
+}
+
+impl MeshViewer {
+    pub fn set_mesh(&mut self, mesh: Option<TriangleMesh>) {
+        self.home_extent = mesh.as_ref().map(|m| m.home_extent);
+        self.scene.borrow_mut().replace(mesh);
+        self.home();
+    }
+
+    pub fn home(&mut self) {
+        self.camera = OrbitCamera {
+            near: 0.002,
+            far: 1000.,
+            projection: self.camera.projection,
+            orbit_mode: self.camera.orbit_mode,
+            ..OrbitCamera::default()
+        };
+        self.fit();
+    }
+
+    fn fit(&mut self) {
+        let tan = (self.camera.fov_y * 0.5).tan();
+        let aspect = self.aspect.max(0.01);
+        let extent = self.home_extent.unwrap_or(Vec3::ONE);
+        // Allow for the nearest surface in perspective. Framing the projected
+        // bounds keeps flat parts readable in wide windows.
+        let height = extent.y.max(extent.x / aspect);
+        self.camera.radius = (extent.z + height * 1.12 / tan).max(1.05);
+        self.fitted = true;
+    }
+
+    pub fn drag(&mut self, delta: Point, height: f64, pan: bool) {
+        if height < 1. {
+            return;
+        }
+        let (dx, dy) = (delta.x as f32, delta.y as f32);
+        if pan {
+            let scale = self
+                .camera
+                .world_units_per_pixel_at(self.camera.center, height as f32);
+            self.camera.pan(dx * scale, dy * scale);
+        } else {
+            let speed = 4. / height as f32;
+            self.camera.orbit_drag(-dx * speed, dy * speed);
+        }
+        self.fitted = false;
+    }
+
+    pub fn zoom(&mut self, notches: f64) {
+        let step = wheel_zoom_notches(notches);
+        if step != 0. {
+            self.camera.zoom(1.2_f32.powf(-step as f32));
+            self.camera.radius = self.camera.radius.min(500.);
+            self.fitted = false;
+        }
+    }
+
+    pub fn paint(&mut self, ctx: &mut dyn DrawCtx, rect: Rect) -> bool {
+        if rect.width < 1. || rect.height < 1. {
+            return false;
+        }
+        let aspect = (rect.width / rect.height) as f32;
+        if self.aspect != aspect {
+            self.aspect = aspect;
+            if self.fitted {
+                self.fit();
+            }
+        }
+        let proj = Mat4::from_cols_array(&self.camera.projection_matrix(aspect));
+        let view = Mat4::from_cols_array(&self.camera.view_matrix());
+        let mut scene = self.scene.borrow_mut();
+        scene.uniform[..4].copy_from_slice(&(proj * view).to_cols_array_2d());
+        scene.uniform[4] = [self.wireframe as u8 as f32, 0., 0., 0.];
+        drop(scene);
+        paint_scene(ctx, rect, self.scene.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_and_rejects_invalid_meshes() {
+        let mesh = TriangleMesh::new(vec![[5., 0., 0.], [15., 0., 0.], [5., 10., 0.]]).unwrap();
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|&p| Vec3::from(p).length() <= 1.0001));
+        assert!(TriangleMesh::new(vec![[f32::NAN; 3]; 3]).is_err());
+        assert!(TriangleMesh::new(vec![[0.; 3]; 3]).is_err());
+        assert!(TriangleMesh::new(vec![[0.; 3]; 2]).is_err());
+    }
+
+    #[test]
+    fn portrait_fit_and_zoom() {
+        let mut view = MeshViewer {
+            aspect: 0.4,
+            ..Default::default()
+        };
+        view.home();
+        let r = view.camera.radius;
+        assert!(r * (view.camera.fov_y * 0.5).tan() * view.aspect > 1.);
+        view.zoom(3.);
+        assert_eq!(view.camera.radius, r * 1.2_f32.powf(-1.));
+        view.home();
+        assert_eq!(view.camera.radius, r);
+    }
+}

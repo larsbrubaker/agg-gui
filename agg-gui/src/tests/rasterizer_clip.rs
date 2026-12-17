@@ -381,3 +381,21 @@ fn rust_bench_far_offscreen_stroke() {
     let empty = start.elapsed() / iters;
     println!("per frame: unclipped {unclipped:?}, GfxCtx {clipped:?}, empty frame {empty:?}");
 }
+
+#[test]
+fn scrolled_out_children_cannot_paint_through_an_empty_clip() {
+    for (x, y) in [(0., 16.), (16., 0.), (0., 16.5), (16.5, 0.)] {
+        let mut fb = Framebuffer::new(32, 32);
+        let mut ctx = GfxCtx::new(&mut fb);
+        ctx.clear(Color::rgba(1., 1., 1., 1.));
+        ctx.clip_rect(0., 0., 12., 12.);
+        ctx.clip_rect(x, y, 8., 8.);
+        ctx.set_stroke_color(Color::rgba(0., 0., 0., 1.));
+        ctx.set_line_width(2.);
+        ctx.begin_path();
+        ctx.move_to(x, y);
+        ctx.line_to(x + 8., y + 8.);
+        ctx.stroke();
+        assert!(fb.pixels().iter().all(|&v| v == 255), "origin ({x}, {y})");
+    }
+}

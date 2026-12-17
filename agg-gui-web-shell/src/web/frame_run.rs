@@ -1,7 +1,7 @@
 //! The bracket around every tick and work run of the frame loop
 //! ([`super::frame`]): the page's [`FrameGuard`] (its rules are in
-//! [`crate::frame_guard`]), the microtask that checks each run finished, the
-//! one report of a run that did not, and [`running`], which every DOM
+//! [`crate::frame_guard`]), the exception boundary around a run, the
+//! single report of a failed run, and [`running`], which every DOM
 //! listener of the shell ([`super::input`], [`super::lifecycle`],
 //! [`super::wake_sources`], [`super::sensors`], the keyboard) and every GPU
 //! completion asks before it does anything.
@@ -15,9 +15,9 @@
 //! host's last chance to save settings before the reload the failure asks
 //! for.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 
-use wasm_bindgen::closure::Closure;
+use wasm_bindgen::closure::{Closure, ScopedClosure};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
 
@@ -37,14 +37,11 @@ extern "C" {
 thread_local! {
     /// Notices a tick or work run that never finished ([`crate::frame_guard`]).
     static FRAME_GUARD: FrameGuard = const { FrameGuard::new() };
-    /// The microtask queued as each run begins to check that it finished,
-    /// made once and reused.
-    static SETTLE: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
 }
 
 /// Runs one tick or work run inside [`FRAME_GUARD`]: nothing runs once a run
 /// has failed, and the loop sleeps for good.
-pub(super) fn guarded(run: impl FnOnce() -> NextTick) -> NextTick {
+pub(super) fn guarded(run: fn() -> NextTick) -> NextTick {
     match FRAME_GUARD.with(|g| g.begin()) {
         Entry::Run => {}
         Entry::PreviousFailed => {
@@ -53,28 +50,29 @@ pub(super) fn guarded(run: impl FnOnce() -> NextTick) -> NextTick {
         }
         Entry::Stopped => return NextTick::Sleep,
     }
-    queue_settle_check();
-    let next = run();
-    FRAME_GUARD.with(|g| g.end());
-    next
-}
-
-/// Queues the microtask that checks the run now starting finished
-/// ([`crate::frame_guard`]).
-fn queue_settle_check() {
-    SETTLE.with(|s| {
-        let Ok(mut settle) = s.try_borrow_mut() else {
-            return;
-        };
-        let callback = settle.get_or_insert_with(|| {
-            Closure::new(|| {
-                if FRAME_GUARD.with(|g| g.settle()) {
-                    report_failed_frame();
-                }
-            })
+    // Firefox may process microtasks during a WebGL call on reload. Only
+    // a thrown exception or trap at this JS boundary proves the callback
+    // was interrupted. A normal return needs no deferred check.
+    let next = Cell::new(NextTick::Sleep);
+    let invoke = || next.set(run());
+    let result = {
+        let callback = ScopedClosure::<dyn Fn()>::borrow(&invoke);
+        let function: &js_sys::Function = callback.as_ref().unchecked_ref();
+        function.call0(&wasm_bindgen::JsValue::UNDEFINED)
+    };
+    if let Err(error) = result {
+        // Report after the callback unwinds, and preserve the original
+        // exception and stack for the browser. The guard stays armed.
+        let settle = Closure::once_into_js(|| {
+            if FRAME_GUARD.with(|g| g.settle()) {
+                report_failed_frame();
+            }
         });
-        queue_microtask(callback.as_ref().unchecked_ref());
-    });
+        queue_microtask(settle.unchecked_ref());
+        wasm_bindgen::throw_val(error);
+    }
+    FRAME_GUARD.with(|g| g.end());
+    next.get()
 }
 
 /// A run was cut short: report it once. Touches neither the GPU nor

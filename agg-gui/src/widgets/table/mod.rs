@@ -25,6 +25,14 @@
 //! it lands later.
 
 mod body;
+
+#[derive(Clone, Copy)]
+struct RowBands {
+    fills: [crate::Color; 2],
+    radius: f64,
+    extend: bool,
+}
+
 mod config;
 mod state;
 
@@ -97,6 +105,19 @@ impl TableBuilder {
 
     pub fn columns(mut self, cols: Vec<TableColumn>) -> Self {
         self.columns = cols;
+        self
+    }
+
+    /// Use alternating rounded backgrounds in place of striping and body
+    /// dividers. Selection and hover follow the same corners. With `extend`,
+    /// uniform rows continue visually below the data without adding cells,
+    /// hit targets or scroll range. Cell painters still have rectangular clips.
+    pub fn row_bands(mut self, fills: [Color; 2], radius: f64, extend: bool) -> Self {
+        self.state.bands = Some(RowBands {
+            fills,
+            radius: radius.max(0.),
+            extend,
+        });
         self
     }
 
@@ -402,6 +423,31 @@ impl Widget for Table {
         let h = self.header_height;
         let viewport_w = self.bounds.width;
         let h_offset = self.state.h_offset.get();
+
+        // Empty bands belong to the viewport, outside the scrollable body.
+        if let Some(bands) = self.state.bands.filter(|b| b.extend) {
+            if let TableRows::Homogeneous { count, height } = *self.state.rows.borrow() {
+                let vp = self.state.viewport_cell.get();
+                let width = self.state.content_w.get();
+                if height >= 1. && width > 0. && height * (count as f64) < vp.height {
+                    ctx.save();
+                    ctx.clip_rect(0., header_y - vp.height, vp.width, vp.height);
+                    for i in count..(vp.height / height).ceil() as usize {
+                        ctx.begin_path();
+                        ctx.rounded_rect(
+                            -h_offset.round(),
+                            header_y - (i + 1) as f64 * height,
+                            width,
+                            height,
+                            bands.radius.min(width.min(height) * 0.5),
+                        );
+                        ctx.set_fill_color(bands.fills[i % 2]);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+            }
+        }
 
         // Header background spans the visible viewport width — the
         // backdrop is always opaque even when the table content is

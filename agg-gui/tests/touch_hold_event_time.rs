@@ -18,6 +18,10 @@
 //! 6. An idle app, driven frame by frame as the shells drive it
 //!    (`frame_policy::LayoutTracker::tick`, which lays out only when
 //!    something asks), still long presses a finger held still.
+//! 7. A landing that waited behind the slow frame too, with a frame begun
+//!    before the page took it, is no long press when its moves and lift
+//!    follow it: the browser hands those over only once the page took the
+//!    landing, and a frame can begin in between.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -145,6 +149,53 @@ fn a_lift_inside_the_delay_handled_late_is_a_tap() {
     let (mut app, presses, t) = land_then_stall();
     app.on_touch_end_at(DEV, FINGER, Some(t + ms(100)));
     assert_eq!(*presses.borrow(), vec![MouseButton::Left], "a tap");
+}
+
+/// The finger lands at `t` while a frame stalls 1000 ms; the page then runs a
+/// frame before it takes the landing, and one more before the browser hands
+/// it what the finger did next.
+fn land_during_stall_then_frame() -> (App, Presses, Instant) {
+    let (mut app, presses) = app();
+    let t = clock::now();
+    clock::advance(ms(1000));
+    frame(&mut app);
+    app.on_touch_start_at(DEV, FINGER, 100.0, 100.0, None, Some(t));
+    clock::advance(ms(16));
+    frame(&mut app);
+    (app, presses, t)
+}
+
+#[test]
+fn a_drag_whose_landing_was_handled_after_a_frame_stays_a_drag() {
+    let _guard = clock::scoped_virtual(None);
+    let (mut app, presses, t) = land_during_stall_then_frame();
+    app.on_touch_move_at(DEV, FINGER, 160.0, 100.0, None, Some(t + ms(16)));
+    frame(&mut app);
+    app.on_touch_end(DEV, FINGER);
+    assert!(!long_pressed(&presses), "{:?}", presses.borrow());
+    assert!(
+        presses.borrow().contains(&MouseButton::Left),
+        "the drag fell to the widget as its own left drag: {:?}",
+        presses.borrow()
+    );
+}
+
+#[test]
+fn a_tap_whose_landing_was_handled_after_a_frame_is_a_tap() {
+    let _guard = clock::scoped_virtual(None);
+    let (mut app, presses, t) = land_during_stall_then_frame();
+    app.on_touch_end_at(DEV, FINGER, Some(t + ms(50)));
+    assert_eq!(*presses.borrow(), vec![MouseButton::Left], "a tap");
+}
+
+#[test]
+fn a_hold_whose_landing_was_handled_late_still_long_presses() {
+    let _guard = clock::scoped_virtual(None);
+    let (mut app, presses, _) = land_during_stall_then_frame();
+    // Nothing more comes from the finger: the next frame knows it held still.
+    clock::advance(ms(16));
+    frame(&mut app);
+    assert_eq!(*presses.borrow(), vec![MouseButton::Right]);
 }
 
 #[test]

@@ -1,12 +1,12 @@
 //! Editable anchors, per-point constraints and the axes belong to the same
 //! undo snapshot. Match the unmodified walks before applying each gesture.
 use super::{
+    leaders::{self, Guide, Hold, EPS},
     selection::{Part, Pick},
-    *,
+    Grabbed, *,
 };
 use agg_path_edit::{Anchor, Contour as Walk, Point as P};
 use std::collections::{BTreeMap, BTreeSet};
-const EPS: f64 = 1e-8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Mode {
@@ -221,9 +221,7 @@ impl Document {
     }
 
     pub fn mode(&self, pick: Pick) -> Option<Mode> {
-        if pick.part == Part::Body
-            || pick.index > self.path.contours.get(pick.contour)?.segments.len()
-        {
+        if pick.index > self.path.contours.get(pick.contour)?.segments.len() {
             return None;
         }
         let (j, i) = self.slot(pick);
@@ -235,7 +233,15 @@ impl Document {
         )
     }
 
-    pub fn toggle(&mut self, axis: usize, pick: Option<Pick>) -> Option<Pick> {
+    /// Turns a mirror guide on or off. One turned on makes the drawing symmetric: it keeps the
+    /// half that everything selected is in or, when that says nothing, the fuller one. Returns
+    /// where that leaves `pick`, if it is still there.
+    pub fn toggle(
+        &mut self,
+        axis: usize,
+        pick: Option<Pick>,
+        points: &BTreeSet<Slot>,
+    ) -> Option<Pick> {
         if self.axes[axis].take().is_some() {
             return pick;
         }
@@ -248,9 +254,14 @@ impl Document {
         } else {
             (a.y + b.y) / 2.
         });
-        self.reflect(axis, pick)
+        self.reflect(axis, pick, points)
     }
-    fn reflect(&mut self, axis: usize, pick: Option<Pick>) -> Option<Pick> {
+    fn reflect(
+        &mut self,
+        axis: usize,
+        pick: Option<Pick>,
+        points: &BTreeSet<Slot>,
+    ) -> Option<Pick> {
         let center = self.axes[axis]?;
         let (mut path, modes) = self.walks();
         frame(&mut path, axis, center, false);
@@ -262,7 +273,7 @@ impl Document {
         {
             return pick;
         }
-        let selected = pick.filter(|p| p.part != Part::Body).map(|p| {
+        let selected = pick.map(|p| {
             let (j, i) = self.slot(p);
             path[j].anchors[i].clone()
         });
@@ -277,10 +288,16 @@ impl Document {
                 }
             })
             .sum();
-        let kept = selected
-            .as_ref()
-            .map(|a| a.position.x)
+        // the points on the line itself are in either half
+        let mut sides = points
+            .iter()
+            .map(|&(c, k)| path[c].anchors[k].position.x)
+            .chain(selected.as_ref().map(|a| a.position.x))
             .filter(|x| x.abs() > EPS)
+            .map(f64::signum);
+        let kept = sides
+            .next()
+            .filter(|&first| sides.all(|s| s == first))
             .unwrap_or(balance as f64);
         agg_path_edit::symmetrize(&mut path, if kept < 0. { -1. } else { 1. }, EPS);
         let result = selected.and_then(|s| {
@@ -305,7 +322,7 @@ impl Document {
         self.path.contours.push(c);
         for axis in 0..2 {
             if self.axes[axis].is_some() {
-                self.reflect(axis, None);
+                self.reflect(axis, None, &BTreeSet::new());
             }
         }
     }
@@ -322,47 +339,81 @@ impl Document {
         modes.all(|m| m == first).then_some(first)
     }
 
+    fn guides(&self, path: &[Walk]) -> Vec<Guide> {
+        let axes = self.axes.into_iter().enumerate();
+        axes.filter_map(|(axis, center)| {
+            let center = center?;
+            let mut base = path.to_vec();
+            frame(&mut base, axis, center, false);
+            Some((axis, center, agg_path_edit::pairs(&base, EPS)))
+        })
+        .collect()
+    }
+
+    fn leaders(
+        &self,
+        path: &[Walk],
+        guides: &[Guide],
+        hold: &Hold,
+        points: &BTreeSet<Slot>,
+    ) -> Vec<leaders::Leader> {
+        let shapes = if path.len() > 1 {
+            shapes(&self.path.contours)
+        } else {
+            vec![]
+        };
+        leaders::of_drag(path, guides, points, hold, &shapes)
+    }
+
+    /// Where the point is that stands for an edge or a fill pressed at `pressed` and moves as the
+    /// mouse does: `pick` or, when a mirror guide has that follow from the other side, its image.
+    pub fn led(
+        &self,
+        pick: Pick,
+        pressed: Point,
+        held: Grabbed,
+        points: &BTreeSet<Slot>,
+    ) -> Option<Point> {
+        let (path, _) = self.walks();
+        let guides = self.guides(&path);
+        let slot = self.slot(pick);
+        let hold = hold(&path, slot, pressed, held);
+        let leading = self.leaders(&path, &guides, &hold, points);
+        let leading: BTreeSet<_> = leading.into_iter().map(|l| l.slot).collect();
+        let images = leaders::images(&guides, slot).into_iter();
+        let (c, k) = images.into_iter().find(|s| leading.contains(s))?;
+        Some(point(path[c].anchors[k].position))
+    }
+
+    /// Apply `op` to what `pick` grabs, and to its mirrored partners. For an anchor, `points` is
+    /// the whole selection, which goes along.
     pub fn edit(&mut self, pick: Pick, op: Edit, points: &BTreeSet<Slot>) {
         let group = pick.part == Part::Anchor && points.len() > 1;
         let (j, i) = self.slot(pick);
-        if let Edit::Drag(from, to, _) = op {
-            if !group && self.axes == [None, None] && matches!(pick.part, Part::Body | Part::Anchor)
-            {
-                self.path.contours[j].drag(pick, from, to);
+        if let Edit::Drag { from, to, .. } = op {
+            if pick.part == Part::Anchor && self.axes == [None, None] {
+                if group {
+                    for (c, contour) in self.path.contours.iter_mut().enumerate() {
+                        contour.drag_anchors(|k| points.contains(&(c, k)), from, to);
+                    }
+                } else {
+                    self.path.contours[j].drag(pick, from, to);
+                }
                 return;
             }
         }
         let (mut path, mut modes) = self.walks();
-        let mut maps = vec![];
-        for (axis, center) in self.axes.into_iter().enumerate() {
-            if let Some(center) = center {
-                let mut base = path.clone();
-                frame(&mut base, axis, center, false);
-                maps.push((axis, center, agg_path_edit::pairs(&base, EPS)));
-            }
-        }
+        let maps = self.guides(&path);
         let mut slots = vec![(j, i)];
+        let mut leading = vec![];
         if group {
-            // Lead from the grabbed point. A reflected pair in the band
-            // has a single leader, including the diagonal with both axes.
-            slots.clear();
-            let mut covered = BTreeSet::new();
-            for slot in std::iter::once((j, i)).chain(points.iter().copied()) {
-                if covered.contains(&slot) {
-                    continue;
-                }
-                slots.push(slot);
-                let mut orbit = vec![slot];
-                for (_, _, map) in &maps {
-                    for index in 0..orbit.len() {
-                        let (c, k) = orbit[index];
-                        if let Some(peer) = map[c].get(k) {
-                            orbit.push((peer.contour, peer.index));
-                        }
-                    }
-                }
-                covered.extend(orbit);
-            }
+            slots = if let Edit::Drag { from, held, .. } = op {
+                let hold = hold(&path, (j, i), from, held);
+                leading = self.leaders(&path, &maps, &hold, points);
+                leading.iter().map(|l| l.slot).collect()
+            } else {
+                leaders::one_of_each(&path, &maps, points, (j, i))
+            };
         }
         let mode = if group {
             self.common_mode(points)
@@ -401,30 +452,26 @@ impl Document {
                 }
             }
             Edit::Delete => {}
-            Edit::Drag(from, to, tolerance) => {
+            Edit::Drag {
+                from,
+                to,
+                merge: tolerance,
+                ..
+            } => {
                 let (a, b) = (p(from), p(to));
                 match pick.part {
-                    Part::Body => {
-                        let mut delta = P::new(b.x - a.x, b.y - a.y);
-                        for (axis, _, map) in &maps {
-                            if map[j].get(i).is_some_and(|p| p.contour == j) {
-                                if *axis == 0 {
-                                    delta.x = 0.;
-                                } else {
-                                    delta.y = 0.;
-                                }
-                            }
-                        }
-                        slots.clear();
-                        for (k, v) in path[j].anchors.iter_mut().enumerate() {
-                            v.move_to(P::new(v.position.x + delta.x, v.position.y + delta.y));
-                            slots.push((j, k));
-                        }
-                    }
                     Part::Anchor if group => {
-                        for &(c, k) in &slots {
+                        for leader in &leading {
+                            let (c, k) = leader.slot;
                             let v = &mut path[c].anchors[k];
-                            v.move_to(offset_p(v.position, a, b));
+                            let mut to = offset_p(v.position, a, b);
+                            if leader.keeps[0] {
+                                to.x = v.position.x;
+                            }
+                            if leader.keeps[1] {
+                                to.y = v.position.y;
+                            }
+                            v.move_to(to);
                         }
                     }
                     Part::Anchor => {
@@ -491,7 +538,7 @@ impl Document {
                     v.move_to(P::new(0., v.position.y));
                     if peer.reversed {
                         if matches!(mode, Some(Mode::Matched | Mode::Aligned))
-                            && matches!(op, Edit::Drag(..))
+                            && matches!(op, Edit::Drag { .. })
                         {
                             for h in [&mut v.incoming_handle, &mut v.outgoing_handle]
                                 .into_iter()
@@ -520,9 +567,7 @@ impl Document {
         if matches!(op, Edit::Delete) {
             slots.sort_unstable();
             for (c, k) in slots.into_iter().rev() {
-                if pick.part == Part::Body {
-                    path[c].anchors.clear();
-                } else if pick.part == Part::Anchor {
+                if pick.part == Part::Anchor {
                     path[c].anchors.remove(k);
                 } else {
                     convert(&mut path[c], k, Mode::Sharp);
@@ -543,10 +588,34 @@ impl Document {
     }
 }
 
+/// What a press at `from` on `slot` has hold of. An edge is the one from `slot` to the next point.
+fn hold(path: &[Walk], slot: Slot, from: Point, held: Grabbed) -> Hold {
+    let (contour, index) = slot;
+    let next = (contour, (index + 1) % path[contour].anchors.len());
+    let (pressed, ends) = match held {
+        Grabbed::Point => (None, vec![slot]),
+        Grabbed::Edge => (Some(p(from)), vec![slot, next]),
+        Grabbed::Fill => (Some(p(from)), vec![]),
+    };
+    Hold {
+        slot,
+        pressed,
+        ends,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Edit {
     Convert(Mode),
-    Drag(Point, Point, f64),
+    Drag {
+        from: Point,
+        to: Point,
+        /// How close to a mirror line an anchor on its own merges with its image.
+        merge: f64,
+        /// What the mouse has hold of, pressed at `from`. By an edge or a fill a contour selected
+        /// whole keeps its form even when it is its own mirror image.
+        held: Grabbed,
+    },
     Delete,
 }
 

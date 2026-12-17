@@ -132,7 +132,8 @@ impl Widget for Window {
     }
 
     fn backbuffer_spec(&mut self) -> BackbufferSpec {
-        if !self.use_gl_backbuffer {
+        self.frame_visibility = None;
+        if !self.use_gl_backbuffer && self.visibility_fps.is_none() {
             return BackbufferSpec::none();
         }
         if !self.is_visible() {
@@ -151,12 +152,21 @@ impl Widget for Window {
         let requested_visible = self.requested_visible();
         self.visibility_anim
             .set_target(if requested_visible { 1.0 } else { 0.0 });
-        let alpha = self.visibility_anim.tick();
+        let alpha = self.tick_visibility();
+        // The traversal probes the retained spec before falling back to a
+        // transient layer. Reuse that exact alpha, including the final zero.
+        if self.visibility_fps.is_some() {
+            self.frame_visibility = Some(alpha);
+        }
         if !requested_visible && alpha > 0.001 {
             self.fade_out_active.set(true);
         }
         if !requested_visible && alpha <= 0.001 {
             self.fade_out_active.set(false);
+        }
+
+        if !self.use_gl_backbuffer {
+            return BackbufferSpec::none();
         }
 
         // Frameless windows draw no drop shadow, so they need no outset halo
@@ -335,7 +345,7 @@ impl Widget for Window {
             self.visibility_anim.set_target(1.0);
         } else {
             self.visibility_anim.set_target(0.0);
-            if self.visibility_anim.tick() <= 0.001 {
+            if self.tick_visibility() <= 0.001 {
                 self.fade_out_active.set(false);
             }
         }

@@ -98,6 +98,7 @@ pub struct ToggleSwitch {
     /// back to 0.0 on release (ring fade).  Mirrors MatterCAD's
     /// `RoundedToggleSwitch` ripple overlay.
     press_anim: crate::animation::Tween,
+    animation_fps: Option<Box<dyn Fn() -> u32>>,
     on_change: Option<Box<dyn FnMut(bool)>>,
     /// Per-instance colour / geometry overrides — see [`ToggleSwitchStyle`].
     style: ToggleSwitchStyle,
@@ -122,10 +123,19 @@ impl ToggleSwitch {
             anim: crate::animation::Tween::new(initial, ANIM_SECS),
             pressed: false,
             press_anim: crate::animation::Tween::new(0.0, RING_ANIM_SECS),
+            animation_fps: None,
             on_change: None,
             style: ToggleSwitchStyle::default(),
             enabled_fn: None,
         }
+    }
+
+    /// Pace the slide and press ring using the host's current frame rate.
+    /// Returning zero settles both immediately, even during a transition.
+    /// Without a callback the switch advances on every paint.
+    pub fn with_animation_fps(mut self, fps: impl Fn() -> u32 + 'static) -> Self {
+        self.animation_fps = Some(Box::new(fps));
+        self
     }
 
     /// Bind the toggle state to a shared [`Cell<bool>`].
@@ -308,7 +318,9 @@ impl Widget for ToggleSwitch {
         // picked up (e.g. a checkbox-style binding toggled from outside), then
         // advance it to get this frame's interpolated position.
         self.anim.set_target(if self.is_on() { 1.0 } else { 0.0 });
-        let t = self.anim.tick();
+        let t = self
+            .anim
+            .tick_at_rate(self.animation_fps.as_ref().map(|f| f()));
         if !self.enabled_now() {
             self.clear_interaction();
             self.paint_disabled(ctx, t);
@@ -370,7 +382,9 @@ impl Widget for ToggleSwitch {
         // in `paint_overlay` and temporarily lift the parent's clip via
         // `reset_clip` so the ring can render the full ripple geometry (then
         // `restore` puts the saved clip state back before returning).
-        let ring_t = self.press_anim.tick();
+        let ring_t = self
+            .press_anim
+            .tick_at_rate(self.animation_fps.as_ref().map(|f| f()));
         if ring_t <= 0.001 || !self.enabled_now() {
             return;
         }

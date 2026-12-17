@@ -8,15 +8,98 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Breaking
+
+- `TextSuggestion` has a new public field, `caret_offset: Option<usize>`. Code that builds one
+  with a struct literal must add `caret_offset: None` (or build it with `TextSuggestion::new`
+  and the `with_*` builders, which set it).
+
 ### Added
+
+- `TableBuilder::row_bands` paints alternating rounded rows and can
+  extend that pattern through unused space without adding interactive rows.
+
+- `TextSuggestion::with_caret_offset(usize)` leaves the caret inside the accepted text instead
+  of after it: a byte offset into `insert_text`, as a snippet's `$0` puts it. `TextArea` and
+  `TextField` both honour it. They move it back to a character boundary, carry it through what
+  they do to the insert (line ends become `'\n'`, a field's char filter), and keep it inside the
+  inserted text. The accept stays one undo step, and redo puts the caret back at the offset.
+
+- `TextArea::with_text_suggestions(TextSuggestionController)` and `TextArea::text_suggestions`
+  give the multi-line editor the caret suggestion list `TextField` has, for completions or
+  snippets. A typed character asks the provider. While the list is open, any other edit asks
+  again. Ctrl+Space asks on demand. Tab accepts the highlighted row. The accept replaces the
+  typed word with the row's `insert_text`, which may span lines, as one undo step. Escape closes
+  the list. Up and Down move the highlight, or close the list and move the caret when it has a
+  single row. Moving the caret, clicking, scrolling, losing focus, an input-method composition
+  and turning read-only all close it. It never opens over a selection or in a read-only area.
+  Text input (a soft keyboard's characters, an input-method commit) asks the provider as a
+  typed character does. `set_text` and `set_text_as_undo_baseline` close the list, and a list
+  whose text or caret changed through the shared `TextEditState` since it was asked closes
+  instead of accepting, so Tab then indents. The provider reads the area's buffer in place,
+  borrowed for the call: a keystroke costs the same with a controller attached as without, at
+  any document size. A provider must not write the area's `TextEditState` while it runs.
+- `TextSuggestionController::with_accept_on_enter(false)` makes Enter close the list and reach
+  the editor (a new line in a `TextArea`, the submit in a `TextField`), leaving accepting to Tab.
+  The default (`true`) keeps Enter accepting. `accepts_on_enter` reads the setting.
+- `RichMarkdownEditor::with_text_suggestions(TextSuggestionController)` and
+  `RichMarkdownEditWidget::with_text_suggestions` / `set_text_suggestions` /
+  `text_suggestions` give the rich Markdown editor the same caret suggestion list, with the
+  same keys: the list takes Tab before list indent, table cell moves and code indent. The
+  provider gets the plain text of the caret's block (a table cell's text; a code block's caret
+  line), no markdown punctuation, a hard break as `'\n'` and any other inline atom as
+  `SUGGESTION_ATOM_CHAR` (U+FFFC), with byte offsets into that text. An accept replaces the
+  typed word as one undo step, through the edit pipeline. The insert keeps the word's style, is
+  literal text, and dirties only the caret's block, so every other block keeps its source
+  bytes. An insert of several lines goes in as Paste puts plain lines in. In a code block it is
+  literal. The rich editor has no read-only mode, so a host showing a document it must not
+  change attaches no controller. Text input opens the list as typing does; `set_markdown` and
+  `set_document` close it, and a list whose document or caret changed through the editor's
+  state since it was asked closes instead of accepting.
+- `RichEditorState::document_changes` counts the document's changes (each raise of the
+  document-changed handlers).
+
+- `DrawCtx::fill_disjoint_circles` fills a batch of separate, equal-radius
+  circles. The default implementation uses a single compound path.
+
+- `ToggleSwitch::with_animation_fps` paces the slide and press ring at a live
+  frame rate. Returning zero applies changes immediately.
+
+- `WeightedWrapRow` balances fixed-height cells over multiple lines and
+  shares each line by weight as the available width changes.
+
+- `Window::with_visibility_fps` paces open and close fades on retained and
+  software renderers. Returning zero applies visibility changes immediately.
 
 - The path editor's input routing is shared: `EditorHost` (press, motion, release, draft input,
   commands) and `EditorCommand` let an app put its own document, undo and painting behind
   `SvgEditor::with_host`, while `SvgEditor::dispatch` keeps the keys and gestures the same in
   every host. `SvgEditor::new` still builds the self-contained editor.
-- Path editor: drag an edge or a fill to move that edge or the whole contour; double-click an edge
-  to split it there (mirrored copies split too); a ring shows where a double-click would split.
+- Path editor: click a shape, by its fill or an edge, to select all of its points, holes
+  included. Dragging any selected point, edge, or the fill of a shape that is selected whole moves
+  the whole selection as one undo step. Every curve stays the kind it was, except that a drag with
+  a mirror guide on turns quadratic curves into cubic ones of the same shape. With a guide on, what
+  the mouse has hold of follows it, its image mirrors that, and every shape that is selected whole
+  keeps its form: one that is its own image slides along the guide. An edge outside the selection
+  drags on its own. A drag from a fill that is not selected, or from empty canvas, draws a box.
+  With Shift a box adds and a click toggles the point or the shape; with Alt a box takes points
+  out. Ctrl+Alt-drag zooms. Escape or a lost mouse puts back both the path and the selection. The
+  canvas rings the points a box is about to select, and the line under it names these gestures.
+- `svg_editor::Gesture` and `GestureHost`: those rules for any editor. A host keeps a `Gesture`,
+  passes it the press, moves, release, Escape (`call_off`) and lost capture, and answers for its
+  own points (named by any `Copy + Ord` type), selection, hit testing and drags. `Gesture::take`
+  takes it out of the host for a call; a debug build panics if the host asks it anything
+  meanwhile. `Band` is the rubber band to paint. `EditorHost` is unchanged, so a host takes them up when it wants to.
+- Path editor: double-click an edge to split it there (mirrored copies split too), and keep the
+  button down to put the new point where it belongs; a ring shows where a double-click would split.
   `hit_shape` and `ShapeHit` give the same picking to a host.
+- `svg_editor::shape_contours(contours, contour)` gives the contours that make up one shape: the
+  filled outline a contour belongs to, then the holes directly in it. An island in a hole, a
+  contour that only crosses the outline, an open contour and one with a coordinate that is not
+  finite are shapes of their own. Pass it `ShapeHit::Body`'s contour to act on everything a click
+  on a fill should take.
+  `svg_editor::shapes(contours)` lists every shape of a path. Both work out the whole path's
+  nesting, so call them on a press rather than on every mouse move.
 - Path editor: **Fit curves** replaces runs of three or more selected samples (or the whole
   drawing) with cubic curves within half a screen pixel, keeping existing curves and corners
   (`Path::fit_curves`). It is refused, with a message, while mirroring is on.
@@ -27,7 +110,52 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   all of one animated GIF's frames may take together. Its frames stay in memory while it plays,
   so it is smaller than the single-picture budget.
 
+- `TextArea::with_line_clipboard_when_empty(bool)` and `line_clipboard_when_empty()`: VS Code's
+  empty-selection clipboard. With nothing selected, Copy (Ctrl+C / Cmd+C or the right-click menu,
+  which then enables Copy, and Cut while editable, without a selection) copies the caret's logical
+  line with its `"\n"` or `"\r\n"` ending (the last line gets a `"\n"` added); Cut copies it and
+  removes the line as one undo step (the last line takes the line ending before it, so no empty
+  line is left; the caret lands on the line taking its place at the same column, clamped); and
+  Paste of a line copied or cut that way, while the clipboard still holds exactly that text,
+  inserts it as a whole line above the caret's line, the caret keeping its place in its own line.
+  A read-only area copies the line but refuses Cut and Paste. Off by default, so a `TextArea`
+  behaves as before unless it opts in.
+
+- `RichEditorState::line_clipboard_when_empty` (a public field, `false` by default): the same for
+  the rich Markdown editor (`RichMarkdownEditor` / `RichMarkdownEditWidget`), where the unit is the
+  caret's block (paragraph, heading, list item, quote paragraph, table or Raw block) and, in a code
+  block, the caret's code line. A block copy keeps its kind and styles (plain text plus styled
+  HTML, as a selection copy of the whole block would); Cut removes the block; Paste puts it in as a
+  block of its own above the caret's block. `paste_insert::insert_blocks_before` (crate-internal)
+  does that insertion.
+
+- `clipboard::set_line_text`, `clipboard::set_line_rich_text` and `clipboard::is_line_copy`: the
+  thread-local "last line copy" marker behind both. Every other clipboard write (`set_text`,
+  `set_rich_text`, `set_image_rgba`) forgets it, `simulate()` starts without one, and
+  `is_line_copy` also compares the text (line endings aside), so a copy made in another program, or
+  pasted back through the browser's `paste` event or a Paste button's asynchronous read, counts as
+  the line copy only while it is the same text.
+
 ### Fixed
+
+- A finger that lands while a frame is slow is no longer taken for a long press when the page
+  runs another frame before it handles the landing. A browser passes on the finger's next move
+  or its lift only after the page has handled the landing, so a quick tap on a button or a drag
+  on a 3D view handled late used to become a right click and do nothing. The frame poll now
+  waits for a whole frame that began after the landing was handled.
+
+- Path editor: `hit_shape` reports a body exactly where the even-odd fill paints, and its contour
+  is the outline of a shape that fills the point: the one `shape_contours` starts with. It used to
+  depend on the order the contours were stored in, so a click on an island in a hole could answer
+  with the outline around both. Where shapes cross, it is the shape with the smallest outline
+  among those that fill the point. It also passes over the parts of a path that are out of reach,
+  so a mouse move over a large traced path costs far less. Edge hits are unchanged.
+- Path editor: dragging or deleting a fill takes the holes in it along, as one undo step, and a
+  picked fill shows the curve handles of its holes too, ready to drag. Only the outline moved,
+  went or showed its handles before.
+
+- Empty nested clips in the software renderer no longer leave thin strokes
+  outside a scroll view.
 
 - A GIF could decode into far more memory than its file size: the `image` crate's GIF decoder
   sets no limits, and composites every frame onto the whole logical screen, so a 35-byte GIF
