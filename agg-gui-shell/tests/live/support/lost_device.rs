@@ -1,5 +1,6 @@
 //! Shared code of the live device-loss tests (`lost_device_mid_frame_tests`,
-//! `lost_device_mid_frame_software_tests`, `panic_mid_frame_teardown_tests`),
+//! `lost_device_mid_frame_software_tests`, `covered_window_recovery_tests`,
+//! `panic_mid_frame_teardown_tests`),
 //! pulled into each with `#[path]`: a real window opened through
 //! [`ShellSession`], a [`ProbeHost`] that loses the device or panics in the
 //! middle of a frame on request, the device-loss scenario, the frame pump,
@@ -40,6 +41,17 @@
 //!
 //! Where no window, GPU or painted frame can come up (no display, no
 //! adapter, a locked desktop) a test says why and passes.
+//!
+//! **A window the desktop stops showing in the middle of a test** (another
+//! window put over it, a switch to another desktop, a locked screen) is not
+//! a shell that stopped painting. Its surface refuses every frame until it
+//! is shown again (macOS), so no wait for frames can end, and the person at
+//! the machine covers a test window easily: it opens over their work. Every
+//! wait here ([`pump_until`]) therefore counts only the time the window was
+//! on show against its limit ([`Patience`]), and a window covered for longer
+//! than the test is willing to wait ends the test as a skip ([`Stop::Covered`]),
+//! saying so. `covered_window_recovery_tests.rs` pins both, by hiding its own
+//! window.
 
 // Each test binary uses a different part of this module.
 #![allow(dead_code)]
@@ -216,32 +228,117 @@ pub fn pump_forced<H: ShellHost>(session: &mut ShellSession<H>) -> bool {
     session.pump(Some(Duration::from_millis(10)))
 }
 
-/// Force frames until `done`, the loop exits, or `limit` passes. Returns
-/// whether `done` held.
-pub fn pump_until<H: ShellHost>(
-    session: &mut ShellSession<H>,
-    limit: Duration,
-    mut done: impl FnMut(&ShellSession<H>) -> bool,
-) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if done(session) {
-            return true;
-        }
-        if !pump_forced(session) {
-            return done(session);
+/// How long a wait goes on.
+#[derive(Clone, Copy)]
+pub struct Patience {
+    /// The time the condition gets with the window on show.
+    pub shown: Duration,
+    /// The time the window may be covered, in all, before the wait gives up
+    /// on it.
+    pub covered: Duration,
+}
+
+/// How long a covered window is waited for: as long as a window gets to
+/// paint its first frames after opening ([`warm_up`]).
+pub const COVERED: Duration = Duration::from_secs(20);
+
+impl Patience {
+    /// `shown` on show, and [`COVERED`] covered.
+    pub const fn shown(shown: Duration) -> Self {
+        Self {
+            shown,
+            covered: COVERED,
         }
     }
-    done(session)
+}
+
+/// How a wait ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// The condition held.
+    Done,
+    /// It did not hold within [`Patience::shown`] of the window being on
+    /// show, or the loop exited.
+    TimedOut,
+    /// The desktop stopped showing the window for [`Patience::covered`] (the
+    /// time it was covered, in all), so nothing was learned.
+    Covered(Duration),
+}
+
+/// Why a phase ended a test before its end.
+#[derive(Debug)]
+pub enum Stop {
+    /// The shell did something wrong: the test fails with this.
+    Failed(String),
+    /// The desktop stopped showing the window for too long: the test is
+    /// skipped with this.
+    Covered(String),
+}
+
+impl From<String> for Stop {
+    fn from(failure: String) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl Stop {
+    /// A window covered for `covered` while the test waited for `what`.
+    fn covered(what: &str, covered: Duration) -> Self {
+        Self::Covered(format!(
+            "the desktop stopped showing the window for {:.0} s while the test waited for \
+             {what} (covered by another window, another desktop, or a locked screen)",
+            covered.as_secs_f64()
+        ))
+    }
+}
+
+/// Force frames until `done`, the loop exits, or `patience` runs out. Only
+/// time the window was on show counts against [`Patience::shown`]: see the
+/// module docs.
+pub fn pump_until<H: ShellHost>(
+    session: &mut ShellSession<H>,
+    patience: Patience,
+    mut done: impl FnMut(&ShellSession<H>) -> bool,
+) -> Waited {
+    let mut shown = Duration::ZERO;
+    let mut covered = Duration::ZERO;
+    let mut last = Instant::now();
+    loop {
+        if done(session) {
+            return Waited::Done;
+        }
+        if shown >= patience.shown {
+            return Waited::TimedOut;
+        }
+        if covered >= patience.covered {
+            return Waited::Covered(covered);
+        }
+        if !pump_forced(session) {
+            return if done(session) {
+                Waited::Done
+            } else {
+                Waited::TimedOut
+            };
+        }
+        // The pump just made is charged to the state it left the window in.
+        let now = Instant::now();
+        if session.window_occluded() {
+            covered += now - last;
+        } else {
+            shown += now - last;
+        }
+        last = now;
+    }
 }
 
 /// Paint at least two frames after opening. `Err` is a skip: the window
 /// never painted (occluded, a locked desktop).
 pub fn warm_up<H: ShellHost>(session: &mut ShellSession<H>) -> Result<(), String> {
     let start = session.presented_frames();
-    if pump_until(session, Duration::from_secs(20), |s| {
+    let waited = pump_until(session, Patience::shown(Duration::from_secs(20)), |s| {
         s.presented_frames() >= start + 2
-    }) {
+    });
+    if waited == Waited::Done {
         Ok(())
     } else {
         Err(format!(
@@ -251,43 +348,81 @@ pub fn warm_up<H: ShellHost>(session: &mut ShellSession<H>) -> Result<(), String
     }
 }
 
+/// How long a lost device gets to be rebuilt and present two frames, with
+/// the window on show.
+pub const RECOVERY: Patience = Patience::shown(Duration::from_secs(30));
+
+/// Lose the window's device between two frames, from the test body: the
+/// probe's own copies of the device go before the shell's next frame finds
+/// the loss. Returns the rebuild count before the loss, for
+/// [`expect_rebuild`].
+pub fn lose_between_frames(probe: &Probe, phase: &str) -> Result<u32, String> {
+    let rebuilds_before = probe.rebuilds.get();
+    let Some((device, flag)) = probe.current.borrow_mut().take() else {
+        return Err(format!("{phase}: the probe has no current device"));
+    };
+    flag.simulate_loss(&device);
+    drop(device);
+    drop(flag);
+    println!(
+        "device lost between frames, after frame {}",
+        probe.last_frame.get()
+    );
+    Ok(rebuilds_before)
+}
+
 /// Pump until the GPU was rebuilt once more than `rebuilds_before` and two
-/// more frames were presented after the rebuild. `phase` names the loss in
-/// the failure messages.
-fn expect_rebuild(
+/// more frames were presented after the rebuild, for as long as `patience`
+/// allows ([`RECOVERY`] in the scenario). `phase` names the loss in the
+/// failure messages.
+pub fn expect_rebuild(
     session: &mut ShellSession<ProbeHost>,
     probe: &Probe,
     phase: &str,
     rebuilds_before: u32,
-) -> Result<(), String> {
-    let recovered = pump_until(session, Duration::from_secs(30), |s| {
+    patience: Patience,
+) -> Result<(), Stop> {
+    let started = Instant::now();
+    let waited = pump_until(session, patience, |s| {
         probe.rebuilds.get() > rebuilds_before
             && s.presented_frames() >= probe.frame_at_rebuild.get() + 2
     });
     if let Some(error) = session.take_error() {
-        return Err(format!("{phase}: the shell failed after the loss: {error}"));
+        return Err(format!("{phase}: the shell failed after the loss: {error}").into());
     }
     if session.has_exited() {
-        return Err(format!("{phase}: the shell's loop exited after the loss"));
+        return Err(format!("{phase}: the shell's loop exited after the loss").into());
     }
     let rebuilds = probe.rebuilds.get() - rebuilds_before;
-    if !recovered {
-        return Err(format!(
-            "{phase}: no recovery within 30 s: {rebuilds} rebuild(s), {} frame(s) presented, \
-             last frame on the lost device {}",
-            session.presented_frames(),
-            probe.frame_at_rebuild.get()
-        ));
+    match waited {
+        Waited::Done => {}
+        Waited::Covered(covered) => {
+            return Err(Stop::covered(
+                &format!("frames after the device was {phase}"),
+                covered,
+            ));
+        }
+        Waited::TimedOut => {
+            return Err(format!(
+                "{phase}: no recovery within {:.0} s: {rebuilds} rebuild(s), {} frame(s) \
+                 presented, last frame on the lost device {}",
+                patience.shown.as_secs_f64(),
+                session.presented_frames(),
+                probe.frame_at_rebuild.get()
+            )
+            .into());
+        }
     }
     if rebuilds != 1 {
-        return Err(format!(
-            "{phase}: one loss must rebuild the GPU once, not {rebuilds} times"
-        ));
+        return Err(
+            format!("{phase}: one loss must rebuild the GPU once, not {rebuilds} times").into(),
+        );
     }
     probe.check_no_errors(phase)?;
     println!(
-        "{phase}: rebuilt once; {} frame(s) presented after the rebuild",
-        session.presented_frames() - probe.frame_at_rebuild.get()
+        "{phase}: rebuilt once; {} frame(s) presented after the rebuild, {} ms after the wait began",
+        session.presented_frames() - probe.frame_at_rebuild.get(),
+        started.elapsed().as_millis()
     );
     Ok(())
 }
@@ -301,7 +436,7 @@ fn expect_resize(
     session: &mut ShellSession<ProbeHost>,
     probe: &Probe,
     phase: &str,
-) -> Result<(), String> {
+) -> Result<(), Stop> {
     let old = session.window().inner_size();
     let target = [
         PhysicalSize::new(400u32, 300u32),
@@ -314,7 +449,7 @@ fn expect_resize(
     let requested_at = session.presented_frames();
     let _ = session.window().request_inner_size(target);
     let mut resized_at: Option<u64> = None;
-    let done = pump_until(session, Duration::from_secs(20), |s| {
+    let waited = pump_until(session, Patience::shown(Duration::from_secs(20)), |s| {
         if resized_at.is_none()
             && s.window().inner_size() == target
             && probe.last_size.get() == (target.width, target.height)
@@ -324,20 +459,26 @@ fn expect_resize(
         resized_at.is_some_and(|at| s.presented_frames() >= at + 2)
     });
     if let Some(error) = session.take_error() {
-        return Err(format!(
-            "{phase}: the shell failed after the resize: {error}"
-        ));
+        return Err(format!("{phase}: the shell failed after the resize: {error}").into());
     }
     if session.has_exited() {
-        return Err(format!("{phase}: the shell's loop exited after the resize"));
+        return Err(format!("{phase}: the shell's loop exited after the resize").into());
     }
     if probe.rebuilds.get() != rebuilds_before {
         return Err(format!(
             "{phase}: a resize rebuilt the GPU ({} rebuild(s))",
             probe.rebuilds.get() - rebuilds_before
-        ));
+        )
+        .into());
     }
     probe.check_no_errors(phase)?;
+    if let Waited::Covered(covered) = waited {
+        return Err(Stop::covered(
+            &format!("frames of the new size ({phase})"),
+            covered,
+        ));
+    }
+    let done = waited == Waited::Done;
     let presented = session.presented_frames();
     match resized_at {
         Some(at) if done => {
@@ -359,7 +500,8 @@ fn expect_resize(
             target.width,
             target.height,
             presented - at
-        )),
+        )
+        .into()),
         None if presented >= requested_at + 2 => {
             let now = session.window().inner_size();
             println!(
@@ -382,7 +524,8 @@ fn expect_resize(
             target.height,
             old.width,
             old.height
-        )),
+        )
+        .into()),
     }
 }
 
@@ -398,23 +541,31 @@ pub fn lost_device_mid_frame(title: &str, software: bool) -> Result<Outcome, Str
     if let Err(why) = warm_up(&mut session) {
         return Ok(Outcome::Skipped(why));
     }
-    expect_resize(&mut session, &probe, "resized after warm-up")?;
+    let result = outcome(lost_device_phases(&mut session, &probe));
+    if matches!(result, Ok(Outcome::Passed)) {
+        session.force_close();
+        session.pump(Some(Duration::ZERO));
+    }
+    drop(session);
+    result
+}
 
-    // Between frames: the test's own copies of the device go before the
-    // shell's next frame finds the loss.
+/// A test's phases as its outcome: a window covered for too long is a skip.
+pub fn outcome(phases: Result<(), Stop>) -> Result<Outcome, String> {
+    match phases {
+        Ok(()) => Ok(Outcome::Passed),
+        Err(Stop::Covered(why)) => Ok(Outcome::Skipped(why)),
+        Err(Stop::Failed(failure)) => Err(failure),
+    }
+}
+
+/// The scenario's phases, on a window that has painted.
+fn lost_device_phases(session: &mut ShellSession<ProbeHost>, probe: &Probe) -> Result<(), Stop> {
+    expect_resize(session, probe, "resized after warm-up")?;
+
     let phase = "lost between frames";
-    let rebuilds_before = probe.rebuilds.get();
-    let Some((device, flag)) = probe.current.borrow_mut().take() else {
-        return Err(format!("{phase}: the probe has no current device"));
-    };
-    flag.simulate_loss(&device);
-    drop(device);
-    drop(flag);
-    println!(
-        "device lost between frames, after frame {}",
-        probe.last_frame.get()
-    );
-    expect_rebuild(&mut session, &probe, phase, rebuilds_before)?;
+    let rebuilds_before = lose_between_frames(probe, phase)?;
+    expect_rebuild(session, probe, phase, rebuilds_before, RECOVERY)?;
 
     // In the middle of a frame. The next frame's `recover_lost_device`
     // drops the `Gpu`, whose surface the lost frame acquired a texture of;
@@ -423,18 +574,22 @@ pub fn lost_device_mid_frame(title: &str, software: bool) -> Result<Outcome, Str
     let rebuilds_before = probe.rebuilds.get();
     probe.forget_current();
     probe.arm_loss.set(true);
-    if !pump_until(&mut session, Duration::from_secs(20), |_| probe.lost.get()) {
-        return Err(format!(
-            "{phase}: the armed frame never reached after_paint to lose the device"
-        ));
+    match pump_until(session, Patience::shown(Duration::from_secs(20)), |_| {
+        probe.lost.get()
+    }) {
+        Waited::Done => {}
+        Waited::Covered(covered) => {
+            return Err(Stop::covered("the frame that loses the device", covered));
+        }
+        Waited::TimedOut => {
+            return Err(format!(
+                "{phase}: the armed frame never reached after_paint to lose the device"
+            )
+            .into());
+        }
     }
-    expect_rebuild(&mut session, &probe, phase, rebuilds_before)?;
-    expect_resize(&mut session, &probe, "resized after the rebuilds")?;
-
-    session.force_close();
-    session.pump(Some(Duration::ZERO));
-    drop(session);
-    Ok(Outcome::Passed)
+    expect_rebuild(session, probe, phase, rebuilds_before, RECOVERY)?;
+    expect_resize(session, probe, "resized after the rebuilds")
 }
 
 /// The text of a panic's payload.

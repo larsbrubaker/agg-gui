@@ -13,8 +13,9 @@
 //! adapter.
 //!
 //! A `harness = false` binary: winit wants its event loop on the main thread
-//! (macOS) and allows one per process. Where no window or GPU can come up it
-//! says why and passes.
+//! (macOS) and allows one per process. Where no window or GPU can come up, or
+//! the desktop stops showing the window for too long in the middle of the
+//! test (another window over it, a locked screen), it says why and passes.
 
 #[path = "support/lost_device.rs"]
 mod lost_device;

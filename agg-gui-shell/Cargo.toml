@@ -84,7 +84,8 @@ png = "0.17"
 
 # Live-window tests: one real window per process, its event loop on the main
 # thread (winit on macOS requires it), so each is a `harness = false` binary
-# with its own `main`. A device lost, or a panic, in the middle of a frame
+# with its own `main`. A device lost, or a panic, in the middle of a frame,
+# and a device lost while the window is covered
 # (`tests/live/support/lost_device.rs`).
 [[test]]
 name = "lost_device_mid_frame_tests"
@@ -94,6 +95,11 @@ harness = false
 [[test]]
 name = "lost_device_mid_frame_software_tests"
 path = "tests/live/lost_device_mid_frame_software_tests.rs"
+harness = false
+
+[[test]]
+name = "covered_window_recovery_tests"
+path = "tests/live/covered_window_recovery_tests.rs"
 harness = false
 
 [[test]]

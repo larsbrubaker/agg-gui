@@ -14,6 +14,12 @@
 //! window activation can be switched off while simulated input, sent through
 //! the same [`InputForwarder`], always gets through.
 //!
+//! A session also remembers whether the desktop is showing the window
+//! ([`ShellSession::window_occluded`]). A covered, hidden or locked-away
+//! window presents no frames however often one is asked for (its surface
+//! refuses them until it is shown again), and a test that waits for frames
+//! has to tell that from a shell that stopped painting.
+//!
 //! Unlike `run`, a session leaves agg-gui on its in-process clipboard, so a
 //! test never touches the user's clipboard. winit allows one event loop per
 //! process, created on the main thread on macOS: one session per process.
@@ -27,7 +33,7 @@ use std::time::Duration;
 
 use agg_gui::shell_input::{ForwarderEvent, InputForwarder};
 use agg_gui::App;
-use winit::event::WindowEvent;
+use winit::event::{Event, WindowEvent};
 use winit::event_loop::EventLoop;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::Window;
@@ -55,6 +61,15 @@ pub struct ShellSession<H: ShellHost> {
     error: Rc<RefCell<Option<ShellError>>>,
     queued: VecDeque<Queued>,
     exited: bool,
+    /// The last `WindowEvent::Occluded` the window got, real or queued.
+    occluded: bool,
+}
+
+/// Keep `occluded` in step with a window event on its way to the shell.
+fn note_occlusion(occluded: &mut bool, event: &WindowEvent) {
+    if let WindowEvent::Occluded(now) = event {
+        *occluded = *now;
+    }
 }
 
 impl<H: ShellHost + 'static> ShellSession<H> {
@@ -79,6 +94,7 @@ impl<H: ShellHost + 'static> ShellSession<H> {
             error,
             queued: VecDeque::new(),
             exited: false,
+            occluded: false,
         })
     }
 }
@@ -94,12 +110,19 @@ impl<H: ShellHost> ShellSession<H> {
         }
         let shell = &mut self.shell;
         let queued = &mut self.queued;
+        let occluded = &mut self.occluded;
         let status = self.event_loop.pump_events(timeout, |event, elwt| {
             while let Some(next) = queued.pop_front() {
                 match next {
-                    Queued::Window(event) => shell.window_event(event, elwt),
+                    Queued::Window(event) => {
+                        note_occlusion(occluded, &event);
+                        shell.window_event(event, elwt);
+                    }
                     Queued::Platform(event) => shell.forward(event),
                 }
+            }
+            if let Event::WindowEvent { event, .. } = &event {
+                note_occlusion(occluded, event);
             }
             shell.handle(event, elwt);
         });
@@ -213,6 +236,22 @@ impl<H: ShellHost> ShellSession<H> {
     /// Frames painted so far, the first (hidden-window) frame included.
     pub fn presented_frames(&self) -> u64 {
         self.shell.painter.frames_painted()
+    }
+
+    /// Whether the desktop has stopped showing the window: covered by other
+    /// windows, hidden, minimized, on another desktop or behind a locked
+    /// screen. It is what the OS last reported (`WindowEvent::Occluded`), so
+    /// it is `false` until the OS reports, and stays `false` where the
+    /// platform never does (Windows, Wayland) or for a window that opened
+    /// already covered (macOS reports changes only).
+    ///
+    /// While it is `true` the surface may refuse every frame (macOS does),
+    /// so [`presented_frames`](Self::presented_frames) stands still however
+    /// often a frame is asked for, and the shell paints again when the
+    /// window is shown again. A test that waits for frames should not count
+    /// that time against the shell.
+    pub fn window_occluded(&self) -> bool {
+        self.occluded
     }
 }
 

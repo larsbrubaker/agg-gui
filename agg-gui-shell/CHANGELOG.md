@@ -8,6 +8,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `ShellSession::window_occluded()`: whether the OS last reported the window as not on show
+  (covered, hidden, minimized, another desktop, a locked screen). A covered window presents no
+  frames on macOS until it is shown again, so a live test that waits for frames can leave that
+  time out of its limit instead of failing.
+
 ### Fixed
 
 - An occluded surface that requests an event wake no longer spins the event
