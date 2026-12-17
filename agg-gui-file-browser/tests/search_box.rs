@@ -1,13 +1,14 @@
 //! Searching from the search box over a `MemoryFolder`, through agg-gui's `App` with real pointer,
 //! key and text events on agg-gui's virtual clock: typing waits out the pause, then lists the
 //! results under their section; a selected result stays selected when the results sort again;
-//! Escape (or the clear button) returns to the folder searched and blanks the box; and a search
-//! typed past is disposed, so only the latest query's results ever show.
+//! Escape (or the clear button) returns to the folder searched and blanks the box, the Escape
+//! stopping there so only the next one reaches the host, after an open right-click menu takes
+//! the first; and a search typed past is disposed, so only the latest query's results ever show.
 //!
 //! The section a result lists under is the place it was found in (the folder searched, for
 //! everything under it).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,10 +30,12 @@ fn font() -> Arc<Font> {
     Arc::new(Font::from_slice(agg_gui::fonts::NOTO_SANS_REGULAR).expect("bundled font loads"))
 }
 
-/// The search box over the list, as a browser places them.
+/// The search box over the list, as a browser places them. It counts the Escapes nothing inside
+/// it took, as a host (a dialog, a popup) would act on them.
 struct Column {
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
+    escapes: Rc<Cell<u32>>,
 }
 
 impl Widget for Column {
@@ -60,7 +63,13 @@ impl Widget for Column {
         available
     }
     fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
-    fn on_event(&mut self, _event: &Event) -> EventResult {
+    fn on_event(&mut self, event: &Event) -> EventResult {
+        if let Event::KeyDown {
+            key: Key::Escape, ..
+        } = event
+        {
+            self.escapes.set(self.escapes.get() + 1);
+        }
         EventResult::Ignored
     }
 }
@@ -80,6 +89,7 @@ struct Browser {
     app: App,
     state: Rc<RefCell<BrowserState>>,
     controller: Rc<SearchController>,
+    host_escapes: Rc<Cell<u32>>,
 }
 
 fn browser() -> Browser {
@@ -88,9 +98,11 @@ fn browser() -> Browser {
     state.borrow_mut().set_view_mode(ViewMode::Rows);
     let controller = SearchController::new(&state);
     let search = SearchBox::new(&state, &controller, font(), 0.0);
+    let host_escapes = Rc::new(Cell::new(0));
     let column = Column {
         bounds: Rect::default(),
         children: vec![Box::new(search), Box::new(BrowserList::new(&state, font()))],
+        escapes: Rc::clone(&host_escapes),
     };
     let mut app = App::new(Box::new(column));
     app.layout(Size::new(WIDTH, HEIGHT));
@@ -98,6 +110,7 @@ fn browser() -> Browser {
         app,
         state,
         controller,
+        host_escapes,
     }
 }
 
@@ -243,6 +256,104 @@ fn escape_returns_to_the_folder_searched_with_its_selection_and_blanks_the_box()
     search_for(&mut b, "gear");
     click(&mut b.app, "Close Search");
     assert_eq!(b.state.borrow().path_names(), ["Home"]);
+}
+
+/// Typed without Enter, one Escape blanks the box and clears the search and stops there; the next
+/// Escape, with nothing to clear, goes on to the host.
+#[test]
+fn escape_clears_a_typed_search_first_and_only_the_next_reaches_the_host() {
+    let _clock = agg_gui::clock::scoped_virtual(None);
+    let mut b = browser();
+    search_for(&mut b, "gear");
+    assert!(b.controller.is_search_active());
+
+    b.app.on_key_down(Key::Escape, Modifiers::default());
+    b.app.layout(Size::new(WIDTH, HEIGHT));
+    assert!(!b.controller.is_search_active());
+    let text = find(b.app.root(), "Library Search Panel", Point::new(0.0, 0.0))
+        .expect("the box")
+        .0
+        .properties();
+    assert_eq!(text, [("text", String::new())]);
+    assert_eq!(b.host_escapes.get(), 0, "the box took the Escape");
+
+    b.app.on_key_down(Key::Escape, Modifiers::default());
+    assert_eq!(
+        b.host_escapes.get(),
+        1,
+        "nothing to clear: the host gets it"
+    );
+}
+
+/// The text in the box as its `text` property reads.
+fn box_text(b: &Browser) -> String {
+    let props = find(b.app.root(), "Library Search Panel", Point::new(0.0, 0.0))
+        .expect("the box")
+        .0
+        .properties();
+    props
+        .into_iter()
+        .find(|(key, _)| *key == "text")
+        .map(|(_, value)| value)
+        .unwrap_or_default()
+}
+
+/// Escape closes the field's right-click menu first, keeping the search; only the next Escape
+/// clears it, and the host hears neither.
+#[test]
+fn escape_closes_the_fields_menu_before_it_clears_the_search() {
+    let _clock = agg_gui::clock::scoped_virtual(None);
+    let mut b = browser();
+    search_for(&mut b, "gear");
+    let r = find(b.app.root(), "Library Search Input", Point::new(0.0, 0.0))
+        .expect("the field")
+        .1;
+    let (x, y) = (r.x + 10.0, HEIGHT - (r.y + r.height / 2.0));
+    b.app.on_mouse_move(x, y);
+    b.app
+        .on_mouse_down(x, y, MouseButton::Right, Modifiers::default());
+    b.app
+        .on_mouse_up(x, y, MouseButton::Right, Modifiers::default());
+    b.app.layout(Size::new(WIDTH, HEIGHT));
+    assert!(
+        agg_gui::widget::active_modal_path(b.app.root()).is_some(),
+        "the right-click menu is open"
+    );
+
+    b.app.on_key_down(Key::Escape, Modifiers::default());
+    b.app.layout(Size::new(WIDTH, HEIGHT));
+    assert!(
+        agg_gui::widget::active_modal_path(b.app.root()).is_none(),
+        "Escape closed the menu"
+    );
+    assert_eq!(box_text(&b), "gear");
+    assert!(b.controller.is_search_active(), "the search is kept");
+    assert_eq!(b.host_escapes.get(), 0);
+
+    b.app.on_key_down(Key::Escape, Modifiers::default());
+    b.app.layout(Size::new(WIDTH, HEIGHT));
+    assert!(!b.controller.is_search_active());
+    assert_eq!(box_text(&b), "");
+    assert_eq!(b.host_escapes.get(), 0);
+}
+
+/// With the typed search selected, Escape puts back the text the box held when it took focus or
+/// at its last Enter (empty: the box goes blank and the search ends) and takes the key.
+#[test]
+fn escape_on_a_selected_typed_search_blanks_the_box_and_takes_the_key() {
+    let _clock = agg_gui::clock::scoped_virtual(None);
+    let mut b = browser();
+    search_for(&mut b, "gear");
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    b.app.on_key_down(Key::Char('a'), ctrl);
+    b.app.on_key_down(Key::Escape, Modifiers::default());
+    b.app.layout(Size::new(WIDTH, HEIGHT));
+    assert_eq!(box_text(&b), "");
+    assert!(!b.controller.is_search_active());
+    assert_eq!(b.host_escapes.get(), 0);
 }
 
 #[test]

@@ -435,3 +435,37 @@ fn rust_only_typing_the_focus_value_back_after_an_owner_step_commits_it() {
     let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
     assert_eq!(values, vec![20.0]);
 }
+
+/// Escape after typing shows the box's old value again and commits nothing, then or when the box
+/// loses focus. The key passes on, so a dialog holding the box still cancels.
+#[test]
+fn rust_only_escape_after_typing_shows_the_old_value_and_commits_nothing() {
+    let (mut edit, commits) = record_commits(decimal_edit(2.0));
+    type_text(&mut edit, "5");
+    assert_ne!(edit.text(), "2");
+    let result = edit.children_mut()[0].on_event(&Event::KeyDown {
+        key: Key::Escape,
+        modifiers: Modifiers::default(),
+    });
+    assert!(!result.is_consumed());
+    assert_eq!(edit.text(), "2");
+    assert_eq!(edit.value(), 2.0);
+    send(&mut edit, &Event::FocusLost);
+    assert!(commits.borrow().is_empty(), "got {:?}", commits.borrow());
+}
+
+/// A step commits its value, so Escape after typing over the stepped value goes back to it, and
+/// the next step goes on from it.
+#[test]
+fn rust_only_escape_after_a_step_goes_back_to_the_stepped_value() {
+    let (mut edit, commits) = record_commits(decimal_edit(2.0));
+    key(&mut edit, Key::ArrowUp);
+    type_text(&mut edit, "9");
+    assert_eq!(edit.text(), "9");
+    key(&mut edit, Key::Escape);
+    assert_eq!(edit.text(), "3");
+    key(&mut edit, Key::ArrowUp);
+    send(&mut edit, &Event::FocusLost);
+    let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
+    assert_eq!(values, vec![3.0, 4.0]);
+}

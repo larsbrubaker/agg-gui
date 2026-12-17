@@ -3,10 +3,43 @@
 //! shared [`UndoBuffer`](crate::undo::UndoBuffer), re-clamps the caret to
 //! the restored text, and reports the restored text to `on_change` only when
 //! the step changed it.
+//!
+//! Also the Escape revert (`keys.rs`): putting back the committed text is one
+//! more step in the same history, so Ctrl+Z after Escape brings the
+//! cancelled typing back.
 
 use super::*;
 
 impl TextField {
+    /// Escape's cancel: put back the text the field last committed (the
+    /// baseline focus loss and Enter compare against), as one undo step, and
+    /// tell `on_change` as any edit does. The baseline itself stays, so
+    /// nothing is committed now or on the later focus loss. The caret goes to
+    /// the end of the text, with nothing selected, so a second Escape has
+    /// nothing to collapse and goes on to the host.
+    pub(super) fn revert_to_committed_text(&mut self) {
+        self.flush_pending();
+        let before = self.snap();
+        {
+            let mut st = self.edit.borrow_mut();
+            st.text.clone_from(&self.text_on_focus);
+            st.cursor = st.text.len();
+            st.anchor = st.cursor;
+        }
+        let after = self.snap();
+        self.undo.add(Box::new(TextEditCommand {
+            name: "revert text",
+            before,
+            after,
+            target: Rc::clone(&self.edit),
+        }));
+        self.ensure_cursor_visible();
+        self.notify_change();
+        // The Escape that asked for this may pass on unconsumed, and only a
+        // consumed key repaints the field (`event_inner.rs`).
+        crate::animation::request_draw();
+    }
+
     pub(super) fn do_undo(&mut self) {
         self.flush_pending();
         let before = self.text();

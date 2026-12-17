@@ -218,16 +218,26 @@ impl TextField {
                 EventResult::Consumed
             }
 
-            // Escape: clear selection if any, else let the parent
-            // (typically a modal dialog) handle it.
+            // Escape cancels typing: text that differs from what the field
+            // last committed goes back to it, and nothing is committed then
+            // or when focus leaves (`undo_ops.rs`). The field's own result
+            // for the key is the same as without the revert, so one Escape
+            // still cancels a dialog: with a selection the key is taken, with
+            // none the parent (typically a modal dialog) gets it. Without a
+            // revert a selection is collapsed. A host that wants Escape to
+            // stop at the field takes it itself.
             Key::Escape => {
                 self.flush_pending();
                 let (cur, anc) = {
                     let st = self.edit.borrow();
                     (st.cursor, st.anchor)
                 };
-                if cur != anc {
+                if !self.read_only && self.text() != self.text_on_focus {
+                    self.revert_to_committed_text();
+                } else if cur != anc {
                     self.edit.borrow_mut().anchor = cur;
+                }
+                if cur != anc {
                     EventResult::Consumed
                 } else {
                     EventResult::Ignored

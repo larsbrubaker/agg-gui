@@ -1,10 +1,11 @@
 //! [`SearchBox`]: a browser's search box, a text field ("Search" while empty) with a small clear
 //! button inside its right end. Typing hands the text to the [`SearchController`], Enter runs the
-//! search at once, the clear button ("Clear") or Escape blanks the box and clears the search, and
-//! a search that ends any other way (the user walked away from the results) blanks the box. The
-//! box polls its controller at each layout, so the debounced search runs in the frame its wake
-//! brings. It does not take the keyboard when it appears: taking focus would steal keys meant for
-//! the rest of the window.
+//! search at once, the clear button ("Clear") or an Escape nothing inside the box took (the
+//! field's right-click menu or suggestion list closes first) blanks the box and clears the
+//! search, and a search that ends any other way (the user walked away from the results) blanks
+//! the box. The box polls its controller at each layout, so the debounced search runs in the
+//! frame its wake brings. It does not take the keyboard when it appears: taking focus would steal
+//! keys meant for the rest of the window.
 //!
 //! Its names are the look's (`BrowserNames::search_panel`, `search_input`, `close_search`), so
 //! two browsers' boxes on screen at once are told apart. The look may style the field and draw
@@ -39,6 +40,8 @@ pub struct SearchBox {
     text: Rc<RefCell<String>>,
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
+    /// Whether the Escape on its way down found something to clear (see `preview_event`).
+    escape_clears: bool,
 }
 
 impl SearchBox {
@@ -100,6 +103,7 @@ impl SearchBox {
                 Box::new(Named::new(names.search_input.clone(), Box::new(field))),
                 clear,
             ],
+            escape_clears: false,
         }
     }
 
@@ -158,12 +162,31 @@ impl Widget for SearchBox {
         Size::new(outer, height)
     }
     fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
-    /// Escape in the field (which leaves it to its parent) blanks the box and clears the search.
+    /// Notes, as an Escape comes down to the field, whether the box has something to clear (text
+    /// or a running search). It is judged here because the field's own Escape puts back the text
+    /// it last committed, and that change can end the search before the key comes back up.
+    fn preview_event(&mut self, event: &Event) -> EventResult {
+        if let Event::KeyDown {
+            key: Key::Escape, ..
+        } = event
+        {
+            self.escape_clears =
+                !self.text.borrow().is_empty() || self.controller.is_search_active();
+        }
+        EventResult::Ignored
+    }
+    /// An Escape nothing inside the box took (the field's right-click menu, a suggestion list or
+    /// a selection take theirs first) blanks the box and clears the search, and stops there when
+    /// there was something to clear, on the way down or still now (a host that hands the box
+    /// events without the preview); otherwise it goes on to the host.
     fn on_event(&mut self, event: &Event) -> EventResult {
         match event {
             Event::KeyDown {
                 key: Key::Escape, ..
-            } if !self.text.borrow().is_empty() || self.controller.is_search_active() => {
+            } if std::mem::take(&mut self.escape_clears)
+                || !self.text.borrow().is_empty()
+                || self.controller.is_search_active() =>
+            {
                 self.text.borrow_mut().clear();
                 self.controller.clear();
                 agg_gui::animation::request_layout();

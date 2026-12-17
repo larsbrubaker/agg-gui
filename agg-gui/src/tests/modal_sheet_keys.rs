@@ -2,7 +2,8 @@
 //! offers them to its own content's `on_unconsumed_key` (a dialog page's
 //! F5) before its default / cancel actions, and nothing behind the sheet
 //! hears them; a passthrough sheet leaves the offer to the app's tree-wide
-//! pass, so its content hears a key once.
+//! pass, so its content hears a key once. A field that puts back typed text
+//! on Escape still passes the key on, so one Escape closes the sheet.
 
 use super::*;
 use crate::widgets::ModalSheet;
@@ -172,6 +173,32 @@ fn escape_the_content_leaves_alone_still_closes_the_sheet() {
     press(&mut app, Key::Escape);
     assert_eq!(*heard.borrow(), vec![Key::Escape]);
     assert!(!visible.get(), "closed");
+    assert!(behind.heard.borrow().is_empty());
+    assert!(behind.global.borrow().is_empty());
+}
+
+/// Typing in the sheet's field and pressing Escape once still closes the
+/// sheet: the field puts its text back and passes the key on.
+#[test]
+fn one_escape_after_typing_in_a_field_closes_the_sheet() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let visible = Rc::new(Cell::new(true));
+    let text = Rc::new(RefCell::new(String::new()));
+    let field = TextField::new(font())
+        .with_focus_id(42)
+        .with_text_cell(Rc::clone(&text));
+    let page = KeyListener::new(&heard, None).holding(Box::new(field));
+    let sheet = ModalSheet::new(Rc::clone(&visible), Box::new(page));
+    let (mut app, behind) = app_with(sheet);
+    crate::focus::request_focus(42);
+    app.layout(Size::new(400.0, 400.0));
+    assert_eq!(app.focused_widget_type_name(), Some("TextField"));
+
+    press(&mut app, Key::Char('x'));
+    assert_eq!(*text.borrow(), "x");
+    press(&mut app, Key::Escape);
+    assert_eq!(*text.borrow(), "", "the typing was put back");
+    assert!(!visible.get(), "one Escape closed the sheet");
     assert!(behind.heard.borrow().is_empty());
     assert!(behind.global.borrow().is_empty());
 }
