@@ -17,6 +17,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- On macOS, a `ShellSession` window resized between two pumps (`Window::request_inner_size`,
+  maximize, fullscreen) is painted at its new size from the next pump. winit sent `Resized`
+  inside the resizing call, where a session was not listening, so the shell went on painting
+  frames of the old size, stretched over the resized window.
 - An occluded surface that requests an event wake no longer spins the event
   loop while animations, continuous drawing or a screenshot are pending.
   Timed UI actions and the screenshot timeout still wake the loop.

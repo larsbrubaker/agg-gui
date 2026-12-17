@@ -20,6 +20,17 @@
 //! refuses them until it is shown again), and a test that waits for frames
 //! has to tell that from a shell that stopped painting.
 //!
+//! **A resize made between pumps reaches the shell at the next pump.** On
+//! macOS `Window::request_inner_size` (and maximizing, and fullscreen)
+//! resizes the window inside the call, and winit sends `Resized` then and
+//! there. Under `run` the shell is listening; a session listens only inside
+//! [`ShellSession::pump`], and winit's macOS backend drops an event nobody
+//! is listening for (Windows keeps it for the next pump, X11 and Wayland
+//! read theirs from the server during one). The shell would go on painting
+//! frames of the old size into the resized window. So on macOS each pump
+//! first compares the window's size with the last `Resized` the shell was
+//! given, and hands it the one it missed ([`missed_resize`]).
+//!
 //! Unlike `run`, a session leaves agg-gui on its in-process clipboard, so a
 //! test never touches the user's clipboard. winit allows one event loop per
 //! process, created on the main thread on macOS: one session per process.
@@ -61,15 +72,35 @@ pub struct ShellSession<H: ShellHost> {
     error: Rc<RefCell<Option<ShellError>>>,
     queued: VecDeque<Queued>,
     exited: bool,
-    /// The last `WindowEvent::Occluded` the window got, real or queued.
-    occluded: bool,
+    seen: Seen,
 }
 
-/// Keep `occluded` in step with a window event on its way to the shell.
-fn note_occlusion(occluded: &mut bool, event: &WindowEvent) {
-    if let WindowEvent::Occluded(now) = event {
-        *occluded = *now;
+/// What the window's events last told the shell, real or queued.
+struct Seen {
+    /// The last `WindowEvent::Occluded`.
+    occluded: bool,
+    /// The size of the last `WindowEvent::Resized` (physical pixels), and
+    /// before any, the size the window opened with.
+    size: (u32, u32),
+}
+
+impl Seen {
+    /// Keep in step with a window event on its way to the shell.
+    fn note(&mut self, event: &WindowEvent) {
+        match event {
+            WindowEvent::Occluded(now) => self.occluded = *now,
+            WindowEvent::Resized(size) => self.size = (size.width, size.height),
+            _ => {}
+        }
     }
+}
+
+/// The size of the `Resized` the shell is owed, if any: the window is `now`
+/// and the last `Resized` the shell was given said `seen` (see the module
+/// docs). An empty size is a minimized window, which the shell does not
+/// resize for.
+fn missed_resize(seen: (u32, u32), now: (u32, u32)) -> Option<(u32, u32)> {
+    (now != seen && now.0 > 0 && now.1 > 0).then_some(now)
 }
 
 impl<H: ShellHost + 'static> ShellSession<H> {
@@ -87,6 +118,7 @@ impl<H: ShellHost + 'static> ShellSession<H> {
             exit,
             error,
         } = bring_up(config, build)?;
+        let size = shell.window.inner_size();
         Ok(Self {
             event_loop,
             shell,
@@ -94,7 +126,10 @@ impl<H: ShellHost + 'static> ShellSession<H> {
             error,
             queued: VecDeque::new(),
             exited: false,
-            occluded: false,
+            seen: Seen {
+                occluded: false,
+                size: (size.width, size.height),
+            },
         })
     }
 }
@@ -108,21 +143,22 @@ impl<H: ShellHost> ShellSession<H> {
         if self.exited {
             return false;
         }
+        self.queue_missed_resize();
         let shell = &mut self.shell;
         let queued = &mut self.queued;
-        let occluded = &mut self.occluded;
+        let seen = &mut self.seen;
         let status = self.event_loop.pump_events(timeout, |event, elwt| {
             while let Some(next) = queued.pop_front() {
                 match next {
                     Queued::Window(event) => {
-                        note_occlusion(occluded, &event);
+                        seen.note(&event);
                         shell.window_event(event, elwt);
                     }
                     Queued::Platform(event) => shell.forward(event),
                 }
             }
             if let Event::WindowEvent { event, .. } = &event {
-                note_occlusion(occluded, event);
+                seen.note(event);
             }
             shell.handle(event, elwt);
         });
@@ -130,6 +166,25 @@ impl<H: ShellHost> ShellSession<H> {
             self.exited = true;
         }
         !self.exited
+    }
+
+    /// Queue, ahead of everything else, the `Resized` of a resize made since
+    /// the last pump that winit dropped (macOS only: see the module docs).
+    /// Asking the window its size is a local call there; on X11 it is a
+    /// round trip to the server, which no pump should pay for nothing.
+    fn queue_missed_resize(&mut self) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let now = self.shell.window.inner_size();
+        if let Some((width, height)) = missed_resize(self.seen.size, (now.width, now.height)) {
+            // Recorded now, so a pump that delivers nothing does not queue
+            // it twice.
+            self.seen.size = (width, height);
+            self.queued.push_front(Queued::Window(WindowEvent::Resized(
+                winit::dpi::PhysicalSize::new(width, height),
+            )));
+        }
     }
 
     /// Whether the loop has exited.
@@ -251,7 +306,7 @@ impl<H: ShellHost> ShellSession<H> {
     /// window is shown again. A test that waits for frames should not count
     /// that time against the shell.
     pub fn window_occluded(&self) -> bool {
-        self.occluded
+        self.seen.occluded
     }
 }
 
@@ -260,5 +315,29 @@ impl<H: ShellHost> Drop for ShellSession<H> {
     /// drained within its budget), once, if the loop never exited.
     fn drop(&mut self) {
         self.shell.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missed_resize;
+
+    #[test]
+    fn a_window_of_another_size_than_the_shell_heard_owes_it_a_resize() {
+        assert_eq!(missed_resize((640, 480), (400, 300)), Some((400, 300)));
+        assert_eq!(missed_resize((640, 480), (640, 300)), Some((640, 300)));
+    }
+
+    #[test]
+    fn a_window_of_the_size_the_shell_heard_owes_it_nothing() {
+        assert_eq!(missed_resize((640, 480), (640, 480)), None);
+    }
+
+    #[test]
+    fn a_minimized_window_owes_no_resize() {
+        // The shell ignores empty sizes; restoring reports a real one.
+        assert_eq!(missed_resize((640, 480), (0, 0)), None);
+        assert_eq!(missed_resize((640, 480), (0, 480)), None);
+        assert_eq!(missed_resize((640, 480), (640, 0)), None);
     }
 }

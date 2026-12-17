@@ -431,7 +431,9 @@ pub fn expect_rebuild(
 /// that size are presented: the window reports the new size, a frame of it
 /// was painted (the surface was reconfigured), and two more frames were
 /// presented after that, with no GPU rebuild. A window manager that never
-/// applies the size is noted, not failed, but frames must keep coming.
+/// applies the size (the window keeps its old one) is noted, not failed, but
+/// frames must keep coming. A window that has the new size while the frames
+/// keep the old one fails: the shell missed the resize.
 fn expect_resize(
     session: &mut ShellSession<ProbeHost>,
     probe: &Probe,
@@ -500,6 +502,17 @@ fn expect_resize(
             target.width,
             target.height,
             presented - at
+        )
+        .into()),
+        // The window has the size, so the window manager applied it: frames
+        // of the old size mean the shell never learned of the resize.
+        None if session.window().inner_size() == target => Err(format!(
+            "{phase}: the window became {}x{}, but the shell went on painting {:?} frames \
+             ({} in 20 s): the resize never reached it",
+            target.width,
+            target.height,
+            probe.last_size.get(),
+            presented - requested_at
         )
         .into()),
         None if presented >= requested_at + 2 => {
