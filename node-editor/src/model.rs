@@ -36,7 +36,11 @@ pub struct NodeId(pub u64);
 /// The right press that opened a node's context menu, handed to
 /// [`NodeGraphModel::node_context_menu_at`] and
 /// [`NodeGraphModel::on_node_context_action_at`].
+///
+/// `#[non_exhaustive]`: the editor builds it and hosts only read it, so
+/// more about the press can be added without breaking them.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct NodeContextPress {
     /// The press in canvas space (the space of
     /// [`NodeGraphModel::add_menu`]'s `canvas_pos` and node positions).

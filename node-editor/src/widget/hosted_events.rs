@@ -149,7 +149,8 @@ impl NodeEditor {
     /// The [`agg_gui::Widget::id`]s of the widgets in `node`'s hosted body
     /// under `local` (editor-local), innermost first, the body last;
     /// widgets without an id are skipped. Empty when `node` has no hosted
-    /// card or `local` misses its body (the title bar, the bottom pad). The
+    /// card or `local` misses its body (the title bar, the bottom pad, a
+    /// socket the card claims the pointer for). The
     /// walk is agg-gui's own pointer hit test from the body down, through
     /// the layer's pan/zoom and the card's and body's offsets, so it names
     /// the widgets a press there reaches.
@@ -169,6 +170,11 @@ impl NodeEditor {
             t.inverse_transform(&mut x, &mut y);
         }
         let (cb, bb) = (card.bounds(), body.bounds());
+        // A socket zone over the body takes the press, not the row under it
+        // (agg-gui's dispatch stops there too).
+        if card.claims_pointer_exclusively(agg_gui::Point::new(x - cb.x, y - cb.y)) {
+            return Vec::new();
+        }
         let at = agg_gui::Point::new(x - cb.x - bb.x, y - cb.y - bb.y);
         let Some(path) = agg_gui::widget::hit_test_subtree(body.as_ref(), at) else {
             return Vec::new();

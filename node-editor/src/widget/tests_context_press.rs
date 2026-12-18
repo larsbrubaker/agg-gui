@@ -3,7 +3,8 @@
 //! `on_node_context_action_at`, built in `widget/popup.rs`): a right press
 //! on a row inside a hosted card body tells the host the canvas point and
 //! the ids of the body widgets under it, innermost first, and a press on
-//! the card's title bar carries the point and no widget ids. The hosted
+//! the card's title bar, or on a socket drawn over a row, carries the
+//! point and no widget ids. The hosted
 //! fixtures (`HostedModel`, `dispatch`) come from [`super::tests_hosted`].
 
 use std::cell::RefCell;
@@ -232,4 +233,23 @@ fn a_right_press_on_the_title_bar_names_no_widget() {
     assert_eq!(*node, NodeId(1));
     assert_near(press.canvas_pos, canvas);
     assert!(press.widget_ids.is_empty(), "got {:?}", press.widget_ids);
+}
+
+#[test]
+fn a_right_press_on_a_socket_over_a_row_names_no_widget() {
+    let (mut editor, model) = fixture();
+    // The `Width` input stacks second under the title bar, 1.5 rows down
+    // the body's left edge, over "row-b"; the card claims the press there.
+    let canvas = [102.0, 400.0 - TITLE_HEIGHT - 1.5 * crate::draw::ROW_HEIGHT];
+    right_press(&mut editor, to_screen(canvas));
+
+    let m = model.lock().unwrap();
+    let presses = m.menu_presses.borrow();
+    assert_eq!(presses.len(), 1);
+    assert_near(presses[0].1.canvas_pos, canvas);
+    assert!(
+        presses[0].1.widget_ids.is_empty(),
+        "got {:?}",
+        presses[0].1.widget_ids
+    );
 }

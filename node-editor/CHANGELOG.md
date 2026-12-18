@@ -17,7 +17,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `NodeGraphModel::on_node_context_action_at(&mut self, node, action, &NodeContextPress)` get the
   press that opened the menu: its `canvas_pos` and the `widget_ids` (`Widget::id`, set with
   `with_name`) of the hosted body's widgets under it, innermost first, the body last; empty on the
-  title bar. The editor calls these; their defaults answer `node_context_menu` and
+  title bar or on a socket drawn over a row. `NodeContextPress` is `#[non_exhaustive]`: hosts
+  read it, the editor builds it. The editor calls these; their defaults answer `node_context_menu` and
   `on_node_context_action`, so existing hosts need no change. `NodeContextPress` is exported from
   the crate root.
 
