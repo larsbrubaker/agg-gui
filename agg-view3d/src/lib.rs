@@ -5,6 +5,7 @@ mod decode;
 pub use decode::{decode_mesh, mesh_extension, model_format};
 pub mod lighting;
 mod mesh;
+pub mod navigation;
 mod options;
 pub mod peel;
 pub use options::{AntiAliasing, RenderOptions, ViewAction};

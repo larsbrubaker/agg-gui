@@ -312,6 +312,16 @@ impl Widget for TumbleCube {
             Event::MouseDown { pos, .. } => self.on_mouse_down(*pos),
             Event::MouseMove { pos } => self.on_mouse_move(*pos),
             Event::MouseUp { pos, button, .. } => self.on_mouse_up(*pos, *button),
+            Event::MouseLeave | Event::MouseCaptureLost | Event::FocusLost => {
+                if !matches!(event, Event::MouseLeave) && self.mouse_down.take().is_some() {
+                    self.camera.borrow_mut().end_rotate();
+                }
+                self.mouse_over = false;
+                if self.faces.reset() {
+                    crate::animation::request_draw();
+                }
+                EventResult::Ignored
+            }
             _ => EventResult::Ignored,
         }
     }

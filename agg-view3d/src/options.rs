@@ -1,6 +1,7 @@
 //! Controls shared by mesh previews. The AA choices come from MatterCAD (LICENSE-MatterCAD).
 use crate::{
     camera::{OrbitMode, Projection},
+    navigation::NavigationDisplay,
     MeshViewer,
 };
 
@@ -102,10 +103,11 @@ pub enum ViewAction {
     Peel,
     Aa,
     Trackball,
+    Navigation,
 }
 
 impl ViewAction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Fit,
         Self::Ortho,
         Self::Wire,
@@ -114,6 +116,7 @@ impl ViewAction {
         Self::Peel,
         Self::Aa,
         Self::Trackball,
+        Self::Navigation,
     ];
 
     pub fn label(self) -> &'static str {
@@ -126,6 +129,7 @@ impl ViewAction {
             Self::Peel => "Peel",
             Self::Aa => "AA",
             Self::Trackball => "Trackball",
+            Self::Navigation => "Nav",
         }
     }
 
@@ -139,6 +143,7 @@ impl ViewAction {
             Self::Peel => "Dual depth peeling for transparent surfaces (P)",
             Self::Aa => "Automatic supersampling (A)",
             Self::Trackball => "Free rotation (T)",
+            Self::Navigation => "Show navigation cube and controls (N)",
         }
     }
 
@@ -152,6 +157,7 @@ impl ViewAction {
             'p' => Self::Peel,
             'a' => Self::Aa,
             't' => Self::Trackball,
+            'n' => Self::Navigation,
             _ => return None,
         })
     }
@@ -165,6 +171,7 @@ impl ViewAction {
             Self::Transparent => view.options.color[3] < 1.,
             Self::Peel => view.options.peel_layers > 0,
             Self::Aa => view.options.anti_aliasing != AntiAliasing::Off,
+            Self::Navigation => view.navigation.display != NavigationDisplay::Hidden,
             Self::Trackball => view.camera.orbit_mode == OrbitMode::Trackball,
         }
     }
@@ -197,7 +204,16 @@ impl ViewAction {
                     AntiAliasing::Off
                 }
             }
+            Self::Navigation => {
+                view.navigation.release();
+                view.navigation.display = if on {
+                    NavigationDisplay::Ring
+                } else {
+                    NavigationDisplay::Hidden
+                };
+            }
             Self::Trackball => {
+                view.navigation.cancel_turn();
                 view.camera.orbit_mode = if on {
                     OrbitMode::Trackball
                 } else {

@@ -49,22 +49,24 @@ impl TriangleMesh {
     }
 }
 
-/// Interactive view for a single mesh. The host owns the toolbar and routes
-/// drags in AGG's logical Y-up coordinates, including captured drags.
+/// Interactive view for a single mesh. Forward pointer events (including
+/// captured moves and releases) to [Self::on_navigation_event].
 #[derive(Default)]
 pub struct MeshViewer {
     pub camera: OrbitCamera,
+    pub navigation: crate::navigation::Navigation,
     pub wireframe: bool,
     pub options: crate::RenderOptions,
     scene: Rc<RefCell<Renderer>>,
     aspect: f32,
-    fitted: bool,
+    pub(crate) fitted: bool,
     home_extent: Option<Vec3>,
 }
 
 impl MeshViewer {
     /// Release device allocations for an inactive view. The next paint restores them.
     pub fn release_gpu(&mut self) {
+        self.navigation.release();
         self.scene.borrow_mut().release_gpu();
     }
 
@@ -75,6 +77,7 @@ impl MeshViewer {
     }
 
     pub fn home(&mut self) {
+        self.navigation.cancel_turn();
         self.camera = OrbitCamera {
             near: 0.002,
             far: 1000.,
@@ -133,6 +136,9 @@ impl MeshViewer {
                 self.fit();
             }
         }
+        if self.navigation.advance(&mut self.camera) {
+            self.fitted = false;
+        }
         // Tight planes keep depth differences larger than the peel bias on thin parts.
         let mut camera = self.camera.clone();
         let view = Mat4::from_cols_array(&camera.view_matrix());
@@ -155,7 +161,11 @@ impl MeshViewer {
         scene.uniform[18][..3].copy_from_slice(&self.options.background);
         scene.options = self.options;
         drop(scene);
-        paint_scene(ctx, rect, self.scene.clone())
+        if !paint_scene(ctx, rect, self.scene.clone()) {
+            return false;
+        }
+        self.navigation.paint(ctx, rect, &self.camera);
+        true
     }
 }
 

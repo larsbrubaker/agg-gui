@@ -4,8 +4,9 @@ AGG widgets share a Z-up CAD home view and a wgpu viewport. The host owns the
 widget tree, controls and scene data.
 
 * For a mesh preview, build a `TriangleMesh` from unindexed XYZ triangles,
-  call `MeshViewer::set_mesh`, route drag deltas and wheel notches to the
-  viewer, and call `paint` with the widget-local rectangle. Vertices are
+  call `MeshViewer::set_mesh`, and pass the same widget-local rectangle to
+  `on_navigation_event` and `paint`. Forward captured moves and releases,
+  leave, focus loss and capture loss too. Vertices are
   normalized for display. Keep the source file separately for export.
 * For an editor, pass a custom scene renderer to `viewport::paint_scene`.
   It converts the local bounds to target pixels and queues the scene
@@ -34,6 +35,29 @@ eye-space lighting and automatic supersampling up to 3× per axis. Set
 or layer budget. Translucent meshes use six layers by default. A zero
 budget uses unsorted alpha blending. Opaque previews skip peeling and its
 extra textures. Call `release_gpu` when hiding a tab to reclaim device memory.
+
+## Navigation
+
+The preview starts with a labelled cube and a ring of controls. Click a
+face, edge or corner to align the camera, or drag the cube to orbit.
+Choose rotate, pan or zoom for left drags. Shift or right drag pans.
+Home fits the model. Projection and turntable use the same camera settings
+as the toolbar. Show `viewer.navigation.hint()` in a status line. The Nav
+action (N) toggles the overlay. `NavigationDisplay` also allows cube-only
+views. Small views collapse to the cube and hide it below 116 logical pixels.
+
+Editors can use the individual pieces in `navigation`.
+
+* `OrbitCube` borrows the camera for each event and frame. Advance it
+  before painting the scene. Pass cube-local pointer coordinates.
+* `tumble_cube` accepts any `TumbleCubeCamera`, style and font. MatterCAD
+  uses this to keep its world-space pivot, trackball and camera animations.
+* Use `HudElement::angle` with `ring_offset` or `rotated_margin` for the
+  standard slots. Extra controls can take any angle. The editor owns the
+  buttons, selection, compact layout, reveal animation and custom actions.
+* Resolve `gesture_override(PressKeys::new(button, modifiers))` at press
+  time. Keep the active mode when there is no override and let PartSelect
+  presses go to the editor's tools.
 
 ## Editor integration
 
