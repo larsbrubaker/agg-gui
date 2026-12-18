@@ -1,7 +1,8 @@
 //! Right-click menu construction — the built-in "Add Node" / node-context
 //! menus (the add menu's sources are chosen in `add_menu`), or the host's
-//! own node menu (`NodeGraphModel::node_context_menu`,
-//! whose chosen items go back through `on_node_context_action`) — and the
+//! own node menu (`NodeGraphModel::node_context_menu_at`, told the press
+//! as a `NodeContextPress`, whose chosen items go back through
+//! `on_node_context_action_at` with the same press) — and the
 //! event-translate helper used by the editor's floating overlays. While the
 //! menu is open the editor claims the pointer over it (`popup_contains`), so
 //! the hosted cards under it see none of the presses and moves meant for it.
@@ -13,7 +14,7 @@
 use agg_gui::{Event, MenuEntry, MenuItem, PopupMenu};
 
 use super::{NodeEditor, SharedModel};
-use crate::model::NodeId;
+use crate::model::{NodeContextPress, NodeId};
 
 /// Subtract `(dx, dy)` from any mouse-position field on `event` so an
 /// overlay positioned at `(dx, dy)` in editor-local space sees events
@@ -64,16 +65,17 @@ impl NodeEditor {
     /// the model.
     ///
     /// When the open menu came from the host
-    /// (`NodeGraphModel::node_context_menu`), every action goes to
-    /// `NodeGraphModel::on_node_context_action` instead, and the command it
-    /// returns (if any) is applied once the model lock is released.
+    /// (`NodeGraphModel::node_context_menu_at`), every action goes to
+    /// `NodeGraphModel::on_node_context_action_at`, with the press that
+    /// opened the menu, instead, and the command it returns (if any) is
+    /// applied once the model lock is released.
     pub(super) fn handle_popup_action(&mut self, action: &str) {
         if let Some(node) = self.popup_host_node {
-            let command = self
-                .model
-                .lock()
-                .unwrap()
-                .on_node_context_action(node, action);
+            let command = self.model.lock().unwrap().on_node_context_action_at(
+                node,
+                action,
+                &self.popup_host_press,
+            );
             if let Some(command) = command {
                 self.apply_command(command);
             }
@@ -114,16 +116,32 @@ impl NodeEditor {
     }
 
     /// Rebuild the popup to show the context menu of `node` — the host's
-    /// (`NodeGraphModel::node_context_menu`) when it supplies one, else
+    /// (`NodeGraphModel::node_context_menu_at`) when it supplies one, else
     /// Delete first, then the Add Node submenu underneath. Called when
-    /// right-click lands on an existing node. Returns `false` when the
-    /// menu is empty (the host returned no items): no menu opens.
-    pub(super) fn rebuild_popup_for_node_context(&mut self, node: NodeId) -> bool {
-        let host_menu = self.model.lock().unwrap().node_context_menu(node);
+    /// right-click lands on an existing node, at `local` (editor-local):
+    /// the host is told the canvas point and the hosted body widgets under
+    /// it ([`NodeContextPress`], from `hosted_widget_ids_at`). Returns
+    /// `false` when the menu is empty (the host returned no items): no
+    /// menu opens.
+    pub(super) fn rebuild_popup_for_node_context(
+        &mut self,
+        node: NodeId,
+        local: agg_gui::Point,
+    ) -> bool {
+        let press = NodeContextPress {
+            canvas_pos: self.local_to_canvas(local),
+            widget_ids: self.hosted_widget_ids_at(node, local),
+        };
+        let host_menu = self
+            .model
+            .lock()
+            .unwrap()
+            .node_context_menu_at(node, &press);
         if let Some(items) = host_menu {
             let open = !items.is_empty();
             self.popup = PopupMenu::new(items);
             self.popup_host_node = Some(node);
+            self.popup_host_press = press;
             self.add_menu.host_popup = false;
             self.add_menu.in_popup = false;
             return open;

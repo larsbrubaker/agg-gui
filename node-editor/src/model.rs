@@ -33,6 +33,22 @@ use crate::widget::NodeEditorCommand;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(pub u64);
 
+/// The right press that opened a node's context menu, handed to
+/// [`NodeGraphModel::node_context_menu_at`] and
+/// [`NodeGraphModel::on_node_context_action_at`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeContextPress {
+    /// The press in canvas space (the space of
+    /// [`NodeGraphModel::add_menu`]'s `canvas_pos` and node positions).
+    pub canvas_pos: [f64; 2],
+    /// The [`agg_gui::Widget::id`]s of the hosted card body's widgets under
+    /// the press, innermost first, the body widget itself last. Widgets
+    /// without an id (no [`agg_gui::Widget::with_name`]) are left out. Empty
+    /// when the press is not on a hosted body: on the card's title bar, on
+    /// a simplified card, or on a body widget with no id under it.
+    pub widget_ids: Vec<String>,
+}
+
 /// Opaque socket-type identifier — host-owned. The widget uses
 /// equality to determine connection compatibility (an output of type X
 /// can only connect to an input of type X) and routes the id through
@@ -583,11 +599,30 @@ pub trait NodeGraphModel {
     /// string is handed back to [`Self::on_node_context_action`]; hosts
     /// whose automation finds menu rows by name (MatterCAD's
     /// `"Delete Node Menu Item"`) use that name as the action. The
-    /// right-clicked node is selected before this is asked.
+    /// right-clicked node is selected before this is asked. The editor asks
+    /// through [`Self::node_context_menu_at`], whose default lands here;
+    /// override that one instead to see where the press landed.
     ///
     /// Called with the model locked: don't re-lock the same model `Arc`.
     fn node_context_menu(&self, _node: NodeId) -> Option<Vec<MenuEntry>> {
         None
+    }
+
+    /// [`Self::node_context_menu`] with the press that opened the menu:
+    /// where it landed and which of the hosted card body's widgets are
+    /// under it ([`NodeContextPress`]), so a host can offer items for the
+    /// row the user right-clicked (MatterCAD's "Add On-Screen Handle" for a
+    /// parameter row). The editor calls this one; the default answers
+    /// [`Self::node_context_menu`], so a host that doesn't care about the
+    /// press overrides only that.
+    ///
+    /// Called with the model locked: don't re-lock the same model `Arc`.
+    fn node_context_menu_at(
+        &self,
+        node: NodeId,
+        _press: &NodeContextPress,
+    ) -> Option<Vec<MenuEntry>> {
+        self.node_context_menu(node)
     }
 
     /// The user chose the item with `action` from the menu
@@ -604,6 +639,21 @@ pub trait NodeGraphModel {
         _action: &str,
     ) -> Option<NodeEditorCommand> {
         None
+    }
+
+    /// [`Self::on_node_context_action`] with the press that opened the
+    /// menu (the one [`Self::node_context_menu_at`] was asked with). The
+    /// editor calls this one; the default answers
+    /// [`Self::on_node_context_action`].
+    ///
+    /// Called with the model locked: don't re-lock the same model `Arc`.
+    fn on_node_context_action_at(
+        &mut self,
+        node: NodeId,
+        action: &str,
+        _press: &NodeContextPress,
+    ) -> Option<NodeEditorCommand> {
+        self.on_node_context_action(node, action)
     }
 
     /// Whether the editor's own Delete / Backspace handling may delete the

@@ -331,7 +331,7 @@ impl NodeEditor {
                     self.notify_primary_selection(Some(node_id));
                     // A right press raises the card as a left press does.
                     self.raise_card(node_id);
-                    if !self.rebuild_popup_for_node_context(node_id) {
+                    if !self.rebuild_popup_for_node_context(node_id, pos) {
                         // The host's menu for this node is empty.
                         agg_gui::animation::request_draw();
                         return EventResult::Consumed;

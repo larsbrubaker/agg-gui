@@ -89,6 +89,8 @@ mod tests_connect;
 #[cfg(test)]
 mod tests_context_menu;
 #[cfg(test)]
+mod tests_context_press;
+#[cfg(test)]
 mod tests_drag_cancel;
 #[cfg(test)]
 mod tests_enum;
@@ -231,6 +233,9 @@ pub struct NodeEditor {
     popup_canvas_pos: [f64; 2],
     /// The node whose host-supplied menu is open; `None` for built-ins.
     popup_host_node: Option<NodeId>,
+    /// The right press that opened the host's node menu, handed back with
+    /// its chosen action (`NodeGraphModel::on_node_context_action_at`).
+    popup_host_press: crate::model::NodeContextPress,
     /// Retained GL FBO state — `paint_subtree_gl_backbuffer` keys its
     /// texture cache off this struct's `id()` and skips re-rasterising
     /// while `dirty` is false.
@@ -340,6 +345,7 @@ impl NodeEditor {
             popup: PopupMenu::new(popup_items),
             popup_canvas_pos: [0.0, 0.0],
             popup_host_node: None,
+            popup_host_press: Default::default(),
             backbuffer: BackbufferState::new(),
             last_paint_fingerprint: None,
             overlay: None,

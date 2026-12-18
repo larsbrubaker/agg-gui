@@ -8,6 +8,19 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.0.12] - 2026-12-18
+
+### Added
+
+- A host's node context menu can tell which row of a hosted card the user right-clicked.
+  `NodeGraphModel::node_context_menu_at(&self, node, &NodeContextPress)` and
+  `NodeGraphModel::on_node_context_action_at(&mut self, node, action, &NodeContextPress)` get the
+  press that opened the menu: its `canvas_pos` and the `widget_ids` (`Widget::id`, set with
+  `with_name`) of the hosted body's widgets under it, innermost first, the body last; empty on the
+  title bar. The editor calls these; their defaults answer `node_context_menu` and
+  `on_node_context_action`, so existing hosts need no change. `NodeContextPress` is exported from
+  the crate root.
+
 ## [0.0.11] - 2026-12-12
 
 ### Changed

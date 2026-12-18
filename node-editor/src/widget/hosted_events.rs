@@ -15,10 +15,13 @@
 //! only the resize gesture and otherwise lets the event continue, so a
 //! press on a card still selects and drags it as on a simplified card.
 //!
+//! [`NodeEditor::hosted_widget_ids_at`] names the body widgets under a
+//! right press for the node menu's `NodeContextPress` (`popup.rs`).
+//!
 //! [`NodeEditor::cancel_hosted_resize`] is Escape during a resize, called
 //! from `events.rs` `on_key_down` beside the editor's other drag cancels.
 
-use agg_gui::{Event, EventResult, MouseButton};
+use agg_gui::{Event, EventResult, MouseButton, Widget};
 
 use super::hosted_resize::{edge_at, ResizeDrag, ResizeEdge};
 use super::NodeEditor;
@@ -141,6 +144,44 @@ impl NodeEditor {
         }
         self.raise_card(id);
         EventResult::Ignored
+    }
+
+    /// The [`agg_gui::Widget::id`]s of the widgets in `node`'s hosted body
+    /// under `local` (editor-local), innermost first, the body last;
+    /// widgets without an id are skipped. Empty when `node` has no hosted
+    /// card or `local` misses its body (the title bar, the bottom pad). The
+    /// walk is agg-gui's own pointer hit test from the body down, through
+    /// the layer's pan/zoom and the card's and body's offsets, so it names
+    /// the widgets a press there reaches.
+    pub(super) fn hosted_widget_ids_at(&self, node: NodeId, local: agg_gui::Point) -> Vec<String> {
+        let Some(layer) = super::hosted::layer_in_ref(&self.children) else {
+            return Vec::new();
+        };
+        let Some(card) = layer.card(node) else {
+            return Vec::new();
+        };
+        let Some(body) = card.children().first() else {
+            return Vec::new();
+        };
+        let lb = layer.bounds();
+        let (mut x, mut y) = (local.x - lb.x, local.y - lb.y);
+        if let Some(t) = layer.child_transform() {
+            t.inverse_transform(&mut x, &mut y);
+        }
+        let (cb, bb) = (card.bounds(), body.bounds());
+        let at = agg_gui::Point::new(x - cb.x - bb.x, y - cb.y - bb.y);
+        let Some(path) = agg_gui::widget::hit_test_subtree(body.as_ref(), at) else {
+            return Vec::new();
+        };
+        let mut ids = Vec::new();
+        let mut w: &dyn Widget = body.as_ref();
+        ids.extend(w.id().map(str::to_string));
+        for i in path {
+            w = w.children()[i].as_ref();
+            ids.extend(w.id().map(str::to_string));
+        }
+        ids.reverse();
+        ids
     }
 
     /// Hosted-card handling ahead of the regular handlers: `Some` when the

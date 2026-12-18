@@ -61,8 +61,8 @@ pub use connection::SocketRef;
 pub use draw::{CanvasPalette, SocketSide};
 pub use draw_immediate::draw_node;
 pub use model::{
-    BadgeSeverity, EditorHint, NodeGraphModel, NodeId, NodeTypeView, NodeView, NoodleResult,
-    NoodleView, PropertyValue, PropertyView, SocketTypeId, SocketView,
+    BadgeSeverity, EditorHint, NodeContextPress, NodeGraphModel, NodeId, NodeTypeView, NodeView,
+    NoodleResult, NoodleView, PropertyValue, PropertyView, SocketTypeId, SocketView,
 };
 pub use socket_style::{NoodleStyle, SocketShape};
 pub use widget::{
