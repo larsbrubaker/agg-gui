@@ -55,6 +55,7 @@ impl TriangleMesh {
 pub struct MeshViewer {
     pub camera: OrbitCamera,
     pub wireframe: bool,
+    pub options: crate::RenderOptions,
     scene: Rc<RefCell<Renderer>>,
     aspect: f32,
     fitted: bool,
@@ -62,6 +63,11 @@ pub struct MeshViewer {
 }
 
 impl MeshViewer {
+    /// Release device allocations for an inactive view. The next paint restores them.
+    pub fn release_gpu(&mut self) {
+        self.scene.borrow_mut().release_gpu();
+    }
+
     pub fn set_mesh(&mut self, mesh: Option<TriangleMesh>) {
         self.home_extent = mesh.as_ref().map(|m| m.home_extent);
         self.scene.borrow_mut().replace(mesh);
@@ -127,11 +133,27 @@ impl MeshViewer {
                 self.fit();
             }
         }
-        let proj = Mat4::from_cols_array(&self.camera.projection_matrix(aspect));
-        let view = Mat4::from_cols_array(&self.camera.view_matrix());
+        // Tight planes keep depth differences larger than the peel bias on thin parts.
+        let mut camera = self.camera.clone();
+        let view = Mat4::from_cols_array(&camera.view_matrix());
+        let depth = -view.w_axis.z;
+        camera.near = (depth - 1.01).max(camera.near);
+        camera.far = (depth + 1.01).max(camera.near + 0.01);
+        let proj = Mat4::from_cols_array(&camera.projection_matrix(aspect));
         let mut scene = self.scene.borrow_mut();
         scene.uniform[..4].copy_from_slice(&(proj * view).to_cols_array_2d());
-        scene.uniform[4] = [self.wireframe as u8 as f32, 0., 0., 0.];
+        scene.uniform[4..8].copy_from_slice(&view.to_cols_array_2d());
+        scene.uniform[8] = [
+            self.wireframe as u8 as f32,
+            0.,
+            0.,
+            self.options.lighting.is_some() as u8 as f32,
+        ];
+        scene.uniform[9] = self.options.color;
+        let lights = crate::lighting::light_uniform(&self.options.lighting.unwrap_or_default());
+        scene.uniform[10..18].copy_from_slice(bytemuck::cast_slice(&lights));
+        scene.uniform[18][..3].copy_from_slice(&self.options.background);
+        scene.options = self.options;
         drop(scene);
         paint_scene(ctx, rect, self.scene.clone())
     }

@@ -2,7 +2,7 @@
 name = "agg-view3d"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "MIT AND BSD-2-Clause"
 publish = false
 description = "Shared AGG 3D viewport, orbit camera and triangle mesh viewer"
 
@@ -19,4 +19,4 @@ wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 bytemuck = "1"
 
 [dev-dependencies]
-naga = { version = "29", features = ["wgsl-in"] }
+naga = { version = "29", features = ["wgsl-in","glsl-out"] }
