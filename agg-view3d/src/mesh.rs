@@ -49,19 +49,27 @@ impl TriangleMesh {
     }
 }
 
-/// Interactive view for a single mesh. The host owns the toolbar and routes
-/// drags in AGG's logical Y-up coordinates, including captured drags.
+/// Interactive view for a single mesh. Forward pointer events (including
+/// captured moves and releases) to [Self::on_navigation_event].
 #[derive(Default)]
 pub struct MeshViewer {
     pub camera: OrbitCamera,
+    pub navigation: crate::navigation::Navigation,
     pub wireframe: bool,
+    pub options: crate::RenderOptions,
     scene: Rc<RefCell<Renderer>>,
     aspect: f32,
-    fitted: bool,
+    pub(crate) fitted: bool,
     home_extent: Option<Vec3>,
 }
 
 impl MeshViewer {
+    /// Release device allocations for an inactive view. The next paint restores them.
+    pub fn release_gpu(&mut self) {
+        self.navigation.release();
+        self.scene.borrow_mut().release_gpu();
+    }
+
     pub fn set_mesh(&mut self, mesh: Option<TriangleMesh>) {
         self.home_extent = mesh.as_ref().map(|m| m.home_extent);
         self.scene.borrow_mut().replace(mesh);
@@ -69,6 +77,7 @@ impl MeshViewer {
     }
 
     pub fn home(&mut self) {
+        self.navigation.cancel_turn();
         self.camera = OrbitCamera {
             near: 0.002,
             far: 1000.,
@@ -127,13 +136,36 @@ impl MeshViewer {
                 self.fit();
             }
         }
-        let proj = Mat4::from_cols_array(&self.camera.projection_matrix(aspect));
-        let view = Mat4::from_cols_array(&self.camera.view_matrix());
+        if self.navigation.advance(&mut self.camera) {
+            self.fitted = false;
+        }
+        // Tight planes keep depth differences larger than the peel bias on thin parts.
+        let mut camera = self.camera.clone();
+        let view = Mat4::from_cols_array(&camera.view_matrix());
+        let depth = -view.w_axis.z;
+        camera.near = (depth - 1.01).max(camera.near);
+        camera.far = (depth + 1.01).max(camera.near + 0.01);
+        let proj = Mat4::from_cols_array(&camera.projection_matrix(aspect));
         let mut scene = self.scene.borrow_mut();
         scene.uniform[..4].copy_from_slice(&(proj * view).to_cols_array_2d());
-        scene.uniform[4] = [self.wireframe as u8 as f32, 0., 0., 0.];
+        scene.uniform[4..8].copy_from_slice(&view.to_cols_array_2d());
+        scene.uniform[8] = [
+            self.wireframe as u8 as f32,
+            0.,
+            0.,
+            self.options.lighting.is_some() as u8 as f32,
+        ];
+        scene.uniform[9] = self.options.color;
+        let lights = crate::lighting::light_uniform(&self.options.lighting.unwrap_or_default());
+        scene.uniform[10..18].copy_from_slice(bytemuck::cast_slice(&lights));
+        scene.uniform[18][..3].copy_from_slice(&self.options.background);
+        scene.options = self.options;
         drop(scene);
-        paint_scene(ctx, rect, self.scene.clone())
+        if !paint_scene(ctx, rect, self.scene.clone()) {
+            return false;
+        }
+        self.navigation.paint(ctx, rect, &self.camera);
+        true
     }
 }
 

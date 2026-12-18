@@ -1,7 +1,14 @@
 //! Shared 3D viewport for AGG applications. Editors supply a custom scene
 //! renderer. For a standalone triangle preview use MeshViewer.
 pub mod camera;
+mod decode;
+pub use decode::{decode_mesh, mesh_extension, model_format};
+pub mod lighting;
 mod mesh;
+pub mod navigation;
+mod options;
+pub mod peel;
+pub use options::{AntiAliasing, RenderOptions, ViewAction};
 mod render;
 pub mod viewport;
 pub use mesh::{MeshViewer, TriangleMesh};
