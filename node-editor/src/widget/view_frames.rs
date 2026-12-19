@@ -10,7 +10,10 @@
 //!
 //! So the editor knows when a frame is view-only: every draw request since
 //! its last layout was its own view change ([`NodeEditor::request_view_draw`],
-//! made by the pan and zoom gestures, the wheel and the fit tween), or there
+//! made by the pan and zoom gestures, the wheel and the fit tween) or a
+//! change painted over the cards that leaves their layout alone (a rubber
+//! band's step, whose ring changes `rubber_band.rs` hands the cards itself,
+//! and the hovered socket's ring, painted by the canvas), or there
 //! was none and the frame is the one a settled zoom asked for to draw the
 //! cards crisp again, and the
 //! editor's size, command queue, collapse channel, pending centring and
@@ -18,7 +21,7 @@
 //! only hands the hosted layer the new view; the cards keep their bodies,
 //! measured geometry and cached layers (`hosted_card.rs`), so a pan paints by
 //! compositing each card's layer at its new place. Any other draw request in
-//! between — an edit, a hover, a model change anywhere in the app — makes the
+//! between — an edit, a model change anywhere in the app — makes the
 //! next layout a full one, which re-lays everything out and invalidates every
 //! card's layer as before ([`NodeEditor::invalidate_canvas`]). A zoom
 //! composites the cards' layers stretched while it moves and rasterises them

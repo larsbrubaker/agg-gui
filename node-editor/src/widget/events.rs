@@ -380,12 +380,16 @@ impl NodeEditor {
         // borrow-checker can't see that the immutable read finishes
         // before the closure body runs otherwise. A pan or zoom drag reads
         // no card, and its moves come every frame, so it skips the snapshot
-        // (which reads every node and socket from the model).
+        // (which reads every node and socket from the model). A rubber band
+        // moves no card either: it tests the cards' rects from the canvas
+        // paint's last read of them (`paint_cache.rs`), which it leaves valid.
         let view_drag = matches!(
             self.interaction,
             CanvasState::PanningCanvas { .. } | CanvasState::ZoomingCanvas { .. }
         );
-        let layouts_snapshot = if view_drag {
+        let band_read =
+            matches!(self.interaction, CanvasState::RubberBand { .. }).then(|| self.paint_read());
+        let layouts_snapshot = if view_drag || band_read.is_some() {
             Vec::new()
         } else {
             self.snapshot_layouts()
@@ -402,8 +406,9 @@ impl NodeEditor {
         ) {
             self.cancel_view_animation();
         }
-        // A pan or zoom step changes the view alone: its frame keeps the
-        // cards as they are (`view_frames.rs`).
+        // A pan or zoom step changes the view alone, and a rubber band's
+        // step only the band and the rings: their frames keep the cards as
+        // they are (`view_frames.rs`).
         let mut view_step = false;
         let result = match &mut self.interaction {
             CanvasState::PanningCanvas {
@@ -529,11 +534,14 @@ impl NodeEditor {
                 }
             }
             CanvasState::RubberBand { .. } => {
-                if self.drag_rubber_band(&layouts_snapshot, pos, canvas_pos) {
-                    EventResult::Consumed
+                let cards = band_read.as_ref().map_or(&[][..], |r| &r.layouts[..]);
+                if self.drag_rubber_band(cards, pos, canvas_pos) {
+                    // Only the band and the rings changed: a view frame.
+                    view_step = true;
+                    EventResult::ConsumedQuiet
                 } else {
-                    // Still a click: nothing moved on screen.
-                    return EventResult::Consumed;
+                    // Still a click: nothing moved on screen, so no frame.
+                    return EventResult::ConsumedQuiet;
                 }
             }
             CanvasState::Idle => EventResult::Ignored,

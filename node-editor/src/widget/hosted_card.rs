@@ -151,6 +151,19 @@ impl HostedLayer {
         self.settle_at = None;
     }
 
+    /// Ring the cards `ringed` names and no others, between full layouts
+    /// (a rubber band's preview, `rubber_band.rs`). Only a card whose ring
+    /// changes paints afresh; nothing is laid out.
+    pub fn set_rings(&mut self, ringed: impl Fn(NodeId) -> bool) {
+        self.for_each_card(|card| {
+            let selected = ringed(card.node_id);
+            if card.chrome.selected != selected {
+                card.chrome.selected = selected;
+                card.backbuffer.invalidate();
+            }
+        });
+    }
+
     /// Order the cards bottom → top as `order` lists them.
     pub fn sort_by_order(&mut self, order: &[NodeId]) {
         self.children.sort_by_key(|c| {
