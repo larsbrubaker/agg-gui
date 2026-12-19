@@ -3,7 +3,9 @@
 //! a pan lays no card body out again, keeps every card's layer and paints
 //! without reading the model again; any other draw request makes the next
 //! layout a full one that drops the layers; a zoom composites the cards
-//! stretched until it settles, then rasterises them again.
+//! stretched until it settles, then rasterises them again; a rubber band
+//! lays no card out and draws again only the cards whose ring it changes,
+//! and neither a socket hover nor its end lays out or redraws any card.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,7 +17,7 @@ use agg_gui::{
 use super::hosted::HostedNodeBody;
 use super::hosted_card::{HostedLayer, ZOOM_SETTLE};
 use super::tests_common::Memory;
-use super::tests_hosted::{dispatch, node_with_sockets};
+use super::tests_hosted::{dispatch, node_with_sockets, press};
 use super::*;
 use crate::model::{NodeView, NoodleView};
 
@@ -311,4 +313,104 @@ fn paint_layer(editor: &mut NodeEditor) {
     let mut fb = Framebuffer::new(VIEW.width as u32, VIEW.height as u32);
     let mut ctx = GfxCtx::new(&mut fb);
     layer(editor).paint(&mut ctx);
+}
+
+/// Whether each card shows its selection ring.
+fn card_rings(editor: &mut NodeEditor) -> Vec<bool> {
+    layer(editor)
+        .children()
+        .iter()
+        .map(|c| {
+            c.properties()
+                .into_iter()
+                .any(|(name, value)| name == "selected" && value == "true")
+        })
+        .collect()
+}
+
+#[test]
+fn a_rubber_band_lays_no_card_body_out_and_draws_again_only_the_cards_it_rings() {
+    let mut f = fixture();
+    // The press on empty canvas is a change of its own: a full frame.
+    dispatch(&mut f.editor, press(EMPTY), EMPTY);
+    f.editor.layout(VIEW);
+    rasterise_cards(&mut f.editor);
+    f.layouts.set(0);
+    paint(&mut f.editor);
+    let read = f.editor.paint_read();
+
+    // Inside the click slop nothing is drawn: the press is still a click.
+    let epoch = agg_gui::animation::invalidation_epoch();
+    let nudge = Point::new(EMPTY.x - 1.0, EMPTY.y + 1.0);
+    dispatch(&mut f.editor, Event::MouseMove { pos: nudge }, nudge);
+    assert_eq!(
+        agg_gui::animation::invalidation_epoch(),
+        epoch,
+        "a move inside the click slop asks for no frame"
+    );
+
+    // Past the click slop, touching no card: only the band is drawn.
+    let clear = Point::new(650.0, 100.0);
+    dispatch(&mut f.editor, Event::MouseMove { pos: clear }, clear);
+    f.editor.layout(VIEW);
+    assert!(
+        f.editor.rubber_band_local_rect().is_some(),
+        "the band shows"
+    );
+    assert_eq!(card_layers_dirty(&mut f.editor), vec![false, false]);
+    assert!(f.editor.backbuffer.dirty, "the canvas draws the band");
+
+    // Over card 2: its ring appears, and only its layer is drawn again.
+    let over = Point::new(450.0, 380.0);
+    dispatch(&mut f.editor, Event::MouseMove { pos: over }, over);
+    f.editor.layout(VIEW);
+    assert_eq!(f.editor.selected_ids(), &HashSet::from([NodeId(2)]));
+    assert_eq!(card_rings(&mut f.editor), vec![false, true]);
+    assert_eq!(card_layers_dirty(&mut f.editor), vec![false, true]);
+    assert_eq!(
+        f.layouts.get(),
+        0,
+        "a band step's layout lays no card body out again"
+    );
+    paint(&mut f.editor);
+    assert!(
+        Rc::ptr_eq(&read, &f.editor.paint_read()),
+        "the band paints from the model read it already made"
+    );
+
+    // A full layout of the same moment rings the cards the same way.
+    agg_gui::animation::request_draw();
+    f.editor.layout(VIEW);
+    assert!(f.layouts.get() > 0, "that layout is a full one");
+    assert_eq!(card_rings(&mut f.editor), vec![false, true]);
+}
+
+#[test]
+fn hovering_a_socket_lays_no_card_body_out_and_keeps_every_cards_layer() {
+    let Fixture { editor, layouts } = fixture();
+    let mut f = Fixture {
+        editor: editor.with_socket_hover(true),
+        layouts,
+    };
+    f.editor.layout(VIEW);
+    rasterise_cards(&mut f.editor);
+    f.layouts.set(0);
+
+    let on = f
+        .editor
+        .socket_position(NodeId(1), crate::draw::SocketSide::Output, "Result")
+        .expect("card 1's output");
+    dispatch(&mut f.editor, Event::MouseMove { pos: on }, on);
+    assert!(f.editor.hovered_socket().is_some(), "the socket is hovered");
+    assert!(agg_gui::animation::wants_draw(), "the hover ring is drawn");
+    f.editor.layout(VIEW);
+    assert_eq!(f.layouts.get(), 0, "a hover lays no card body out again");
+    assert_eq!(card_layers_dirty(&mut f.editor), vec![false, false]);
+    assert!(f.editor.backbuffer.dirty, "the canvas draws the ring");
+
+    dispatch(&mut f.editor, Event::MouseMove { pos: EMPTY }, EMPTY);
+    assert_eq!(f.editor.hovered_socket(), None);
+    f.editor.layout(VIEW);
+    assert_eq!(f.layouts.get(), 0, "nor does leaving the socket");
+    assert_eq!(card_layers_dirty(&mut f.editor), vec![false, false]);
 }

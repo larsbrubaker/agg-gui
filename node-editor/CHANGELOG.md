@@ -8,6 +8,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Changed
+
+- A rubber-band drag and a socket hover lay out no card: their frames are laid out like a pan's.
+  A band's step draws again only the hosted cards whose selection ring it changes, and tests the
+  cards from the canvas paint's last read of the model; a move still inside the click slop asks for
+  no frame. On a graph of about 115 hosted cards a band frame drops from about 37 ms to about 9 ms.
+  Hosts need no change.
+
 ## [0.0.12] - 2026-12-18
 
 ### Added

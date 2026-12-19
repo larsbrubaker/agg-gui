@@ -12,7 +12,12 @@
 //! unless Shift was held, as it always has.
 //!
 //! The rectangle lives in canvas space and is painted in `finish_paint`
-//! over the cards, in the palette's `selection_band_*` colours. Selecting
+//! over the cards, in the palette's `selection_band_*` colours. A band's
+//! move changes nothing but that rectangle and the cards' rings, so its
+//! frame is laid out like a pan's (`view_frames.rs`): no card is laid out
+//! again, and only a hosted card whose ring changed paints afresh
+//! (`HostedLayer::set_rings`). A graph of a hundred cards would otherwise
+//! lay every one of them out on every move of the pointer. Selecting
 //! with the band raises no hosted card; simplified cards keep their usual
 //! order, selected ones drawn on top.
 
@@ -97,7 +102,9 @@ impl NodeEditor {
 
     /// Follow the pointer: once it passes the click slop the band selects
     /// every card it touches. Returns false while the press is still a
-    /// click (nothing to redraw).
+    /// click (nothing to redraw). The caller asks for the frame: one that
+    /// lays nothing out, like a pan's (`view_frames.rs`), since only the
+    /// band and the cards' rings change.
     pub(super) fn drag_rubber_band(
         &mut self,
         layouts: &[NodeLayoutInfo],
@@ -129,7 +136,12 @@ impl NodeEditor {
             .map(|l| l.node_id)
             .collect();
         self.selected = mode.combine(base, &touched);
-        self.invalidate_canvas();
+        // While the band is active the rings are exactly the selection
+        // (`shows_ring`), so the cards follow it without a layout.
+        let selected = &self.selected;
+        if let Some(layer) = super::hosted::layer_in(&mut self.children) {
+            layer.set_rings(|id| selected.contains(&id));
+        }
         true
     }
 

@@ -193,8 +193,10 @@ impl NodeEditor {
     pub(super) fn set_hovered_socket(&mut self, hit: Option<(NodeId, SocketSide, String)>) {
         if self.presentation.hovered != hit {
             self.presentation.hovered = hit;
-            self.invalidate_canvas();
-            agg_gui::animation::request_draw();
+            // The ring and label are painted over the cards by the canvas
+            // itself (`finish_paint`), so no card is laid out or drawn again
+            // for them: the frame is laid out like a pan's (`view_frames.rs`).
+            self.request_view_draw();
         }
     }
 
