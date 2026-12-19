@@ -126,8 +126,11 @@ impl NodeEditor {
         // rebuild time, so a light↔dark flip with no other model
         // change must still trigger `rebuild_children` — otherwise
         // the cached chrome (body, border, labels, sockets) keeps
-        // painting in the old theme's colours.
-        agg_gui::current_visuals_epoch().hash(&mut h);
+        // painting in the old theme's colours. The visuals are per
+        // thread, so it is this thread's epoch: another thread's theme
+        // (a parallel test's, another window's) must not rebuild every
+        // card.
+        agg_gui::current_thread_visuals_epoch().hash(&mut h);
         // A host palette function can answer differently with the same
         // visuals (its own theme changed), so the colours take part too.
         super::palette_source::hash_palette(

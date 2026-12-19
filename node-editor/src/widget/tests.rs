@@ -10,26 +10,6 @@ use super::tests_common::{fixture, fixture_with_typed_handle, mk_node, seed_node
 use super::*;
 use agg_gui::{Modifiers, MouseButton, Point};
 
-/// Serializes tests that touch the **process-global** visuals epoch
-/// (`agg_gui::VISUALS_EPOCH`, an `AtomicU64` bumped by `set_visuals`,
-/// hashed into the backbuffer fingerprint at `mod.rs`
-/// `current_visuals_epoch().hash(...)`).
-///
-/// Cargo runs tests on a thread pool, so without this lock a test that
-/// *mutates* the epoch (`theme_change_invalidates_paint_fingerprint`)
-/// can bump it in the middle of a test that asserts the fingerprint is
-/// *stable* across an epoch read
-/// (`unchanged_model_does_not_invalidate_the_backbuffer`): the epoch
-/// changes between `state.dirty = false` and `layout()`, the
-/// fingerprint legitimately shifts, and the unchanged-model assertion
-/// flakes. Holding this lock in every epoch-mutating / epoch-stability
-/// test makes those pairs mutually exclusive without weakening either
-/// assertion.
-///
-/// `unwrap_or_else(|p| p.into_inner())` recovers a poisoned lock so a
-/// panic in one guarded test doesn't cascade failures into the others.
-static VISUALS_EPOCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn editor_exposes_node_children_after_layout() {
     let (model, memory) = fixture_with_typed_handle();
@@ -120,9 +100,6 @@ fn adding_a_node_invalidates_the_backbuffer() {
 /// mode" even though `current_visuals()` has already swapped.
 #[test]
 fn theme_change_invalidates_paint_fingerprint() {
-    // Mutates the process-global visuals epoch; serialize against the
-    // epoch-stability test. See `VISUALS_EPOCH_LOCK`.
-    let _epoch_guard = VISUALS_EPOCH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let (model, memory) = fixture_with_typed_handle();
     let mut editor = NodeEditor::new(model);
     editor.set_bounds(Rect::new(0.0, 0.0, 400.0, 300.0));
@@ -166,10 +143,6 @@ fn moving_a_node_invalidates_the_backbuffer() {
 
 #[test]
 fn unchanged_model_does_not_invalidate_the_backbuffer() {
-    // Asserts the fingerprint is stable across a `layout()` that hashes
-    // the process-global visuals epoch; serialize against tests that
-    // mutate that epoch. See `VISUALS_EPOCH_LOCK`.
-    let _epoch_guard = VISUALS_EPOCH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let (model, memory) = fixture_with_typed_handle();
     let mut editor = NodeEditor::new(model);
     editor.set_bounds(Rect::new(0.0, 0.0, 400.0, 300.0));
@@ -185,6 +158,32 @@ fn unchanged_model_does_not_invalidate_the_backbuffer() {
     assert!(
         !dirty,
         "re-laying out with an unchanged model must NOT invalidate the backbuffer"
+    );
+}
+
+#[test]
+fn another_threads_theme_change_does_not_invalidate_the_backbuffer() {
+    // The visuals are per thread, so a theme installed on another thread
+    // (a second window's UI thread, a parallel test's harness) changes
+    // nothing this editor paints: its cards must not be rebuilt for it.
+    let (model, memory) = fixture_with_typed_handle();
+    let mut editor = NodeEditor::new(model);
+    editor.set_bounds(Rect::new(0.0, 0.0, 400.0, 300.0));
+    seed_nodes(&mut editor, &memory, vec![mk_node(1, "A", [0.0, 0.0])]);
+    if let Some(state) = editor.backbuffer_state_mut() {
+        state.dirty = false;
+    }
+    std::thread::spawn(|| agg_gui::set_visuals(agg_gui::Visuals::light()))
+        .join()
+        .expect("the other thread installs its theme");
+    editor.layout(Size::new(400.0, 300.0));
+    let dirty = editor
+        .backbuffer_state_mut()
+        .map(|s| s.dirty)
+        .unwrap_or(false);
+    assert!(
+        !dirty,
+        "another thread's theme change must NOT invalidate this editor's backbuffer"
     );
 }
 
