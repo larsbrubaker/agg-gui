@@ -16,6 +16,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   no frame. On a graph of about 115 hosted cards a band frame drops from about 37 ms to about 9 ms.
   Hosts need no change.
 
+### Fixed
+
+- Another thread's theme change no longer rebuilds every card of an editor on this thread. The
+  visuals are per thread, so the canvas fingerprint hashes `current_thread_visuals_epoch`: a second
+  window's UI thread, or a parallel test's, installing its theme left this editor's frames doing a
+  full rebuild of the cards they did not need.
+
 ## [0.0.12] - 2026-12-18
 
 ### Added
