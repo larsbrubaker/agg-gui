@@ -31,7 +31,7 @@
 //! Port of agg-sharp `RenderGl/Renderer/GpuCompOp.cs` (`ICompOpGraphics` on
 //! `Graphics2DGpu`), per draw call instead of per `DrawWithCompOp` block.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use agg_gui::color::Color;
 use agg_gui::CompOp;
@@ -59,7 +59,9 @@ pub(crate) struct CompOpUniforms {
 /// The composite pipeline and its bind-group layout, built once per context.
 pub(crate) struct CompOpGpu {
     pub(crate) bgl: wgpu::BindGroupLayout,
-    pub(crate) pipeline: wgpu::RenderPipeline,
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
+    pub(crate) pipeline: OnceLock<wgpu::RenderPipeline>,
 }
 
 impl CompOpGpu {
@@ -91,16 +93,32 @@ impl CompOpGpu {
                 },
             ],
         });
+        Self {
+            bgl,
+            device: device.clone(),
+            format,
+            pipeline: OnceLock::new(),
+        }
+    }
+
+    // Ordinary source-over frames never need the large blend-mode shader.
+    // Keep the cache on the context so device recovery gets a fresh pipeline.
+    fn pipeline(&self) -> &wgpu::RenderPipeline {
+        self.pipeline.get_or_init(|| self.build_pipeline())
+    }
+
+    fn build_pipeline(&self) -> wgpu::RenderPipeline {
+        let device = &self.device;
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("comp_op_layout"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&self.bgl)],
             immediate_size: 0,
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("comp_op"),
             source: wgpu::ShaderSource::Wgsl(COMP_OP_WGSL.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("comp_op"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -115,7 +133,7 @@ impl CompOpGpu {
                 compilation_options: Default::default(),
                 // No blending: the shader's result replaces the pixel.
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: self.format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -125,8 +143,7 @@ impl CompOpGpu {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
-        });
-        Self { bgl, pipeline }
+        })
     }
 
     /// Made for one composite of one frame (its destination copy is a
@@ -361,7 +378,7 @@ pub(crate) fn draw_composite(
     bg: &wgpu::BindGroup,
     rect: (u32, u32, u32, u32),
 ) {
-    pass.set_pipeline(&comp.pipeline);
+    pass.set_pipeline(comp.pipeline());
     pass.set_bind_group(0, bg, &[]);
     pass.set_scissor_rect(rect.0, rect.1, rect.2, rect.3);
     pass.draw(0..3, 0..1);
@@ -468,7 +485,7 @@ pub(crate) fn blit_proxy(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    pass.set_pipeline(&comp.pipeline);
+    pass.set_pipeline(comp.pipeline());
     pass.set_bind_group(0, &bg, &[]);
     pass.draw(0..3, 0..1);
 }

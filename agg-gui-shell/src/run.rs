@@ -117,6 +117,12 @@ where
     H: ShellHost + 'static,
     B: FnOnce(&ShellInit<'_>) -> Result<(App, H), ShellError>,
 {
+    let startup = std::env::var_os("AGG_GUI_TRACE_STARTUP").map(|_| Instant::now());
+    let mark = |stage: &str| {
+        if let Some(start) = startup {
+            eprintln!("[startup] {stage}: {:.2?}", start.elapsed());
+        }
+    };
     let event_loop = EventLoop::new().map_err(ShellError::EventLoop)?;
     // winit's delegate exists now; make it answer Finder's open-file requests
     // (macOS). Paths that arrive before the host is built are queued.
@@ -138,6 +144,7 @@ where
     // Configure at the window's REAL inner size rather than the size that was
     // requested: `request_inner_size` may be applied asynchronously, and the
     // `Resized` event that follows drives the surface reconfigure anyway.
+    mark("window created");
     let init_size = window.inner_size();
     let gpu_config = GpuConfig::new(config.device_label)
         .with_startup_budget(config.gpu_startup_budget)
@@ -158,6 +165,10 @@ where
     )
     .map_err(ShellError::Gpu)?;
 
+    mark("GPU ready");
+    if startup.is_some() {
+        eprintln!("[startup] {}", gpu.adapter());
+    }
     let (app, host) = build(&ShellInit {
         window: &window,
         gpu: &gpu,
@@ -169,7 +180,9 @@ where
     // the guard, which the loop owns from here on.
     let waker_guard = HostWakerGuard::install(event_loop.create_proxy());
 
-    let painter = Painter::new(&gpu);
+    mark("app built");
+    let painter = Painter::new(&gpu, startup);
+    mark("renderer ready");
     let maximized = crate::maximized::is_maximized(&window);
     // Seeded from the restored size, NOT from the live surface: a window
     // created maximized reports the work-area rect, which must never become
@@ -248,6 +261,7 @@ where
         )?;
     }
     window.set_visible(true);
+    mark("window shown");
 
     Ok(BroughtUp {
         event_loop,

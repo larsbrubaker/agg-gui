@@ -58,6 +58,7 @@ pub(crate) struct Painter {
     /// the last laid-out frame — `agg_gui::frame_policy`, shared with the web
     /// shell and headless drivers. Layout is skipped while it is unchanged.
     layout: LayoutTracker,
+    startup: Option<Instant>,
     frames_painted: u64,
     last_duration: Duration,
     /// The app's one-shot frame captures (`agg_gui::frame_capture`).
@@ -65,13 +66,22 @@ pub(crate) struct Painter {
 }
 
 impl Painter {
-    pub(crate) fn new(gpu: &Gpu) -> Self {
+    pub(crate) fn new(gpu: &Gpu, startup: Option<Instant>) -> Self {
         Self {
             ctx: Self::make_ctx(gpu),
             layout: LayoutTracker::new(),
+            startup,
             frames_painted: 0,
             last_duration: Duration::ZERO,
             capture: FrameCaptureService::new(),
+        }
+    }
+
+    fn present(&mut self, frame: wgpu::SurfaceTexture) {
+        self.ctx.present(frame);
+        // A hidden surface can refuse the initial paint. Time the first actual present.
+        if let Some(start) = self.startup.take() {
+            eprintln!("[startup] first present: {:.2?}", start.elapsed());
         }
     }
 
@@ -206,7 +216,7 @@ impl Painter {
                 let (rgba, w, h) = self.ctx.read_screenshot();
                 let result = write_png(&cfg.path, &rgba, w, h);
                 self.paint_presented_overlay(&surface_frame.texture, app, host, &frame);
-                self.ctx.present(surface_frame);
+                self.present(surface_frame);
                 self.capture.poll(&self.ctx);
                 result.map_err(ShellError::Screenshot)?;
                 self.last_duration = started.elapsed();
@@ -221,7 +231,7 @@ impl Painter {
         self.paint_presented_overlay(&surface_frame.texture, app, host, &frame);
         // Drops the ctx's back-buffer clone before presenting (DX12 resize
         // fails otherwise) — see `WgpuGfxCtx::present`.
-        self.ctx.present(surface_frame);
+        self.present(surface_frame);
         // After `App::paint`, which clears draw requests: a read still in
         // flight asks for the frame that polls it again.
         self.capture.poll(&self.ctx);

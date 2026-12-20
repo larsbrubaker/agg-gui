@@ -443,18 +443,9 @@ impl WgpuPipelines {
             wgpu::ColorWrites::ALL,
             sample_count,
         );
-        let image_pipeline = build_pipeline(
-            device,
-            "image",
-            &tex_pl,
-            &tex_sm,
-            &tex_sm,
-            &[vbl_pos2_uv2()],
-            surface_format,
-            Some(BLEND_PREMUL),
-            wgpu::ColorWrites::ALL,
-            sample_count,
-        );
+        // Both paths sample premultiplied textures with the same layout and blend.
+        // Share the GPU handle instead of asking the driver to compile it twice.
+        let image_pipeline = tex_pipeline.clone();
         let tex_ds3_sm = mk_shader(device, "tex_downsample_3x", TEX_DOWNSAMPLE_3X_WGSL);
         let tex_downsample_3x_pipeline = build_pipeline(
             device,

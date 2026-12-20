@@ -603,3 +603,22 @@ fn rust_only_blend_mode_follows_save_restore_and_clip() {
     );
     report(failures);
 }
+
+#[test]
+fn ordinary_frames_skip_the_blend_shader_until_first_use() {
+    let Some((device, queue)) = try_device() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let capture = Capture::new(&device, &queue);
+    let mut ctx = capture.begin(true);
+    assert_eq!(ctx.pipelines.tex_pipeline, ctx.pipelines.image_pipeline);
+    draw_destination(&mut ctx);
+    ctx.flush_to_surface(&capture.view);
+    assert!(ctx.comp_op.pipeline.get().is_none());
+
+    ctx.set_blend_mode(CompOp::Multiply);
+    draw_destination(&mut ctx);
+    ctx.flush_to_surface(&capture.view);
+    assert!(ctx.comp_op.pipeline.get().is_some());
+}
