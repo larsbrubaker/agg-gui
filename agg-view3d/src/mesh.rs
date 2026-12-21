@@ -88,6 +88,15 @@ impl MeshViewer {
         self.fit();
     }
 
+    /// The preview has one normalized model, enclosed in the unit sphere.
+    pub fn frame_model(&mut self) {
+        self.navigation.cancel_turn();
+        self.camera.center = [0.; 3];
+        let tan = (self.camera.fov_y * 0.5).tan() * self.aspect.clamp(0.01, 1.);
+        self.camera.radius = (1. + (1.12 / tan).powi(2)).sqrt();
+        self.fitted = false;
+    }
+
     fn fit(&mut self) {
         let tan = (self.camera.fov_y * 0.5).tan();
         let aspect = self.aspect.max(0.01);

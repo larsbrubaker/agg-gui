@@ -1,6 +1,6 @@
 [package]
 name = "agg-view3d"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT AND BSD-2-Clause"
 publish = false

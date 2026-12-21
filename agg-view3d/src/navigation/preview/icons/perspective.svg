@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of perspective.png at 16 px - a frustum drawn as a trapezoid outline with four bands, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M4.4,2 H10.3 L11.5,3.5 H4.1 Z M3.4,5.4 H12 L12.3,7 H3.1 Z M2.8,8.9 H12.9 L13.1,10.4 H2.5 Z M2.1,12.3 H13.5 L12.9,13.9 H2.6 Z" fill="#000"/>
+  <path d="M4.6,2.4 L2.7,13.6 M10.8,2.4 L13.2,13.6" fill="none" stroke="#000" stroke-width="1.1"/>
+</svg>

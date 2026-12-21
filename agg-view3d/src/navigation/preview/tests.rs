@@ -115,3 +115,20 @@ fn hidden_controls_pass_through_and_editor_selection_can_own_left_press() {
             .ring
     );
 }
+
+#[test]
+fn mattercad_ring_has_four_modes_and_two_pairs() {
+    let layout = Layout::new(RECT, NavigationDisplay::Ring).unwrap();
+    for item in [Element::Mode(Mode::PartSelect), Element::ZoomToSelection] {
+        assert_eq!(layout.hit(layout.center(item)), Some(item));
+    }
+    let mut v = MeshViewer::default();
+    click(&mut v, layout.center(Element::Mode(Mode::PartSelect)));
+    assert_eq!(v.navigation.mode, Mode::PartSelect);
+    let q = Quat::from_rotation_z(0.65);
+    v.camera.orientation = q;
+    v.camera.center = Vec3::X.to_array();
+    click(&mut v, layout.center(Element::ZoomToSelection));
+    assert_eq!(v.camera.orientation, q);
+    assert_eq!(v.camera.center, [0.; 3]);
+}

@@ -41,12 +41,24 @@ extra textures. Call `release_gpu` when hiding a tab to reclaim device memory.
 The preview starts with a labelled cube and a ring of controls. Click a
 face, edge or corner to align the camera, or drag the cube to orbit.
 Choose rotate, pan or zoom for left drags. Shift or right drag pans.
-Home fits the model. Projection and turntable use the same camera settings
+Home resets the camera. Fit preserves the current angle. Projection and turntable use the same camera settings
 as the toolbar. Show `viewer.navigation.hint()` in a status line. The Nav
 action (N) toggles the overlay. `NavigationDisplay` also allows cube-only
 views. Small views collapse to the cube and hide it below 116 logical pixels.
 
+For a separate framebuffer, call `Navigation::paint` after drawing the
+scene. Pass the same rectangle to `control_at` for hit testing and
+`MeshViewer::on_navigation_event` for captured input. Call `step` with
+elapsed seconds during face alignment. See the TinyBVH demo for an
+example with the scene and controls on different threads.
+
 Editors can use the individual pieces in `navigation`.
+
+* `ring::icon_svg` supplies the eight original MatterCAD glyphs. Use
+  `ring_group_band_outline` for each entry in `ring::HUD_GROUP_ARCS` and
+  `ring::paint_checked_ring` in local button coordinates. For an extra
+  group of tools such as grid and snap controls, use `ring::capsule_outline`
+  with `ring::GROUP_BAND_HALF_WIDTH` around the first and last centres.
 
 * `OrbitCube` borrows the camera for each event and frame. Advance it
   before painting the scene. Pass cube-local pointer coordinates.

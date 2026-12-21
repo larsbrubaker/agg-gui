@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of spin.png at 16 px - a turntable disk, its top face with a centre hole over the rim, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M0.5,6.72 A7.35,3.2 0 1 0 15.2,6.72 A7.35,3.2 0 1 0 0.5,6.72 Z M5.74,6.62 A2.2,0.95 0 1 0 10.14,6.62 A2.2,0.95 0 1 0 5.74,6.62 Z" fill="#000" fill-rule="evenodd"/>
+  <path d="M0.85,8.3 A7,2.9 0 0 0 14.85,8.3" fill="none" stroke="#000" stroke-width="0.8"/>
+</svg>

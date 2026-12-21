@@ -7,6 +7,7 @@ use agg_gui::{Point, Size};
 
 mod cube;
 mod preview;
+pub mod ring;
 pub use cube::{tumble_cube, OrbitCube};
 pub use preview::{Navigation, NavigationDisplay};
 

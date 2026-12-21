@@ -1,116 +1,58 @@
-//! Logical-pixel navigation icons. All strokes are relative to the button centre.
-use super::{Element, Mode, BUTTON_SIZE};
-use agg_gui::{DrawCtx, Point};
-use std::f64::consts::TAU;
+//! Preview defaults for the shared camera ring. The more opaque fill
+//! keeps the glyphs readable over both shaded meshes and dark backgrounds.
+use super::{Element, BUTTONS, BUTTON_SIZE};
+use crate::navigation::ring::*;
+use agg_gui::{Color, DrawCtx, Point, SvgTree};
 
-pub(super) fn button(
-    ctx: &mut dyn DrawCtx,
-    center: Point,
-    item: Element,
-    active: bool,
-    hover: bool,
-) {
-    let v = ctx.visuals();
-    ctx.save();
-    ctx.translate(center.x, center.y);
-    ctx.set_fill_color(if hover {
-        v.widget_bg_hovered
-    } else {
-        v.panel_fill.with_alpha(0.94)
+thread_local! {
+    static ICONS: [SvgTree;BUTTONS.len()] = BUTTONS.map(|item|{
+        let svg=icon_svg(item).expect("button has artwork").replace("#000\"", "#333333\"");
+        agg_gui::parse_svg(svg.as_bytes(), &Default::default()).expect("embedded navigation SVG")
     });
-    ctx.set_stroke_color(if active || hover {
-        v.accent
-    } else {
-        v.widget_stroke
-    });
-    ctx.set_line_width(if active { 2. } else { 1. });
-    ctx.begin_path();
-    ctx.circle(0., 0., BUTTON_SIZE / 2. - 1.);
-    ctx.fill_and_stroke();
-    ctx.set_line_width(1.65);
-    ctx.set_stroke_color(if active { v.accent } else { v.text_color });
-    ctx.begin_path();
-    match item {
-        Element::Home => {
-            line(ctx, &[(-8., 0.), (0., 7.), (8., 0.)]);
-            line(
-                ctx,
-                &[
-                    (-5.5, 1.5),
-                    (-5.5, -6.),
-                    (-1.5, -6.),
-                    (-1.5, -2.),
-                    (1.5, -2.),
-                    (1.5, -6.),
-                    (5.5, -6.),
-                    (5.5, 1.5),
-                ],
-            );
-        }
-        Element::Mode(Mode::Rotate) => {
-            ctx.arc_to(0., 0., 6.5, 0.25, TAU - 0.65, true);
-            line(ctx, &[(1., -4.), (5.5, -3.5), (5., -8.)]);
-        }
-        Element::Mode(Mode::Translate) => {
-            line(ctx, &[(0., -8.), (0., 8.)]);
-            line(ctx, &[(-8., 0.), (8., 0.)]);
-            for sign in [-1., 1.] {
-                let (tip, base) = (8. * sign, 5. * sign);
-                line(ctx, &[(-3., base), (0., tip), (3., base)]);
-                line(ctx, &[(base, -3.), (tip, 0.), (base, 3.)]);
-            }
-        }
-        Element::Mode(Mode::Scale) => {
-            ctx.circle(-1.5, 1.5, 5.5);
-            line(ctx, &[(2.5, -2.5), (7.5, -7.5)]);
-            line(ctx, &[(-4., 1.5), (1., 1.5)]);
-            line(ctx, &[(-1.5, -1.), (-1.5, 4.)]);
-        }
-        Element::Projection => {
-            line(
-                ctx,
-                &[
-                    (-7., 4.),
-                    (0., 8.),
-                    (7., 4.),
-                    (7., -4.),
-                    (0., -8.),
-                    (-7., -4.),
-                    (-7., 4.),
-                    (0., 0.),
-                    (7., 4.),
-                ],
-            );
-            line(ctx, &[(0., 0.), (0., -8.)]);
-        }
-        Element::Turntable => {
-            line(ctx, &[(0., -7.), (0., 8.)]);
-            line(ctx, &[(-3., 5.), (0., 8.), (3., 5.)]);
-            line(
-                ctx,
-                &[
-                    (-3., 1.),
-                    (-7., 0.),
-                    (-8., -2.),
-                    (-6., -4.),
-                    (0., -5.),
-                    (6., -4.),
-                    (8., -2.),
-                    (7., 0.),
-                    (4., 1.),
-                ],
-            );
-            line(ctx, &[(5., -2.), (3., 1.), (6., 3.)]);
-        }
-        _ => {}
-    }
-    ctx.stroke();
-    ctx.restore();
 }
 
-fn line(ctx: &mut dyn DrawCtx, points: &[(f64, f64)]) {
-    ctx.move_to(points[0].0, points[0].1);
-    for &(x, y) in &points[1..] {
-        ctx.line_to(x, y);
+pub(super) fn bands(ctx: &mut dyn DrawCtx, c: Point) {
+    let margin = crate::navigation::cube_center_from_right_top();
+    let view = (c.x + margin.x, c.y + margin.y);
+    ctx.save();
+    ctx.set_fill_color(Color::from_rgba8(235, 235, 235, 218));
+    ctx.set_stroke_color(Color::from_rgba8(51, 51, 51, 120));
+    ctx.set_line_width(1.);
+    for group in HUD_GROUP_ARCS {
+        let outline = ring_group_band_outline(view, group);
+        ctx.begin_path();
+        ctx.move_to(outline[0].x, outline[0].y);
+        for p in &outline[1..] {
+            ctx.line_to(p.x, p.y)
+        }
+        ctx.close_path();
+        ctx.fill_and_stroke();
     }
+    ctx.restore();
+}
+pub(super) fn button(ctx: &mut dyn DrawCtx, c: Point, item: Element, active: bool, hover: bool) {
+    let Some(idx) = BUTTONS.iter().position(|&button| item == button) else {
+        return;
+    };
+    ctx.save();
+    let r = BUTTON_SIZE / 2.;
+    if active || hover {
+        ctx.begin_path();
+        ctx.circle(c.x, c.y, r);
+        ctx.set_fill_color(Color::from_rgba8(0, 0, 0, if hover { 30 } else { 12 }));
+        ctx.fill();
+    }
+    ctx.translate(c.x - r, c.y - r);
+    if active {
+        paint_checked_ring(
+            ctx,
+            (BUTTON_SIZE, BUTTON_SIZE),
+            Color::from_rgb8(0, 150, 136),
+        );
+    }
+    ctx.translate(r - 8., r - 8.);
+    ICONS.with(|trees| {
+        agg_gui::render_svg_tree_at_size(&trees[idx], ctx, 16, 16).expect("navigation icon")
+    });
+    ctx.restore();
 }

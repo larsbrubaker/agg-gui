@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: four corner brackets framing a small solid cube - zoom until the selected part fills the view. Same brackets, weight (8) and spacing as fit.svg, since both mean "make this fill its frame"; the cube in place of fit's square says it is the view that moves, not the part. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M10,32V10H32 M68,10H90V32 M90,68V90H68 M32,90H10V68" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M50,24 L74,37 V63 L50,76 L26,63 V37 Z" fill="#000"/>
+</svg>

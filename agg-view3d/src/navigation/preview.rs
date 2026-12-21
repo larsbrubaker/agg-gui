@@ -21,11 +21,13 @@ pub enum NavigationDisplay {
     Ring,
 }
 
-const BUTTONS: [Element; 6] = [
+const BUTTONS: [Element; 8] = [
+    Element::Mode(Mode::PartSelect),
     Element::Mode(Mode::Rotate),
     Element::Mode(Mode::Translate),
     Element::Mode(Mode::Scale),
     Element::Home,
+    Element::ZoomToSelection,
     Element::Projection,
     Element::Turntable,
 ];
@@ -111,6 +113,8 @@ impl Navigation {
     /// Status line for the control under the cursor or the current drag mode.
     pub fn hint(&self) -> &'static str {
         match self.hover {
+            Some(Element::Mode(Mode::PartSelect)) => "Select with the left button",
+            Some(Element::ZoomToSelection) => "Fit the model without rotating",
             Some(Element::Home) => "Reset the view and fit the model (F)",
             Some(Element::Projection) => {
                 "Switch between perspective and orthographic projection (O)"
@@ -147,7 +151,20 @@ impl Navigation {
         self.cube.as_mut().is_some_and(|cube| cube.advance(camera))
     }
 
-    pub(crate) fn paint(&mut self, ctx: &mut dyn DrawCtx, rect: Rect, camera: &OrbitCamera) {
+    /// Advance an animated snap using the host frame clock.
+    pub fn step(&mut self, camera: &mut OrbitCamera, seconds: f32) -> bool {
+        self.cube
+            .as_mut()
+            .is_some_and(|cube| cube.step(camera, seconds))
+    }
+
+    /// Let custom renderers route only the overlay events to the viewer.
+    pub fn control_at(&self, rect: Rect, p: Point) -> Option<Element> {
+        Layout::new(rect, self.display)?.hit(p)
+    }
+
+    /// Draw only the controls over a host-provided scene.
+    pub fn paint(&mut self, ctx: &mut dyn DrawCtx, rect: Rect, camera: &OrbitCamera) {
         let Some(layout) = Layout::new(rect, self.display) else {
             return;
         };
@@ -158,10 +175,17 @@ impl Navigation {
             .paint(ctx, camera, layout.cube);
         ctx.restore();
         if layout.ring {
+            icons::bands(
+                ctx,
+                Point::new(
+                    layout.cube.x + layout.cube.width / 2.,
+                    layout.cube.y + layout.cube.height / 2.,
+                ),
+            );
             for item in BUTTONS {
                 let active = match item {
                     Element::Mode(m) => self.mode == m,
-                    Element::Projection => camera.projection == Projection::Orthographic,
+                    Element::Projection => camera.projection == Projection::Perspective,
                     Element::Turntable => camera.orbit_mode == OrbitMode::Turntable,
                     _ => false,
                 };
@@ -278,6 +302,7 @@ impl MeshViewer {
                 Some(Capture::Button(item)) if hit(pos) == Some(item) => match item {
                     Element::Mode(mode) => nav.mode = mode,
                     Element::Home => self.home(),
+                    Element::ZoomToSelection => self.frame_model(),
                     Element::Projection => ViewAction::Ortho.apply(self),
                     Element::Turntable => ViewAction::Trackball.apply(self),
                     _ => {}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of scale.png at 16 px - a narrow cap over a stem that widens into a flat diamond, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M3.2,4.6 L8,2.6 L12.8,4.6 Z" fill="#000"/>
+  <path d="M6.56,4.5 H9.44 L9.6,6.5 L9.95,8 L10.1,9.8 L11.5,10.4 L14,10.6 L14.7,10.75 L8,13.9 L1.3,10.75 L2,10.6 L4.5,10.4 L5.8,9.8 L6,8 L6.35,6.5 Z" fill="#000"/>
+</svg>

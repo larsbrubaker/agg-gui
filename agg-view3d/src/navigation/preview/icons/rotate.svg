@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: vector match of rotate.png at 16 px - two circling arrows chasing each other round a ring, each arc starting at a barbed head and ending cut square, point-symmetric about the ring centre, edges on the same 16 px grid so 1x looks as it did and Retina gets clean vector edges. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <path d="M8,3.54 A4.72,4.72 0 0 1 8.57,12.9 M7.5,12.96 A4.72,4.72 0 0 1 6.93,3.6" fill="none" stroke="#000" stroke-width="1.5"/>
+  <path d="M7.95,2.9 L11,2.6 L8.9,6.15 Z M7.55,13.6 L4.5,14 L6.6,10.35 Z" fill="#000"/>
+</svg>

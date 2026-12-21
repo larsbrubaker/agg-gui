@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork: a four-way arrow drawn as one solid shape - the pan sign. Arms 12 wide with heads half again as wide keep all four points distinct at 16x16. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M50,4 L66,22 L56,22 L56,44 L78,44 L78,34 L96,50 L78,66 L78,56 L56,56 L56,78 L66,78 L50,96 L34,78 L44,78 L44,56 L22,56 L22,66 L4,50 L22,34 L22,44 L44,44 L44,22 L34,22 Z" fill="#000"/>
+</svg>
