@@ -308,8 +308,8 @@ pub(crate) const DEMOS: &[DemoSpec] = &[
         label: "\u{F1B2} Tumble Cube",
         group: "Graphics",
         open: false,
-        win_w: 360.0,
-        win_h: 300.0,
+        win_w: 500.0,
+        win_h: 360.0,
     },
     DemoSpec {
         title: "\u{F013} System",

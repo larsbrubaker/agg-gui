@@ -13,6 +13,7 @@ reflect = ["agg-gui/reflect"]
 
 [dependencies]
 agg-gui    = { path = "../agg-gui" }
+agg-view3d = { path = "../agg-view3d" }
 # The File Browser demo: the browser's widgets over an in-memory sample folder.
 agg-gui-file-browser = { path = "../agg-gui-file-browser" }
 agg-gui-files = { path = "../agg-gui-files" }

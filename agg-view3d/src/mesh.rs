@@ -134,9 +134,11 @@ impl MeshViewer {
         }
     }
 
-    pub fn paint(&mut self, ctx: &mut dyn DrawCtx, rect: Rect) -> bool {
+    /// Update framing and cube animation before drawing a host-provided scene.
+    /// Returns the viewport aspect ratio, or None for an empty viewport.
+    pub fn prepare_camera(&mut self, rect: Rect) -> Option<f32> {
         if rect.width < 1. || rect.height < 1. {
-            return false;
+            return None;
         }
         let aspect = (rect.width / rect.height) as f32;
         if self.aspect != aspect {
@@ -148,6 +150,13 @@ impl MeshViewer {
         if self.navigation.advance(&mut self.camera) {
             self.fitted = false;
         }
+        Some(aspect)
+    }
+
+    pub fn paint(&mut self, ctx: &mut dyn DrawCtx, rect: Rect) -> bool {
+        let Some(aspect) = self.prepare_camera(rect) else {
+            return false;
+        };
         // Tight planes keep depth differences larger than the peel bias on thin parts.
         let mut camera = self.camera.clone();
         let view = Mat4::from_cols_array(&camera.view_matrix());
