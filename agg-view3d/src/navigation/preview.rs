@@ -110,6 +110,32 @@ impl Layout {
 }
 
 impl Navigation {
+    /// Mode shown by the ring. The user's selection stays in `mode` during a temporary drag.
+    pub fn active_mode(&self) -> Mode {
+        match self.capture {
+            Some(Capture::Scene(_, mode)) => mode,
+            _ => self.mode,
+        }
+    }
+
+    /// Start a scene gesture after HUD hit testing. Hosts that render their own
+    /// scene use the returned mode until release, even if modifiers change.
+    pub fn begin_scene_drag(&mut self, pos: Point, keys: PressKeys) -> Mode {
+        let mode = gesture_override(keys).unwrap_or(self.mode);
+        if mode != Mode::PartSelect {
+            self.cancel_turn();
+            self.capture = Some(Capture::Scene(pos, mode));
+        }
+        mode
+    }
+
+    /// Restore the selected tool after an externally handled drag or capture loss.
+    pub fn end_scene_drag(&mut self) {
+        if matches!(self.capture, Some(Capture::Scene(..))) {
+            self.capture = None;
+        }
+    }
+
     /// Status line for the control under the cursor or the current drag mode.
     pub fn hint(&self) -> &'static str {
         match self.hover {
@@ -126,11 +152,11 @@ impl Navigation {
             Some(Element::Mode(Mode::Rotate)) => "Rotate the view with a left drag",
             Some(Element::Mode(Mode::Translate)) => "Pan the view with a left drag",
             Some(Element::Mode(Mode::Scale)) => "Zoom with a vertical left drag",
-            _ => match self.mode {
+            _ => match self.active_mode() {
                 Mode::Translate => "Drag to pan   Scroll to zoom   F to fit",
-                Mode::Scale => "Drag up to zoom in   Shift+drag to pan   F to fit",
-                Mode::PartSelect => "Drag to select   Ctrl+drag to orbit   Scroll to zoom",
-                Mode::Rotate => "Drag to orbit   Shift+drag to pan   Scroll to zoom",
+                Mode::Scale => "Drag up to zoom in   Middle drag to pan   F to fit",
+                Mode::PartSelect => "Drag to select   Ctrl/Cmd+drag to orbit   Scroll to zoom",
+                Mode::Rotate => "Drag to orbit   Middle drag to pan   Scroll to zoom",
             },
         }
     }
@@ -184,7 +210,7 @@ impl Navigation {
             );
             for item in BUTTONS {
                 let active = match item {
-                    Element::Mode(m) => self.mode == m,
+                    Element::Mode(m) => self.active_mode() == m,
                     Element::Projection => camera.projection == Projection::Perspective,
                     Element::Turntable => camera.orbit_mode == OrbitMode::Turntable,
                     _ => false,
@@ -238,33 +264,24 @@ impl MeshViewer {
                     .as_ref()
                     .filter(|_| button == MouseButton::Left)
                     .and_then(|l| l.hit(pos).map(|item| (l.cube, item)));
-                let capture = if let Some((bounds, item)) = control {
-                    if item == Element::TumbleCube {
+                if let Some((bounds, item)) = control {
+                    nav.capture = Some(if item == Element::TumbleCube {
                         nav.cube_event(&mut self.camera, bounds, event);
                         Capture::Cube(bounds)
                     } else {
                         Capture::Button(item)
-                    }
-                } else if button == MouseButton::Left && agg_gui::event::is_double_click() {
-                    self.home();
-                    request_draw();
-                    return EventResult::Consumed;
+                    });
                 } else {
-                    // Keep the preview shortcuts (right drag and Shift drag pan).
                     let keys = PressKeys::new(button, modifiers);
-                    let mode = if !keys.control && (keys.shift || (keys.right_button && !keys.alt))
+                    if button == MouseButton::Left
+                        && !keys.control
+                        && agg_gui::event::is_double_click()
                     {
-                        Mode::Translate
-                    } else {
-                        gesture_override(keys).unwrap_or(nav.mode)
-                    };
-                    if mode == Mode::PartSelect {
+                        self.home();
+                    } else if nav.begin_scene_drag(pos, keys) == Mode::PartSelect {
                         return EventResult::Ignored;
                     }
-                    nav.cancel_turn();
-                    Capture::Scene(pos, mode)
-                };
-                nav.capture = Some(capture);
+                }
             }
             Event::MouseMove { pos } => match nav.capture {
                 Some(Capture::Scene(last, mode)) => {

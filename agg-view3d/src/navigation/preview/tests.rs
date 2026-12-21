@@ -132,3 +132,71 @@ fn mattercad_ring_has_four_modes_and_two_pairs() {
     assert_eq!(v.camera.orientation, q);
     assert_eq!(v.camera.center, [0.; 3]);
 }
+
+#[test]
+fn mattercad_press_overrides_last_for_one_scene_drag() {
+    use Mode::{PartSelect, Rotate, Scale, Translate};
+    use MouseButton::{Left, Middle, Right};
+    for (button, ctrl, meta, shift, alt, expected) in [
+        (Right, false, false, false, false, Rotate),
+        (Right, false, false, true, false, Translate),
+        (Right, false, false, false, true, Scale),
+        (Middle, false, false, false, false, Translate),
+        (Left, false, true, false, false, Rotate),
+        (Left, false, true, true, false, Translate),
+        (Left, false, true, false, true, Scale),
+        (Left, true, false, false, false, Rotate),
+        (Left, true, false, true, true, Translate),
+        (Left, true, false, false, true, Scale),
+        (Left, false, false, true, false, PartSelect),
+    ] {
+        let mut view = MeshViewer::default();
+        view.navigation.mode = PartSelect;
+        let pos = Point::new(240., 180.);
+        let event = Event::MouseDown {
+            pos,
+            button,
+            modifiers: Modifiers {
+                ctrl,
+                meta,
+                shift,
+                alt,
+            },
+        };
+        let consumed = view.on_navigation_event(RECT, &event).is_consumed();
+        assert_eq!(consumed, expected != PartSelect);
+        if !consumed {
+            continue;
+        }
+        let Some(Capture::Scene(_, mode)) = view.navigation.capture else {
+            panic!("scene capture missing")
+        };
+        assert_eq!(mode, expected, "{event:?}");
+        assert_eq!(view.navigation.active_mode(), expected);
+        assert_eq!(view.navigation.mode, PartSelect);
+        let initial = view.camera.clone();
+        view.on_navigation_event(
+            RECT,
+            &Event::MouseMove {
+                pos: Point::new(270., 210.),
+            },
+        );
+        assert_eq!(
+            view.camera.orientation != initial.orientation,
+            expected == Rotate
+        );
+        assert_eq!(view.camera.center != initial.center, expected == Translate);
+        assert_eq!(view.camera.radius < initial.radius, expected == Scale);
+        view.on_navigation_event(
+            RECT,
+            &Event::MouseUp {
+                pos,
+                button,
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert!(view.navigation.capture.is_none());
+        assert_eq!(view.navigation.active_mode(), PartSelect);
+        assert_eq!(view.navigation.mode, PartSelect);
+    }
+}

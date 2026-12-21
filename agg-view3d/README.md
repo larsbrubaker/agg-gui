@@ -40,7 +40,7 @@ extra textures. Call `release_gpu` when hiding a tab to reclaim device memory.
 
 The preview starts with a labelled cube and a ring of controls. Click a
 face, edge or corner to align the camera, or drag the cube to orbit.
-Choose rotate, pan or zoom for left drags. Shift or right drag pans.
+Choose a tool for left drags. Hold Command (Ctrl on Windows or Linux) or use the right button to rotate. Add Shift to pan or Option/Alt to zoom. Middle drag pans. The ring shows the temporary mode until release.
 Home resets the camera. Fit preserves the current angle. Projection and turntable use the same camera settings
 as the toolbar. Show `viewer.navigation.hint()` in a status line. The Nav
 action (N) toggles the overlay. `NavigationDisplay` also allows cube-only
