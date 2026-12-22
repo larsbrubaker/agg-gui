@@ -8,6 +8,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- Pointing at a card's `!` badge shows why it is there: the node's `error`, or its `warning`, as the
+  badge's tooltip, on hosted cards and on the editor's own nodes. Hosts need no change.
+
 ### Changed
 
 - A rubber-band drag and a socket hover lay out no card: their frames are laid out like a pan's.

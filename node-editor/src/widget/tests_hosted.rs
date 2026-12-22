@@ -556,3 +556,27 @@ fn zoomed_out_a_noodle_drop_lands_anywhere_in_the_grown_box() {
     );
     assert_eq!(noodles, vec![want]);
 }
+
+/// A hosted card's `!` badge says the node's message where it is drawn, in the title bar, and
+/// stops when the node is well again.
+#[test]
+fn a_hosted_cards_badge_says_why_as_its_tooltip() {
+    let mut f = fixture();
+    assert_eq!(card(&f.editor).children().len(), 1, "no badge, no tooltip");
+    f.model.lock().unwrap().inner.nodes[0].warning = Some("not a closed solid".into());
+    f.editor.layout(VIEW);
+    let c = card(&f.editor);
+    let tip = c.children()[1].as_ref();
+    assert_eq!(tip.tooltip_text(), Some("not a closed solid"));
+    let (tip, whole) = (tip.bounds(), c.bounds());
+    let title_bottom = whole.height - TITLE_HEIGHT;
+    assert!(
+        tip.y >= title_bottom && tip.y + tip.height <= whole.height,
+        "over the title bar: {tip:?} in {whole:?}"
+    );
+    assert!(tip.x > whole.width / 2.0 && tip.x + tip.width <= whole.width);
+
+    f.model.lock().unwrap().inner.nodes[0].warning = None;
+    f.editor.layout(VIEW);
+    assert_eq!(card(&f.editor).children().len(), 1);
+}

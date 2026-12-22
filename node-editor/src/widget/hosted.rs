@@ -464,6 +464,7 @@ impl NodeEditor {
                 geom.width,
                 geom.height,
             ));
+            card.set_badge_reason(n.badge().map(|(_, reason)| reason));
             geoms.insert(n.id, geom);
         }
 

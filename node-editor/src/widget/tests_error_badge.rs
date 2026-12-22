@@ -299,3 +299,47 @@ fn a_warning_changes_the_paint_fingerprint() {
         "a warning must invalidate the cached child tree"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The badge's words — its tooltip
+// ---------------------------------------------------------------------------
+
+/// The `NodeBadgeTip` in the title bar of the one node seeded with `warning`.
+fn badge_tip_of(warning: Option<&str>) -> Option<(Rect, String, bool)> {
+    let (model, memory) = fixture_with_typed_handle();
+    let mut editor = NodeEditor::new(model);
+    editor.set_bounds(Rect::new(0.0, 0.0, 400.0, 300.0));
+    let mut node = mk_node(1, "Boolean", [20.0, 200.0]);
+    node.warning = warning.map(|s| s.to_string());
+    seed_nodes(&mut editor, &memory, vec![node]);
+    let widget = editor
+        .children()
+        .iter()
+        .find(|c| c.type_name() == "NodeWidget")
+        .expect("a NodeWidget for the seeded node");
+    let header = &widget.children()[0];
+    let tip = header
+        .children()
+        .iter()
+        .find(|c| c.type_name() == "NodeBadgeTip")?;
+    let b = tip.bounds();
+    let takes_pointer = tip.hit_test(agg_gui::Point::new(b.width / 2.0, b.height / 2.0));
+    Some((b, tip.tooltip_text()?.to_string(), takes_pointer))
+}
+
+/// Pointing at the badge says why it is there, and the badge still lets a press through to the
+/// title bar.
+#[test]
+fn the_badge_says_why_as_its_tooltip() {
+    let (bounds, text, takes_pointer) = badge_tip_of(Some(DEGRADED)).expect("a tip on the badge");
+    assert_eq!(text, DEGRADED);
+    assert!(!takes_pointer);
+    let r = crate::draw_error::ERROR_BADGE_RADIUS;
+    assert_eq!((bounds.width, bounds.height), (2.0 * r, 2.0 * r));
+}
+
+/// No badge, no tooltip.
+#[test]
+fn a_healthy_node_has_no_badge_tooltip() {
+    assert!(badge_tip_of(None).is_none());
+}

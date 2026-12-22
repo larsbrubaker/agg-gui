@@ -20,6 +20,7 @@
 mod add_menu;
 mod arrange_plan;
 mod axes;
+mod badge_tip;
 mod canvas_state;
 mod collapse_snap;
 mod commands;

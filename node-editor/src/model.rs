@@ -195,9 +195,8 @@ pub struct NodeView {
     /// Hosts whose evaluation can *refuse* a node (a CAD boolean handed
     /// a non-solid operand, a shader node with a type mismatch) put the
     /// node's own message here and the canvas paints an error badge on
-    /// the title bar. The canvas has no tooltip path to nodes, so the
-    /// text itself is the host's to surface (a status bar, an inspector
-    /// pane); the badge answers "*which* node".
+    /// the title bar. The badge answers "*which* node", and pointing at
+    /// it shows the message as its tooltip.
     pub error: Option<String>,
     /// Why this node's output is *degraded* — `None` when the node has
     /// nothing to warn about.

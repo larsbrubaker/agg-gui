@@ -18,13 +18,13 @@
 //!   hosts that render nodes themselves rather than mounting the
 //!   editor's retained widget tree.
 //!
-//! # Why a badge and not a tooltip
+//! # What the badge says
 //!
-//! The canvas has no tooltip path down to nodes, and an error message is
-//! usually a sentence — too long for a node title bar. So the canvas
-//! answers "*which* node is broken" (an error-coloured outline plus a
-//! round `!` badge at the title bar's right end) and leaves "what went
-//! wrong" to the host's own surface, which reads
+//! An error message is usually a sentence — too long for a node title bar.
+//! So the card shows *which* node is broken (an error-coloured outline plus
+//! a round `!` badge at the title bar's right end), and pointing at the
+//! badge says why: its tooltip (`widget/badge_tip.rs`) is the node's
+//! message. A host can say it elsewhere too, reading
 //! [`crate::NodeView::error`] (AtomArtist posts it to its status bar).
 //!
 //! Coordinates are **Y-up** everywhere, so "the top of the title bar" is

@@ -134,7 +134,7 @@ impl NodeWidget {
             layout.category.clone(),
             layout.collapsed,
             layout.node_id,
-            layout.badge().map(|(severity, _)| severity),
+            layout.badge(),
             pending_collapse,
             ctx.clone(),
         )));
@@ -324,7 +324,8 @@ impl Widget for NodeWidget {
 pub struct NodeHeaderWidget {
     bounds: Rect,
     base: WidgetBase,
-    /// `children[0]` is the [`agg_gui::widgets::ChevronWidget`]. The
+    /// `children[0]` is the [`agg_gui::widgets::ChevronWidget`], then the
+    /// `!` badge's tooltip (`badge_tip.rs`) while there is a badge. The
     /// title label paints inline for now (could be migrated to a real
     /// `Label` child like `WindowTitleBar` uses, follow-up task).
     children: Vec<Box<dyn Widget>>,
@@ -356,7 +357,7 @@ impl NodeHeaderWidget {
         category: String,
         collapsed: bool,
         node_id: NodeId,
-        badge: Option<crate::model::BadgeSeverity>,
+        badge: Option<(crate::model::BadgeSeverity, &str)>,
         pending_collapse: Rc<Cell<Option<NodeId>>>,
         ctx: NodePaintContext,
     ) -> Self {
@@ -387,15 +388,22 @@ impl NodeHeaderWidget {
         let chev_y = (title_h - chev_size) * 0.5;
         let mut chevron_box: Box<dyn Widget> = Box::new(chevron);
         chevron_box.set_bounds(Rect::new(chev_x, chev_y, chev_size, chev_size));
+        let mut children = vec![chevron_box];
+        if let Some((_, reason)) = badge {
+            let center = crate::draw_error::badge_center_in_title_bar(node_w, title_h, ctx.scale);
+            children.push(Box::new(super::badge_tip::BadgeTip::new(
+                center, ctx.scale, reason,
+            )));
+        }
 
         Self {
             bounds,
             base: WidgetBase::new(),
-            children: vec![chevron_box],
+            children,
             title,
             category,
             collapsed,
-            badge,
+            badge: badge.map(|(severity, _)| severity),
             chevron_collapsed,
             chevron_color,
             ctx,

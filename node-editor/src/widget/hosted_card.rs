@@ -44,6 +44,7 @@ use web_time::Instant;
 use crate::draw::{SocketSide, NODE_BOTTOM_PAD, NODE_RADIUS, ROW_HEIGHT, TITLE_HEIGHT};
 use crate::model::{BadgeSeverity, NodeId, NodeView};
 
+use super::badge_tip::BadgeTip;
 use super::hosted::{card_height, CardGeom, HostedNodeBody, SocketAnchorFn};
 use super::hosted_resize::edge_at;
 
@@ -393,6 +394,19 @@ impl HostedCard {
             title_height: TITLE_HEIGHT,
             backbuffer: BackbufferState::new(),
             stretch: false,
+        }
+    }
+
+    /// Say `reason` while the pointer rests on the `!` badge (`None`: the
+    /// card has no badge). Called once the card has its size.
+    pub(crate) fn set_badge_reason(&mut self, reason: Option<&str>) {
+        let [cx, cy] =
+            crate::draw_error::badge_center_in_title_bar(self.bounds.width, self.title_height, 1.0);
+        let center = [cx, cy + self.bounds.height - self.title_height];
+        self.children.truncate(1);
+        if let Some(reason) = reason {
+            self.children
+                .push(Box::new(BadgeTip::new(center, 1.0, reason)));
         }
     }
 
