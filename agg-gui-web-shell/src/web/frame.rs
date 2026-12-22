@@ -49,7 +49,7 @@ use crate::frame_schedule::{next_tick, LoopDemand, NextTick};
 use crate::frames_in_flight::{
     tick_paint, Expired, FrameTicket, FramesInFlight, ProbeTicket, TickPaint, MAX_FRAMES_IN_FLIGHT,
 };
-use crate::host::{CanvasGeometry, Frame, WebShellControl, WebShellHost};
+use crate::host::{start_frame, CanvasGeometry, Frame, WebShellControl, WebShellHost};
 use crate::policy::{policy_after_idle, wants_paint, GeometryTracker};
 use crate::recovery::{RebuildBackoff, RebuildVerdict};
 use agg_gui::frame_policy::{LayoutKey, LayoutTracker};
@@ -662,7 +662,7 @@ fn paint(w: u32, h: u32) -> bool {
         };
 
         with_app_host(|app, host| {
-            host.on_frame(app, &frame);
+            start_frame(host, app, &frame);
             p.ctx.begin_frame(target_view);
             host.paint(app, &mut p.ctx, &frame);
             p.ctx.end_frame();

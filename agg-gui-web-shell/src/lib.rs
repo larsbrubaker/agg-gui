@@ -148,6 +148,8 @@ mod fatal;
 mod frame_clear_tests;
 mod frame_guard;
 mod frame_schedule;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod frame_start_tests;
 mod frames_in_flight;
 mod held_input;
 mod host;

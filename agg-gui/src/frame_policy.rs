@@ -166,7 +166,8 @@ impl LayoutTracker {
     ///
     /// As in the GPU shells, the only draw-request clear is the one at the
     /// start of `App::paint`, so a request made during paint wakes the next
-    /// tick.
+    /// tick. A draw scheduled during layout does too
+    /// ([`crate::animation::begin_frame`]).
     pub fn tick(
         &mut self,
         app: &mut App,
@@ -178,6 +179,7 @@ impl LayoutTracker {
         if mode == TickMode::Reactive && !app.wants_draw() {
             return false;
         }
+        crate::animation::begin_frame();
         self.layout_if_needed(app, viewport);
         paint(app);
         true

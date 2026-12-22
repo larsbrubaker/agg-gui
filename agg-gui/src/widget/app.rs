@@ -327,8 +327,11 @@ impl App {
     /// Also clears the immediate draw flag so widgets can re-request it during
     /// this paint if they need another frame; hosts read [`wants_draw`]
     /// after `paint` returns to decide whether to schedule continuous draws.
+    ///
+    /// A draw scheduled earlier in the same frame survives this clear when the
+    /// host marked the frame's start ([`crate::animation::begin_frame`]).
     pub fn paint(&mut self, ctx: &mut dyn DrawCtx) {
-        crate::animation::clear_draw_request();
+        crate::animation::clear_for_paint();
         // A cursor changed by code since the last frame (see
         // `crate::invalidate_cursor`); shells apply the cursor after paint.
         self.refresh_cursor();

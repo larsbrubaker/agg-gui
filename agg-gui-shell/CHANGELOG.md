@@ -17,6 +17,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A draw scheduled from `ShellHost::on_frame` (`animation::request_draw_after`,
+  `schedule_draw_after`) always gets its frame. One re-armed there while the last deadline was
+  due, or that came due before the paint, was dropped, and the window slept until the next input.
 - On macOS, a `ShellSession` window resized between two pumps (`Window::request_inner_size`,
   maximize, fullscreen) is painted at its new size from the next pump. winit sent `Resized`
   inside the resizing call, where a session was not listening, so the shell went on painting

@@ -21,7 +21,7 @@ use agg_gui_wgpu::{FrameAcquire, FrameCaptureService, Gpu, RetryWake, WgpuGfxCtx
 use winit::window::Window;
 
 use crate::config::ScreenshotConfig;
-use crate::host::{Frame, ShellHost};
+use crate::host::{start_frame, Frame, ShellHost};
 use crate::screenshot::{should_capture, write_png};
 use crate::ShellError;
 
@@ -187,7 +187,7 @@ impl Painter {
             input_since_last_frame,
         };
 
-        host.on_frame(app, &frame);
+        start_frame(host, app, &frame);
 
         // Taken after the surface handed out a texture, so a refused frame
         // leaves the app's capture requests queued for the next one.

@@ -93,6 +93,8 @@ mod config;
 mod display_metrics;
 #[cfg(test)]
 mod frame_clear_tests;
+#[cfg(test)]
+mod frame_start_tests;
 mod host;
 mod ime;
 mod input;

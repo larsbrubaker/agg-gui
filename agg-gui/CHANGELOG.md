@@ -138,6 +138,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A draw scheduled with `animation::request_draw_after` is no longer lost when an earlier
+  deadline is due or comes due in the same frame. The later request was folded into the earlier
+  one and `App::paint` dropped both, so a reactive window whose timer was re-armed from a shell's
+  `on_frame` could stop painting until the next input. A request made while the pending deadline
+  is already due now keeps its own time. `animation::begin_frame()` (new) marks where a frame
+  starts: the paint that follows serves only the deadlines due at that moment. agg-gui-shell,
+  agg-gui-web-shell and `LayoutTracker::tick` call it; an app with a frame loop of its own should
+  call it once per painted frame, before its per-frame work and `App::layout`.
 - A finger that lands while a frame is slow is no longer taken for a long press when the page
   runs another frame before it handles the landing. A browser passes on the finger's next move
   or its lift only after the page has handled the landing, so a quick tap on a button or a drag

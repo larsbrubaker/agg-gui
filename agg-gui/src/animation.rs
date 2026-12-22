@@ -29,11 +29,11 @@
 //! cell, and raises the immediate-draw flag — a due deadline is deliberately
 //! made indistinguishable from a plain [`request_draw`], upholding the
 //! framework invariant that *anything needing a future draw eventually makes
-//! `wants_draw()` true by itself*.  Consumers re-arm during the ensuing paint,
-//! which keeps recurring timers alive.  A paint that happens *before* a
-//! deadline is due leaves it pending ([`clear_draw_request`] clears only a due
-//! one), so a deadline armed outside paint — the idle queue's next delayed
-//! action — is never lost to an unrelated frame.
+//! `wants_draw()` true by itself*.  Consumers re-arm during the ensuing frame,
+//! which keeps recurring timers alive.  A frame serves the deadlines that were
+//! due when it began ([`begin_frame`]) and no others: one asked for since, or
+//! that came due since, stays pending for a later frame
+//! (`animation_frame_start.rs`).
 //!
 //! The host loop draws iff `wants_draw()` (now inclusive of due deadlines).
 //! Between draws it idles with `WaitUntil(peek_next_draw_deadline())`; no
@@ -80,6 +80,13 @@ use web_time::Instant;
 #[path = "animation_scheduled_draw.rs"]
 mod scheduled_draw;
 pub use scheduled_draw::{schedule_draw_after, ScheduledDraw};
+
+#[path = "animation_frame_start.rs"]
+mod frame_start;
+pub(crate) use frame_start::clear_for_paint;
+pub use frame_start::{
+    begin_frame, clear_draw_request, clear_immediate_draw_request, reset_draw_signals,
+};
 
 #[path = "animation_last_input.rs"]
 mod last_input;
@@ -449,21 +456,31 @@ pub fn wants_draw() -> bool {
     if NEEDS_DRAW.with(|c| c.get()) || layout_requested() {
         return true;
     }
-    let now = crate::clock::now();
-    let due = NEXT_DRAW_AT.with(|c| match c.get() {
-        Some((when, _)) if now >= when => {
-            c.set(None);
-            true
-        }
-        _ => false,
-    });
-    // Both channels are checked, so every due deadline is served by this
-    // one draw rather than each waking a frame of its own.
-    let due = scheduled_draw::take_due(now) | due;
+    promote_due_deadlines()
+}
+
+/// Turn every scheduled deadline that is due into the immediate draw request;
+/// returns whether there was one.
+fn promote_due_deadlines() -> bool {
+    let due = take_due_deadlines(crate::clock::now());
     if due {
         NEEDS_DRAW.with(|c| c.set(true));
     }
     due
+}
+
+/// Remove every scheduled deadline due at `now`; returns whether there was
+/// one.  Both channels are checked, so one draw serves every due deadline
+/// rather than each waking a frame of its own.
+fn take_due_deadlines(now: Instant) -> bool {
+    let due = NEXT_DRAW_AT.with(|c| {
+        let due = c.get().is_some_and(|(at, _)| at <= now);
+        if due {
+            c.set(None);
+        }
+        due
+    });
+    scheduled_draw::take_due(now) | due
 }
 
 /// Monotonic draw-request epoch used to detect visual changes during dispatch.
@@ -511,77 +528,13 @@ pub fn async_state_epoch() -> u64 {
     ASYNC_STATE_EPOCH.with(|c| c.get())
 }
 
-/// Reset the per-frame draw flags.  The `App::paint` entry point calls
-/// this before delegating to the root widget so each frame starts fresh —
-/// widgets that still need a draw (animation in flight, focus blink, etc.)
-/// must re-arm during their draw, otherwise the loop goes idle.
-///
-/// A scheduled deadline ([`request_draw_after`]) is cleared only once it is
-/// due on the UI clock: this paint serves it.  A *future* deadline stays.
-/// Requests made since the last paint but outside it — the idle queue's
-/// drain arming a draw for its next delayed action or interval, just before
-/// the paint — have no one to re-arm them, so dropping them here would leave
-/// a reactive host asleep with work still queued.  A deadline whose widget
-/// went away costs at most one extra frame, when it comes due.
-///
-/// Pending cross-thread async wakeups are *merged* first (advancing
-/// [`invalidation_epoch`] and [`async_state_epoch`]) and only then is the
-/// immediate flag cleared.  Merging — rather than just marking the counter
-/// seen — means a worker-thread [`signal_async_state_change`] landing after
-/// the host's last `wants_draw()` but before `App::paint` still reaches that
-/// paint's async-state dirty walk instead of being silently swallowed.
-/// Clearing the flag afterwards keeps the old guarantee that a stale bump
-/// cannot reappear on the next `wants_draw` read (parallel tests calling
-/// [`signal_async_state_change`] must not leak wakeups into unrelated tests
-/// that rely on `wants_draw()` returning `false` after a clear).
-///
-/// A pending [`request_layout`] is deliberately left alone: only `App::layout`
-/// consumes it.
-pub fn clear_draw_request() {
-    pump_async_wakeup();
-    NEEDS_DRAW.with(|c| c.set(false));
-    let now = crate::clock::now();
-    NEXT_DRAW_AT.with(|c| {
-        if c.get().is_some_and(|(at, _)| at <= now) {
-            c.set(None);
-        }
-    });
-    scheduled_draw::take_due(now);
-}
-
-/// Clear every draw signal, a future scheduled deadline included: a clean
-/// slate for a test (or a host discarding its UI), where nothing pending may
-/// leak into what follows.  Painting uses [`clear_draw_request`], which keeps
-/// a future deadline.
-pub fn reset_draw_signals() {
-    clear_draw_request();
-    NEXT_DRAW_AT.with(|c| c.set(None));
-    scheduled_draw::clear_all();
-}
-
-/// Clear **only** the immediate draw request ([`request_draw`]'s flag).
-///
-/// For a host that tried to draw and could not — the surface refused the
-/// frame (swap chain backing off after a failed configure, window occluded).
-/// That frame never reaches `App::paint`, the only other place the flag is
-/// cleared, so left set it keeps `wants_draw()` true and a reactive host
-/// spinning in `ControlFlow::Poll`. The host has already arranged its own
-/// wake for the retry.
-///
-/// Unlike [`clear_draw_request`], this leaves the scheduled deadline
-/// ([`request_draw_after`]) in place — it may be the very wake that retries
-/// the frame.  It also does not pump pending cross-thread
-/// [`signal_async_state_change`] bumps; they merge on the next read, where
-/// they both advance [`async_state_epoch`] and raise a draw request (whereas
-/// `clear_draw_request` merges them into the epochs and then clears the
-/// resulting request, since the paint it precedes consumes them).
-pub fn clear_immediate_draw_request() {
-    NEEDS_DRAW.with(|c| c.set(false));
-}
-
 /// Schedule a future draw.  Keeps the EARLIEST pending deadline, so multiple
 /// widgets asking for different delays will all be served by the soonest one
 /// (each widget re-arms its own deadline on the next draw anyway).
+///
+/// A pending deadline that is already due becomes an immediate draw request
+/// instead of swallowing this later one: the frame about to serve it may be
+/// the one this call was made in, with nobody left to ask again.
 ///
 /// Fire and forget: nothing withdraws it, so the draw happens even if its
 /// reason went away. A draw that may become unnecessary (a watchdog for work
@@ -592,9 +545,14 @@ pub fn clear_immediate_draw_request() {
 /// owner ([`peek_next_draw_owner`]); a later or equal one leaves the owner.
 #[track_caller]
 pub fn request_draw_after(delay: Duration) {
-    let when = crate::clock::now() + delay;
+    let now = crate::clock::now();
+    let when = now + delay;
     let owner = Location::caller();
     NEXT_DRAW_AT.with(|c| match c.get() {
+        Some((existing, _)) if existing <= now => {
+            NEEDS_DRAW.with(|n| n.set(true));
+            c.set(Some((when, owner)));
+        }
         Some((existing, _)) if existing <= when => {}
         _ => c.set(Some((when, owner))),
     });
@@ -621,8 +579,8 @@ pub fn peek_draw_signals() -> (bool, Option<Instant>) {
 /// intervening event that does not itself repaint cannot strand the scheduled
 /// wake (the reactive-host lost-wakeup bug).  The cell is cleared only when
 /// the deadline actually comes due — [`wants_draw`] promotes it to an
-/// immediate draw — or by the [`clear_draw_request`] that starts a paint
-/// once it is due; consumers re-arm during that paint.
+/// immediate draw — or by the frame that serves it once it is due
+/// ([`begin_frame`], or `App::paint`); consumers re-arm during that frame.
 ///
 /// The deadline is in UI-clock time ([`crate::clock`]); with the real clock
 /// (every shell) that is the wall clock.

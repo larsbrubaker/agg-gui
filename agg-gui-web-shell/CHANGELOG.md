@@ -10,6 +10,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A draw scheduled from `WebShellHost::on_frame` (`animation::request_draw_after`,
+  `schedule_draw_after`) always gets its frame. One re-armed there while the last deadline was
+  due, or that came due before the paint, was dropped, and the page slept until the next input.
 - A nested microtask during a Firefox WebGL frame can no longer stop a
   healthy app during reload. Actual exceptions and traps still stop the
   frame loop and report the original error to the browser.

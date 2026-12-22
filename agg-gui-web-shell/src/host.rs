@@ -139,6 +139,8 @@ pub trait WebShellHost {
     }
 
     /// Runs at the start of every painted frame, before layout and paint.
+    /// To run again later, schedule it (`agg_gui::animation::request_draw_after`):
+    /// a plain `request_draw` made here is served by the paint that follows.
     fn on_frame(&mut self, _app: &mut App, _frame: &Frame) {}
 
     /// Render the frame's contents. The shell has already begun the frame and
@@ -182,6 +184,16 @@ pub trait WebShellHost {
 pub struct NoHost;
 
 impl WebShellHost for NoHost {}
+
+/// Start a painted frame: mark its beginning for agg-gui's draw signals
+/// (`agg_gui::animation::begin_frame`), so a draw the host schedules from here
+/// on outlives the paint, then run the host's [`WebShellHost::on_frame`]. The frame
+/// loop calls it once per frame, before [`WebShellHost::paint`].
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn start_frame(host: &mut dyn WebShellHost, app: &mut App, frame: &Frame) {
+    agg_gui::animation::begin_frame();
+    host.on_frame(app, frame);
+}
 
 /// The default frame body: reset, lay out if anything that feeds layout
 /// changed, paint. Identical to `agg_gui_shell::default_paint`.
