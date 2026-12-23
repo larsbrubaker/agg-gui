@@ -219,7 +219,7 @@ impl DiskFolder {
             .collect();
         if let Some(index_md) = files
             .iter()
-            .find(|f| f.to_string_lossy().ends_with("index.md"))
+            .find(|f| path_file_name(f).eq_ignore_ascii_case("index.md"))
         {
             if let Ok(text) = std::fs::read_to_string(index_md) {
                 self.header_markdown = Some(text);

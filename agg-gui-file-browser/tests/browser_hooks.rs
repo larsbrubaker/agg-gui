@@ -116,6 +116,31 @@ impl<W: Widget> Widget for Named<W> {
     fn on_event(&mut self, event: &Event) -> EventResult {
         self.1.on_event(event)
     }
+    fn properties(&self) -> Vec<(&'static str, String)> {
+        self.1.properties()
+    }
+}
+
+/// A look whose header says how many times the browser had changed folders.
+struct FolderLook(DefaultLook);
+
+impl BrowserLook for FolderLook {
+    fn style(&self) -> BrowserStyle {
+        self.0.style()
+    }
+    fn names(&self) -> &BrowserNames {
+        self.0.names()
+    }
+    fn folder_header(
+        &self,
+        state: &Rc<RefCell<BrowserState>>,
+        text: &str,
+        font: &Arc<Font>,
+    ) -> Option<Box<dyn Widget>> {
+        let text = format!("{text} {}", state.borrow().navigation());
+        let label = Label::new(text, Arc::clone(font));
+        Some(Box::new(Named("Folder Header", label)))
+    }
 }
 
 /// Pictures counting their turns before each layout.
@@ -281,6 +306,24 @@ fn the_looks_banner_and_markdown_stand_over_the_list_and_its_view_names_are_repo
         [true, true],
         "asked again for the new folder"
     );
+}
+
+/// The header is made for the folder showing, which the look can read as it makes it.
+#[test]
+fn the_looks_folder_header_is_given_the_browser() {
+    let look = Rc::new(FolderLook(DefaultLook::default()));
+    let state = state_with(BrowserConfig::builder().look(look).build());
+    let mut app = App::new(Box::new(FileBrowser::new(&state, font())));
+    frame(&mut app);
+    let says = |app: &App| {
+        let (header, _) = find(app.root(), "Folder Header", Point::default()).expect("the header");
+        header.properties()
+    };
+    let first = says(&app);
+    open(&state, "Projects");
+    state.borrow_mut().go_to(0);
+    frame(&mut app);
+    assert_ne!(says(&app), first, "made again, for the folder gone back to");
 }
 
 #[test]

@@ -10,6 +10,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A `DiskFolder` shows a file as its header only when its whole name is `index.md`, in any case. A
+  file whose name merely ended so (`x-index.md`) counted too, and `Index.md` did not.
 - Two items with one name trashed at the same moment into a trash directory set with
   `set_trash_directory` could both pick the same free name, and the second move replaced the
   first item (a folder failed instead); two restores to one path at once could likewise overwrite

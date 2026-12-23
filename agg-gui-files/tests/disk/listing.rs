@@ -122,6 +122,21 @@ fn a_removed_index_takes_its_header_with_it() {
 }
 
 #[test]
+fn only_a_file_named_index_md_is_the_header() {
+    for (name, header) in [
+        ("x-index.md", ""),
+        ("index.md.txt", ""),
+        ("Index.MD", "About"),
+    ] {
+        let dir = TempDir::new();
+        dir.file(name, b"About");
+        let mut folder = DiskFolder::new(dir.path(), stl_only());
+        folder.load();
+        assert_eq!(folder.header_markdown(), header, "{name}");
+    }
+}
+
+#[test]
 fn a_missing_folder_fails_its_listing_until_it_is_back() {
     let dir = TempDir::new();
     let path = dir.path().join("Brackets");

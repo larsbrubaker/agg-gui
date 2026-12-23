@@ -3,7 +3,7 @@
 //! with a one-pixel rule along its bottom (the nav bar and the list-only form's toolbar); and
 //! [`ListColumn`], the list under the showing folder's header markdown (a folder's own words
 //! about what it holds, through agg-gui's `MarkdownView` or the look's own markdown widget,
-//! `BrowserLook::header_markdown`, left out when the folder has none, and while a remembered
+//! `BrowserLook::folder_header`, left out when the folder has none, and while a remembered
 //! folder is still being found, whose loading line stands under the trail being found rather than
 //! under the root's words) and the look's banner
 //! (`BrowserLook::list_banner`), built again only when that text changes or the list shows its
@@ -312,7 +312,7 @@ impl ListColumn {
         let look = Rc::clone(&self.state.borrow().config().look);
         if !text.is_empty() {
             let view = look
-                .header_markdown(text, &self.font)
+                .folder_header(&self.state, text, &self.font)
                 .unwrap_or_else(|| Box::new(MarkdownView::new(text, Arc::clone(&self.font))));
             self.children
                 .push(Box::new(Named::new(self.name.clone(), view)));

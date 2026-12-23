@@ -14,7 +14,8 @@
 //! [`BrowserLook::search_field`], [`BrowserLook::clear_search_button`]), so a browser's bar looks
 //! and opens its menus as the app's other bars do while the browser keeps what they show and do.
 //! Over the list a look may put a banner of its own ([`BrowserLook::list_banner`]) and draw the
-//! folder's header markdown with the app's markdown widget ([`BrowserLook::header_markdown`]);
+//! folder's header markdown with the app's markdown widget ([`BrowserLook::header_markdown`], or
+//! [`BrowserLook::folder_header`] for one that needs the browser);
 //! it names the view modes the browser reports ([`BrowserLook::view_mode_name`]) and sets the
 //! dialog page bar's padding and rule ([`BrowserLook::page_nav_bar_padding`],
 //! [`BrowserLook::page_nav_bar_rule`]).
@@ -537,6 +538,21 @@ pub trait BrowserLook {
     fn header_markdown(&self, text: &str, font: &Arc<Font>) -> Option<Box<dyn Widget>> {
         let _ = (text, font);
         None
+    }
+
+    /// The showing folder's header markdown `text` (never empty) drawn the app's way, over the
+    /// list, for a header that needs the browser: one whose pictures the user can click, say,
+    /// which keeps what was clicked while the folder shows. It is made again whenever the list
+    /// shows its content anew, so what has to last longer is the app's to keep, by the browser
+    /// and its [`BrowserState::navigation`]. The default is [`Self::header_markdown`].
+    fn folder_header(
+        &self,
+        state: &Rc<RefCell<BrowserState>>,
+        text: &str,
+        font: &Arc<Font>,
+    ) -> Option<Box<dyn Widget>> {
+        let _ = state;
+        self.header_markdown(text, font)
     }
 
     /// The name the browser reports for `mode` (its `view_mode` property). The default is the

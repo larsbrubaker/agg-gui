@@ -8,6 +8,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `BrowserLook::folder_header`: the folder's header over the list, as `header_markdown` draws it,
+  for a look that needs the browser it stands in (to know which folder is showing, say). The
+  default calls `header_markdown`, so a look that has only that one is unchanged.
+
 ## [0.0.20] - 2026-12-12
 
 ### Changed
