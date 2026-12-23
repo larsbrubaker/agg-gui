@@ -1,6 +1,6 @@
 //! Offset viewport, capture and camera tests for both preview apps.
 use super::*;
-use agg_gui::{clock, Modifiers};
+use agg_gui::{clock, Color, Framebuffer, GfxCtx, Modifiers};
 use glam::{Quat, Vec3};
 use std::time::Duration;
 
@@ -198,5 +198,31 @@ fn mattercad_press_overrides_last_for_one_scene_drag() {
         assert!(view.navigation.capture.is_none());
         assert_eq!(view.navigation.active_mode(), PartSelect);
         assert_eq!(view.navigation.mode, PartSelect);
+    }
+}
+
+/// Moving the ring by whole pixels moves its picture and changes nothing in
+/// it. An arc and its round cap meet in points the last bit of a cosine can
+/// set apart; stroked as they are, some places get a dark nick at the joint
+/// and others none.
+#[test]
+fn the_ring_bands_look_the_same_wherever_the_viewport_puts_them() {
+    const SIDE: usize = 200;
+    let bands_at = |dx: usize, dy: usize| {
+        let mut fb = Framebuffer::new(SIDE as u32 + 60, SIDE as u32 + 60);
+        let mut ctx = GfxCtx::new(&mut fb);
+        ctx.clear(Color::white());
+        icons::bands(&mut ctx, Point::new(100. + dx as f64, 100. + dy as f64));
+        let row = fb.width() as usize * 4;
+        (dy..dy + SIDE)
+            .flat_map(|y| fb.pixels()[y * row + dx * 4..][..SIDE * 4].to_vec())
+            .collect::<Vec<u8>>()
+    };
+    let here = bands_at(0, 0);
+    assert!(here.iter().any(|&v| v < 200), "the bands are drawn");
+    for (dx, dy) in [(1, 0), (0, 1), (7, 3), (13, 20), (31, 11), (60, 60)] {
+        let there = bands_at(dx, dy);
+        let apart = here.iter().zip(&there).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(apart <= Some(2), "moved by ({dx},{dy}): {apart:?}");
     }
 }

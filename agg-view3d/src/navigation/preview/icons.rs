@@ -19,7 +19,17 @@ pub(super) fn bands(ctx: &mut dyn DrawCtx, c: Point) {
     ctx.set_stroke_color(Color::from_rgba8(51, 51, 51, 120));
     ctx.set_line_width(1.);
     for group in HUD_GROUP_ARCS {
-        let outline = ring_group_band_outline(view, group);
+        let mut outline = ring_group_band_outline(view, group);
+        // An arc and its round cap meet in two points that should be one but can
+        // lie a cosine's last bit apart, which bit depending on the place and on
+        // the platform's math library. The stroker joins such a pair as a segment
+        // of its own, a dark nick at the joint. Rounding to a grid far finer than
+        // a pixel makes the two one point, except a pair that straddles a rounding
+        // boundary; their gap is about a billionth of a grid step, so that is rare.
+        for point in &mut outline {
+            point.x = (point.x * 65536.).round() / 65536.;
+            point.y = (point.y * 65536.).round() / 65536.;
+        }
         ctx.begin_path();
         ctx.move_to(outline[0].x, outline[0].y);
         for p in &outline[1..] {
