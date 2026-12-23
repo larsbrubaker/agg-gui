@@ -38,6 +38,11 @@
 //! with [`crate::ui_thread::mark_current_thread_as_ui_thread_with_own_queue`]
 //! counts only its own loads).
 //!
+//! A loader that passes its loads on to another hears how each came out with
+//! [`RemoteImageDone::on_finished`], which hands it the picture too: a [`LoadedImage`] any later
+//! load is answered with ([`RemoteImageDone::deliver_loaded`]), so views built again, or several
+//! showing one picture, share one request.
+//!
 //! [`decode_image_bytes`] is the same decoder for a host that keeps pictures it decoded itself
 //! and serves them to views through an image provider.
 
@@ -70,7 +75,18 @@ pub struct RemoteImageDone {
     state: Arc<Mutex<ImageState>>,
     ui_queue: crate::ui_thread::UiQueue,
     completed: bool,
+    /// Told how the load came out ([`Self::on_finished`]).
+    listeners: Vec<FinishedListener>,
 }
+
+/// Hears how a load came out: its picture, or `None` when it failed.
+type FinishedListener = Box<dyn FnOnce(Option<LoadedImage>) + Send>;
+
+/// A picture that has loaded, an animated one with all its frames, as
+/// [`RemoteImageDone::on_finished`] hands it to a host and
+/// [`RemoteImageDone::deliver_loaded`] takes it. Cloning shares the pixels.
+#[derive(Clone)]
+pub struct LoadedImage(ImagePixels);
 
 /// Loads started and not yet completed, process-wide.
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
@@ -205,6 +221,25 @@ impl RemoteImageDone {
         self.finish(next);
     }
 
+    /// Complete with a picture an earlier load brought ([`Self::on_finished`]).
+    pub fn deliver_loaded(self, image: &LoadedImage) {
+        self.finish(ImageState::Ready {
+            image: image.0.clone(),
+            seen: false,
+        });
+    }
+
+    /// Has `finished` told how this load comes out, once: the picture, or `None`
+    /// when it fails, or is dropped uncompleted. It is called on the thread that
+    /// completes the load, before the load counts as completed.
+    pub fn on_finished(
+        mut self,
+        finished: impl FnOnce(Option<LoadedImage>) + Send + 'static,
+    ) -> Self {
+        self.listeners.push(Box::new(finished));
+        self
+    }
+
     /// Complete as failed: the view shows the image's placeholder.
     pub fn fail(self) {
         self.finish(ImageState::Failed);
@@ -219,8 +254,15 @@ impl RemoteImageDone {
             return;
         }
         self.completed = true;
+        let loaded = match &next {
+            ImageState::Ready { image, .. } => Some(LoadedImage(image.clone())),
+            _ => None,
+        };
         if let Ok(mut state) = self.state.lock() {
             *state = next;
+        }
+        for finished in self.listeners.drain(..) {
+            finished(loaded.clone());
         }
         // Bump the async-state epoch so retained backbuffers
         // (Window FBOs, in-process bitmap caches) re-rasterise on
@@ -441,6 +483,7 @@ pub(crate) fn load_remote_image(
         state,
         ui_queue,
         completed: false,
+        listeners: Vec::new(),
     };
     loader.load(&url, done);
     true

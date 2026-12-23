@@ -165,8 +165,8 @@ pub use image_loader::{
     clear_remote_image_loader_on_this_thread, decode_image_bytes, default_remote_image_loader,
     remote_image_loader_on_this_thread, remote_images_in_flight,
     remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
-    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, RemoteImageDone,
-    RemoteImageLoader,
+    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, LoadedImage,
+    RemoteImageDone, RemoteImageLoader,
 };
 pub use introspect::{MarkdownBlockKind, MarkdownTableCell, MarkdownTextBlock, MarkdownWord};
 pub use styled_html::{css_color, style_html_fragment, to_styled_html, HtmlStyleTheme};

@@ -11,7 +11,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::image_loader::{remote_images_in_flight, RemoteImageDone, RemoteImageLoader};
+use super::image_loader::{
+    remote_images_in_flight, LoadedImage, RemoteImageDone, RemoteImageLoader,
+};
 use super::{ImageState, MarkdownView};
 use crate::event::{Event, EventResult};
 use crate::geometry::{Rect, Size};
@@ -355,4 +357,72 @@ fn rust_only_file_url_without_a_loader_stays_failed() {
         ImageState::Failed
     ));
     assert_eq!(view_of(&host).remote_images_in_flight(), 0);
+}
+
+/// A loader in front of another hears how each load came out, and answers later loads with the
+/// picture the first one brought.
+#[test]
+fn rust_only_a_load_tells_how_it_came_out_and_hands_over_its_picture() {
+    let loader = Arc::new(FakeLoader::default());
+    let view = || {
+        MarkdownView::new(format!("![remote]({RED_URL})"), font())
+            .with_remote_image_loader(loader.clone())
+    };
+    let heard: Arc<Mutex<Vec<Option<LoadedImage>>>> = Arc::default();
+    let listen = |done: RemoteImageDone| {
+        let heard = Arc::clone(&heard);
+        done.on_finished(move |image| heard.lock().expect("heard").push(image))
+    };
+
+    let mut failing = host_with(view());
+    paint(&mut failing);
+    listen(loader.take(0)).fail();
+    let mut dropped = host_with(view());
+    paint(&mut dropped);
+    drop(listen(loader.take(0)));
+    assert_eq!(heard.lock().expect("heard").len(), 2);
+    assert!(heard.lock().expect("heard").iter().all(Option::is_none));
+
+    let mut loading = host_with(view());
+    paint(&mut loading);
+    let done = listen(loader.take(0));
+    assert_eq!(heard.lock().expect("heard").len(), 2, "not finished yet");
+    done.deliver_bytes(&red_png());
+    let picture = heard.lock().expect("heard").pop().flatten();
+    let picture = picture.expect("the picture");
+    assert!(has_pure_red(&paint(&mut loading)), "the view has it too");
+
+    let mut later = host_with(view());
+    assert!(!has_pure_red(&paint(&mut later)));
+    loader.take(0).deliver_loaded(&picture);
+    assert!(has_pure_red(&paint(&mut later)));
+
+    // The whole picture is handed over: its pixel density, and an animated one's frames.
+    let _clock = crate::clock::scoped_virtual(None);
+    let hand_over = |deliver: &dyn Fn(RemoteImageDone)| {
+        paint(&mut host_with(view()));
+        deliver(listen(loader.take(0)));
+        let picture = heard.lock().expect("heard").pop().flatten();
+        let mut later = host_with(view());
+        paint(&mut later);
+        loader
+            .take(0)
+            .deliver_loaded(&picture.expect("the picture"));
+        paint(&mut later);
+        later
+    };
+    let dense = hand_over(&|done| {
+        done.deliver_rgba_at_density([255u8, 0, 0, 255].repeat(16 * 16), 16, 16, 2);
+    });
+    assert_eq!(view_of(&dense).image_widths(), [8.0]);
+    let gif = crate::image_sequence::tests::gif_bytes(
+        8,
+        8,
+        &[([255, 0, 0, 255], 10), ([0, 0, 255, 255], 20)],
+    );
+    let mut animated = hand_over(&|done| done.deliver_bytes(&gif));
+    assert_eq!(view_of(&animated).image_frame_index(RED_URL), Some(0));
+    crate::clock::advance(Duration::from_millis(100));
+    paint(&mut animated);
+    assert_eq!(view_of(&animated).image_frame_index(RED_URL), Some(1));
 }

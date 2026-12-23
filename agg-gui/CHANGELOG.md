@@ -28,6 +28,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   given, and a picture arriving there makes room for itself. `set_link_placeholder_icon` gives the
   rich editor the icon a view already shows until a picture loads.
 
+- A picture loader that passes its loads on to another can hear how each came out.
+  `RemoteImageDone::on_finished` tells it the picture, a `LoadedImage`, or that the load failed, and
+  `RemoteImageDone::deliver_loaded` answers a later load with that picture, so several views, or one
+  built again, share one request.
+
 - `TableBuilder::row_bands` paints alternating rounded rows and can
   extend that pattern through unused space without adding interactive rows.
 

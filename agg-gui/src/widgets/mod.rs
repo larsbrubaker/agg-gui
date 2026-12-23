@@ -132,8 +132,9 @@ pub use markdown::{
     clear_remote_image_loader_on_this_thread, decode_image_bytes, default_remote_image_loader,
     heading_slug, remote_image_loader_on_this_thread, remote_images_in_flight,
     remote_images_in_flight_on_this_thread, set_default_remote_image_loader,
-    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, MarkdownBlockKind,
-    MarkdownHeading, MarkdownTableCell, MarkdownView, RemoteImageDone, RemoteImageLoader,
+    set_remote_image_loader_on_this_thread, DecodedImage, HttpRemoteImageLoader, LoadedImage,
+    MarkdownBlockKind, MarkdownHeading, MarkdownTableCell, MarkdownView, RemoteImageDone,
+    RemoteImageLoader,
 };
 pub use menu::{
     MenuBar, MenuBarStrip, MenuEntry, MenuItem, MenuResponse, MenuSelection, MenuShortcut,
