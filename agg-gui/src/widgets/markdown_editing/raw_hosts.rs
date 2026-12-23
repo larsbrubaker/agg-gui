@@ -13,7 +13,9 @@
 //! widget (`edit_widget`) both reach; the widget places the live ones as its
 //! children ([`RawHostWidget`]) and closes the rest.  A [`RichRawHost`] is a
 //! handle to one host: where it is, whether it has been closed (C#'s
-//! `HasBeenClosed`) and the link under a point.
+//! `HasBeenClosed`) and the link or image under a point.  A host loads its
+//! images through the editor's own loader, and an image that arrives has its
+//! block laid out again to make room (`editor_images`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,15 +24,19 @@ use std::sync::Arc;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult};
 use crate::geometry::{Point, Rect, Size};
+use crate::icon_image::IconImage;
 use crate::text::Font;
 use crate::widget::Widget;
-use crate::widgets::markdown::{MarkdownColors, MarkdownView};
+use crate::widgets::markdown::{MarkdownColors, MarkdownView, RemoteImageLoader};
 
 use super::block::{RichBlock, RichBlockId};
 use super::layout_style::{RichLayoutStyle, RichThemeColors};
 
 struct HostInner {
     view: MarkdownView,
+    /// How many of its images had arrived when it was last laid out: more
+    /// than that now, and the block needs room for them.
+    images_laid_out: usize,
     closed: bool,
     /// The host's box in the editor's view coordinates (C#'s position in the
     /// document view).
@@ -70,6 +76,14 @@ impl RichRawHost {
         inner.view.link_at_point(local).map(str::to_string)
     }
 
+    /// The url, as the markdown writes it, of the image drawn under `point`
+    /// (view coordinates), if any.
+    pub fn image_at(&self, point: Point) -> Option<String> {
+        let inner = self.0.borrow();
+        let local = Point::new(point.x - inner.in_view.x, point.y - inner.in_view.y);
+        inner.view.image_at_point(local)
+    }
+
     fn close(&self) {
         self.0.borrow_mut().closed = true;
     }
@@ -102,9 +116,49 @@ pub struct RichRawHosts {
     hosts: Vec<(RichBlockId, RichRawHost)>,
     /// Block index to host, as last placed: the link lookup's map.
     placed: Vec<(usize, RichRawHost)>,
+    /// What the hosts load their images through: the editor's own loader, so
+    /// a Raw block's pictures follow the rule its other pictures do. `None`
+    /// leaves them the thread's or the process default.
+    loader: Option<Arc<dyn RemoteImageLoader>>,
+    /// The icon the hosts' image placeholders show.
+    placeholder_icon: Option<IconImage>,
 }
 
 impl RichRawHosts {
+    /// Gives every host, those to come included, `loader` for its images.
+    pub(super) fn set_remote_image_loader(&mut self, loader: Option<Arc<dyn RemoteImageLoader>>) {
+        for (_, host) in &self.hosts {
+            let view = &mut host.0.borrow_mut().view;
+            view.set_remote_image_loader(loader.clone());
+        }
+        self.loader = loader;
+    }
+
+    /// The icon the image placeholders of the hosts still to be made show.
+    pub(super) fn set_placeholder_icon(&mut self, icon: Option<IconImage>) {
+        self.placeholder_icon = icon;
+    }
+
+    /// Asks again for the image `url` in every host showing it.
+    pub(super) fn reload_image(&self, url: &str) {
+        for (_, host) in &self.hosts {
+            host.0.borrow_mut().view.reload_image(url);
+        }
+    }
+
+    /// The blocks whose hosts have images that arrived since they were laid
+    /// out.
+    pub(super) fn blocks_with_arrived_images(&self) -> Vec<RichBlockId> {
+        self.hosts
+            .iter()
+            .filter(|(_, host)| {
+                let inner = host.0.borrow();
+                inner.view.images_ready() > inner.images_laid_out
+            })
+            .map(|(block, _)| *block)
+            .collect()
+    }
+
     /// The host showing `block`, created on first use, laid out to
     /// `available` wide; returns its size (C#'s `RawBlockSize`).
     pub(super) fn size(
@@ -129,8 +183,13 @@ impl RichRawHosts {
                 if let Some(colors) = colors {
                     view = view.with_colors(colors);
                 }
+                if let Some(icon) = &self.placeholder_icon {
+                    view = view.with_link_placeholder_icon(icon.clone());
+                }
+                view.set_remote_image_loader(self.loader.clone());
                 let host = RichRawHost(Rc::new(RefCell::new(HostInner {
                     view,
+                    images_laid_out: 0,
                     closed: false,
                     in_view: Rect::default(),
                 })));
@@ -139,6 +198,8 @@ impl RichRawHosts {
             }
         };
         let mut inner = host.0.borrow_mut();
+        // Counted first: one arriving during the layout is taken as not laid out.
+        inner.images_laid_out = inner.view.images_ready();
         let size = inner.view.layout(Size::new(available, f64::INFINITY));
         let height = f64::max(size.height, 1.0);
         inner.in_view.width = available;

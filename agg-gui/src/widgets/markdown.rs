@@ -121,6 +121,7 @@ mod matching;
 mod paint;
 mod parse;
 mod placeholder_icon;
+pub(crate) use placeholder_icon::gray_to_color;
 #[cfg(test)]
 mod placeholder_icon_tests;
 #[cfg(test)]
@@ -518,6 +519,14 @@ impl MarkdownView {
     /// rendered hosts through it (agg-sharp's `RichEditorMouse.RawLinkAt`).
     pub fn link_at_point(&self, pos: Point) -> Option<&str> {
         self.link_at(pos)
+    }
+
+    /// The url, as the markdown writes it, of the image drawn under `pos`
+    /// (this view's coordinates), loaded or still a placeholder, in a table
+    /// cell too. A host that loads a picture only once it is clicked finds the
+    /// clicked one here and asks for it with [`Self::reload_image`].
+    pub fn image_at_point(&self, pos: Point) -> Option<String> {
+        self.hit_image(pos).map(|(url, _, _)| url)
     }
 
     fn link_at(&self, pos: Point) -> Option<&str> {

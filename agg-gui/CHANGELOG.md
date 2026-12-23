@@ -20,6 +20,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed
   `ScrollBarStyle`'s `fade_size` and `fade_strength` set it; a strength of 0 turns it off.
+- A host can load a Markdown picture only once the user has clicked it. `MarkdownView::image_at_point`
+  and `RichMarkdownEditWidget::image_at` name the picture under a point, and `reload_image` on each
+  asks the loader again for one it refused, leaving the others, the document and its undo history
+  alone. The rich editor's loader now also serves the pictures in its rendered Raw blocks (a quote
+  inside a quote), which went to the thread's or the process default whatever loader the editor was
+  given, and a picture arriving there makes room for itself. `set_link_placeholder_icon` gives the
+  rich editor the icon a view already shows until a picture loads.
 
 - `TableBuilder::row_bands` paints alternating rounded rows and can
   extend that pattern through unused space without adding interactive rows.

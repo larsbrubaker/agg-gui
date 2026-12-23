@@ -226,7 +226,11 @@ impl RichMarkdownEditWidget {
         };
         let selection: RichSelection = self.state.selection();
         let images = std::rc::Rc::clone(&self.shared);
-        let loaded = move |atom: &super::inline::InlineAtom| images.images.borrow().loaded(atom);
+        let placeholder = self.placeholder_image();
+        let loaded = move |atom: &super::inline::InlineAtom| {
+            let image = images.images.borrow().loaded(atom);
+            image.or_else(|| placeholder.clone())
+        };
         let paint = RichViewPaint {
             document: &self.state.document,
             colors: &self.colors,

@@ -74,7 +74,7 @@ impl MarkdownView {
 /// RGBA8: every gray pixel (HSL saturation under 1%), black and white
 /// included, takes `color`'s red, green and blue; coloured pixels keep
 /// theirs; every alpha is kept, and a fully transparent pixel is cleared.
-pub(super) fn gray_to_color(rgba: &mut [u8], color: Color) {
+pub(crate) fn gray_to_color(rgba: &mut [u8], color: Color) {
     let to_byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let (red, green, blue) = (to_byte(color.r), to_byte(color.g), to_byte(color.b));
     for pixel in rgba.chunks_exact_mut(4) {

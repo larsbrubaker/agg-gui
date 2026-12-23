@@ -92,6 +92,13 @@ impl RichImageCache {
         self.remote_loader = loader;
     }
 
+    /// Forgets what came of loading `url` (as the markdown writes it), so the
+    /// next [`Self::loaded`] asks for it again; an answer still on its way to
+    /// the old load is dropped.
+    pub fn forget(&mut self, url: &str) {
+        self.loads.borrow_mut().remove(url);
+    }
+
     /// The image atom's url, read with the markdown parser so titles, angle
     /// brackets and escapes come out as the viewer reads them.
     pub fn url_of(&self, atom: &InlineAtom) -> String {

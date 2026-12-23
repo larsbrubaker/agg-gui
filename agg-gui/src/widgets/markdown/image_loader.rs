@@ -296,28 +296,7 @@ impl super::MarkdownView {
         }
 
         let load_url = self.resolve_image_url(url);
-        let state = Arc::new(Mutex::new(
-            if let Some(image) = self.provided_sequence(&load_url) {
-                ImageState::Ready { image, seen: false }
-            } else if let Some((data, width, height)) =
-                self.image_provider.as_ref().and_then(|p| p(&load_url))
-            {
-                ImageState::Ready {
-                    image: ImagePixels {
-                        data: Arc::new(data),
-                        width,
-                        height,
-                        sequence: None,
-                        density: 1,
-                    },
-                    seen: false,
-                }
-            } else if is_fetchable_url(&load_url) || self.file_url_has_loader(&load_url) {
-                ImageState::RemotePending
-            } else {
-                ImageState::Failed
-            },
-        ));
+        let state = Arc::new(Mutex::new(self.first_image_state(&load_url)));
 
         let idx = self.image_cache.len();
         self.image_cache.push(ImageEntry {
@@ -327,6 +306,61 @@ impl super::MarkdownView {
             animation: Default::default(),
         });
         idx
+    }
+
+    /// The state an image starts in: its pixels when a provider has them,
+    /// else waiting for its first paint to ask the loader.
+    fn first_image_state(&self, load_url: &str) -> ImageState {
+        if let Some(image) = self.provided_sequence(load_url) {
+            ImageState::Ready { image, seen: false }
+        } else if let Some((data, width, height)) =
+            self.image_provider.as_ref().and_then(|p| p(load_url))
+        {
+            ImageState::Ready {
+                image: ImagePixels {
+                    data: Arc::new(data),
+                    width,
+                    height,
+                    sequence: None,
+                    density: 1,
+                },
+                seen: false,
+            }
+        } else if is_fetchable_url(load_url) || self.file_url_has_loader(load_url) {
+            ImageState::RemotePending
+        } else {
+            ImageState::Failed
+        }
+    }
+
+    /// Forget what came of loading the image the markdown writes as `url` and
+    /// ask for it again when it is next painted; the other images keep theirs.
+    /// A failed load is otherwise final, so a host whose loader refused a
+    /// picture (one the user had not clicked yet) calls this once it would
+    /// answer. An answer still on its way to the old load is dropped. Does
+    /// nothing for a url the view does not show.
+    pub fn reload_image(&mut self, url: &str) {
+        let Some(idx) = self.image_cache.iter().position(|e| e.url == url) else {
+            return;
+        };
+        let state = self.first_image_state(&self.image_cache[idx].load_url);
+        let entry = &mut self.image_cache[idx];
+        entry.state = Arc::new(Mutex::new(state));
+        entry.animation = Default::default();
+        crate::animation::request_layout();
+    }
+
+    /// How many of this view's images have their pixels.
+    pub(crate) fn images_ready(&self) -> usize {
+        self.image_cache
+            .iter()
+            .filter(|entry| {
+                entry
+                    .state
+                    .lock()
+                    .is_ok_and(|state| matches!(*state, ImageState::Ready { .. }))
+            })
+            .count()
     }
 
     /// Resolve every image's source url through `resolver` before it loads

@@ -92,7 +92,8 @@
 //!   widget over the state (`RichMarkdownEditWidget.cs`); `edit_widget_events`
 //!   its events, scroll bar, auto-scroll and painting, [`raw_hosts`] the Raw
 //!   blocks' rendered hosts and [`image_cache`] its images
-//!   (`RichImageCache.cs`); `editor_suggestions` its Rust-only caret
+//!   (`RichImageCache.cs`); `editor_images` which image is under a point and
+//!   loading one again; `editor_suggestions` its Rust-only caret
 //!   suggestion list ([`crate::widgets::TextSuggestionController`]).
 //! * [`format_toolbar`] — [`MarkdownFormatToolbar`], the formatting strip
 //!   acting through [`RichEditCommands`] (`MarkdownFormatToolbar.cs`), with
@@ -129,6 +130,7 @@ pub mod edit_operations;
 pub mod edit_widget;
 mod edit_widget_events;
 mod editor_clipboard;
+mod editor_images;
 mod editor_keyboard;
 mod editor_line_clipboard;
 pub mod editor_mouse;

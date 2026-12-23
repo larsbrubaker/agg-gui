@@ -56,6 +56,8 @@ pub(super) struct Shared {
     pub(super) images: RefCell<RichImageCache>,
     /// The width blocks lay out to, for an image's display size.
     pub(super) layout_width: Cell<f64>,
+    /// The icon an image shows until it loads (`editor_images`).
+    pub(super) placeholder_icon: RefCell<Option<crate::icon_image::IconImage>>,
 }
 
 /// The rich Markdown editor widget; see the module header.
@@ -95,6 +97,7 @@ impl RichMarkdownEditWidget {
             hosts: RefCell::new(RichRawHosts::default()),
             images: RefCell::new(RichImageCache::new()),
             layout_width: Cell::new(0.0),
+            placeholder_icon: RefCell::new(None),
         });
         let mut state = RichEditorState::new(style_builder(Rc::clone(&shared)));
         let lookup = Rc::clone(&shared);
@@ -267,7 +270,8 @@ impl RichMarkdownEditWidget {
         self.shared.images.borrow_mut().set_provider(provider);
     }
 
-    /// Sets the loader that reads http(s) and `file://` images (the viewer's
+    /// Sets the loader that reads http(s) and `file://` images, those in the
+    /// Raw blocks' rendered hosts included (the viewer's
     /// `with_remote_image_loader`); `None` uses the thread's loader or the
     /// process default ([`crate::set_remote_image_loader_on_this_thread`],
     /// [`crate::set_default_remote_image_loader`]), and with neither (or a
@@ -276,6 +280,10 @@ impl RichMarkdownEditWidget {
         &mut self,
         loader: Option<std::sync::Arc<dyn crate::RemoteImageLoader>>,
     ) {
+        self.shared
+            .hosts
+            .borrow_mut()
+            .set_remote_image_loader(loader.clone());
         self.shared
             .images
             .borrow_mut()
@@ -463,19 +471,21 @@ impl RichMarkdownEditWidget {
     }
 
     /// Re-lays out the blocks showing images that have arrived (C#'s
-    /// `ImageLoaded`).
+    /// `ImageLoaded`), the Raw blocks whose hosts show one included.
     pub(super) fn relayout_arrived_images(&mut self) -> Result<(), RichEditError> {
         let arrived = self.shared.images.borrow().take_arrived();
-        if arrived.is_empty() {
+        let mut showing = self.shared.hosts.borrow().blocks_with_arrived_images();
+        if arrived.is_empty() && showing.is_empty() {
             return Ok(());
         }
         let images = Rc::clone(&self.shared);
-        let showing = self
-            .state
-            .view
-            .blocks_showing(self.state.document(), &|atom| {
-                arrived.contains(&images.images.borrow().url_of(atom))
-            });
+        showing.extend(
+            self.state
+                .view
+                .blocks_showing(self.state.document(), &|atom| {
+                    arrived.contains(&images.images.borrow().url_of(atom))
+                }),
+        );
         let indices: Vec<usize> = self
             .state
             .document()
