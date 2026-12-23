@@ -3,7 +3,8 @@
 //! with its reason (without polling it, when the loss is already known, and
 //! even when the poll that found it succeeded), and a panic wgpu raises
 //! inside the poll becomes a loss rather than escaping.
-//! No GPU is needed: the poll is a stand-in.
+//! No GPU is needed: the poll is a stand-in, except in the test of the
+//! public wait, which is on a real device and skipped without one.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -143,4 +144,40 @@ fn a_refused_wait_is_reported_as_a_failure() {
         Duration::from_millis(10),
     );
     assert!(matches!(result, Err(GpuWaitError::Failed(_))), "{result:?}");
+}
+
+/// What a caller outside the crate has: when the wait returns, the work
+/// submitted before it is done.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_public_wait_returns_once_the_submitted_work_is_done() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let gpu = match crate::HeadlessGpu::create() {
+        Ok(gpu) => gpu,
+        Err(e) => {
+            eprintln!("SKIP: no GPU adapter ({e})");
+            return;
+        }
+    };
+    let bytes = vec![7u8; 16 << 20];
+    let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu_wait_test"),
+        size: bytes.len() as u64,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    gpu.queue().write_buffer(&buffer, 0, &bytes);
+    gpu.queue()
+        .submit(std::iter::empty::<wgpu::CommandBuffer>());
+    let done = Arc::new(AtomicBool::new(false));
+    let set = Arc::clone(&done);
+    gpu.queue()
+        .on_submitted_work_done(move || set.store(true, Ordering::Release));
+    assert_eq!(
+        crate::wait_for_gpu(gpu.device(), Duration::from_secs(10)),
+        Ok(())
+    );
+    assert!(done.load(Ordering::Acquire), "the wait came back too soon");
 }
