@@ -16,6 +16,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
+  `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
+  rows show. The selected and highlighted rows stay at full strength. The installed
+  `ScrollBarStyle`'s `fade_size` and `fade_strength` set it; a strength of 0 turns it off.
+
 - `TableBuilder::row_bands` paints alternating rounded rows and can
   extend that pattern through unused space without adding interactive rows.
 

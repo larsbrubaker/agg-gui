@@ -669,9 +669,11 @@ impl ScrollView {
     /// When `opaque_at_bottom` is `true` the gradient runs opaque→transparent
     /// bottom-to-top (bottom edge fade); when `false` it runs
     /// transparent→opaque bottom-to-top (top edge fade).
+    ///
+    /// `ComboBox`'s open list fades with it too (`combo_box/popup_paint.rs`).
     // Each argument is a distinct drawing/geometry input; a struct would only rename them.
     #[allow(clippy::too_many_arguments)]
-    fn fill_v_gradient(
+    pub(in crate::widgets) fn fill_v_gradient(
         ctx: &mut dyn DrawCtx,
         c: Color,
         max_alpha: f32,

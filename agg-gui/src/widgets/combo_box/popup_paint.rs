@@ -13,7 +13,9 @@
 //! hangs from (`combo_box/popup_frame.rs`): the list spans `y..y + popup_h`
 //! opening up and `y - popup_h..y` opening down. A list centred on its
 //! selection as it opened is scrolled a part row past `first_item`
-//! (`scroll_frac`); the part rows at its ends are clipped to the panel.
+//! (`scroll_frac`); the part rows at its ends are clipped to the panel. A list
+//! with more rows past an end fades there as a `ScrollView` does
+//! (`EdgeFades`), with its highlighted rows painted over the fade.
 //!
 //! Coordinates in the request are root LOGICAL space (unlifted layout
 //! space) — the drain pass runs while App's effective-scale CTM and the
@@ -32,6 +34,9 @@ use crate::geometry::Size;
 use crate::widget::{paint_subtree, Widget};
 use crate::widgets::menu::current_menu_style;
 use crate::widgets::scrollbar::paint_prepared_scrollbar;
+use crate::widgets::{
+    current_scroll_style, current_scroll_visibility, Label, ScrollBarVisibility, ScrollView,
+};
 
 use super::item_enabled::request_row_disabled;
 use super::lazy_fonts::apply_row_font;
@@ -112,67 +117,22 @@ fn paint_combo_popup(ctx: &mut dyn DrawCtx, request: ComboPopupRequest) {
         ctx.save();
         ctx.clip_rect(request.x, popup_y, request.width, request.popup_h);
     }
-    for row in 0..request.visible_count + usize::from(part_row) {
-        let idx = request.first_item + row;
-        if idx >= labels.len() {
-            break;
+    let last =
+        (request.first_item + request.visible_count + usize::from(part_row)).min(labels.len());
+    let rows = request.first_item..last;
+    let fades = EdgeFades::of(&request);
+    // Stepping with the arrow keys keeps the highlighted row at the list's
+    // edge, so a faded list paints its highlighted rows over the fade: the row
+    // a click or Enter picks always reads at full strength.
+    let over_fades = |idx: usize| fades.is_some() && row_highlighted(&request, idx);
+    for idx in rows.clone().filter(|&idx| !over_fades(idx)) {
+        paint_row(ctx, &request, &mut labels[idx], idx, popup_y, text_w);
+    }
+    if let Some(fades) = &fades {
+        fades.paint(ctx, &request, popup_y, radius, text_w);
+        for idx in rows.filter(|&idx| over_fades(idx)) {
+            paint_row(ctx, &request, &mut labels[idx], idx, popup_y, text_w);
         }
-        let item_y = row_y(&request, popup_y, row);
-        let disabled = request_row_disabled(&request.disabled_items, idx);
-        let is_selected = !disabled && request.selected == Some(idx);
-        let is_hovered = !disabled && request.hovered_item == Some(idx);
-        if is_selected || is_hovered {
-            let bg = if is_selected {
-                v.accent
-            } else {
-                st.item_hover_fill.unwrap_or(v.widget_bg_hovered)
-            };
-            ctx.set_fill_color(bg);
-            ctx.begin_path();
-            ctx.rounded_rect(
-                request.x + 2.0,
-                item_y + 1.0,
-                text_w - 4.0,
-                ITEM_H - 2.0,
-                ROW_RADIUS,
-            );
-            ctx.fill();
-        }
-
-        let label = &mut labels[idx];
-        // The first paint of a row (and its first after a refresh) is what
-        // asks for its own font, so rows never scrolled into view never cost
-        // one (`combo_box/lazy_fonts.rs`).
-        if let Some(change) = request.lazy_fonts.as_ref().and_then(|l| l.resolve(idx)) {
-            apply_row_font(
-                label,
-                change,
-                &request.font,
-                request.font_size,
-                request.label_w,
-            );
-        }
-        let item_text = st.item_text.unwrap_or(v.text_color);
-        label.set_color(if disabled {
-            item_text.with_alpha(request.disabled_label_alpha as f32 / 255.0)
-        } else if is_selected {
-            Color::white()
-        } else if is_hovered {
-            st.item_hover_text.unwrap_or(item_text)
-        } else {
-            item_text
-        });
-        // Translate the ctx so the Label paints at its desired global
-        // popup position.  Label's own paint routes through its
-        // backbuffer cache via `paint_subtree`, so glyph rasterisation
-        // is shared across frames and per-item-font preview combos
-        // stay snappy.
-        let lh = label.bounds().height;
-        let ly = item_y + (ITEM_H - lh) * 0.5;
-        ctx.save();
-        ctx.translate(request.x + PAD_X, ly);
-        paint_subtree(label, ctx);
-        ctx.restore();
     }
     if part_row {
         ctx.restore();
@@ -190,6 +150,149 @@ fn paint_combo_popup(ctx: &mut dyn DrawCtx, request: ComboPopupRequest) {
     ctx.stroke();
 
     paint_item_hover_tooltip(ctx, &request, popup_y);
+}
+
+/// Whether row `idx` is painted as the selected or the hovered one; the arrow
+/// keys' highlight is the hovered row (`combo_box/keyboard.rs`).
+fn row_highlighted(request: &ComboPopupRequest, idx: usize) -> bool {
+    !request_row_disabled(&request.disabled_items, idx)
+        && (request.selected == Some(idx) || request.hovered_item == Some(idx))
+}
+
+/// Paint option `idx`: its highlight, if it has one, and its `label`.
+fn paint_row(
+    ctx: &mut dyn DrawCtx,
+    request: &ComboPopupRequest,
+    label: &mut Label,
+    idx: usize,
+    popup_y: f64,
+    text_w: f64,
+) {
+    let v = ctx.visuals();
+    let st = request.state_style;
+    let item_y = row_y(request, popup_y, idx - request.first_item);
+    let disabled = request_row_disabled(&request.disabled_items, idx);
+    let is_selected = !disabled && request.selected == Some(idx);
+    let is_hovered = !disabled && request.hovered_item == Some(idx);
+    if is_selected || is_hovered {
+        let bg = if is_selected {
+            v.accent
+        } else {
+            st.item_hover_fill.unwrap_or(v.widget_bg_hovered)
+        };
+        ctx.set_fill_color(bg);
+        ctx.begin_path();
+        ctx.rounded_rect(
+            request.x + 2.0,
+            item_y + 1.0,
+            text_w - 4.0,
+            ITEM_H - 2.0,
+            ROW_RADIUS,
+        );
+        ctx.fill();
+    }
+
+    // The first paint of a row (and its first after a refresh) is what
+    // asks for its own font, so rows never scrolled into view never cost
+    // one (`combo_box/lazy_fonts.rs`).
+    if let Some(change) = request.lazy_fonts.as_ref().and_then(|l| l.resolve(idx)) {
+        apply_row_font(
+            label,
+            change,
+            &request.font,
+            request.font_size,
+            request.label_w,
+        );
+    }
+    let item_text = st.item_text.unwrap_or(v.text_color);
+    label.set_color(if disabled {
+        item_text.with_alpha(request.disabled_label_alpha as f32 / 255.0)
+    } else if is_selected {
+        Color::white()
+    } else if is_hovered {
+        st.item_hover_text.unwrap_or(item_text)
+    } else {
+        item_text
+    });
+    // Translate the ctx so the Label paints at its desired global
+    // popup position.  Label's own paint routes through its
+    // backbuffer cache via `paint_subtree`, so glyph rasterisation
+    // is shared across frames and per-item-font preview combos
+    // stay snappy.
+    let lh = label.bounds().height;
+    let ly = item_y + (ITEM_H - lh) * 0.5;
+    ctx.save();
+    ctx.translate(request.x + PAD_X, ly);
+    paint_subtree(label, ctx);
+    ctx.restore();
+}
+
+/// The fewest rows in view that still fade: with fewer, a fade would cover
+/// most of what shows.
+const MIN_FADED_ROWS: usize = 3;
+
+/// The fades that dissolve the rows into the panel at each end with more rows
+/// past it, in the installed scroll style's `fade_size` and `fade_strength`,
+/// as `ScrollView` does.
+struct EdgeFades {
+    above: bool,
+    below: bool,
+    size: f64,
+    strength: f32,
+}
+
+impl EdgeFades {
+    /// The fades `request`'s list shows, or `None`. Only while scroll bars are
+    /// always visible: the fade stops at the gutter the bar stands in.
+    fn of(request: &ComboPopupRequest) -> Option<Self> {
+        let style = current_scroll_style();
+        let fades = Self {
+            // A list at its end is always on the row grid (`centre_index`
+            // clamps to it), so a last row in view only in part still counts
+            // as more below.
+            above: request.first_item > 0 || request.scroll_frac > 0.0,
+            below: request.first_item + request.visible_count < request.item_count,
+            // Two fades longer than half the list meet in its middle.
+            size: style.fade_size.min(request.popup_h * 0.5),
+            strength: style.fade_strength.clamp(0.0, 1.0) as f32,
+        };
+        let shows = current_scroll_visibility() == ScrollBarVisibility::AlwaysVisible
+            && request.visible_count >= MIN_FADED_ROWS
+            && (fades.above || fades.below)
+            && fades.size > 0.5
+            && fades.strength > 0.001;
+        shows.then_some(fades)
+    }
+
+    /// Paint them across the list's first `text_w`, up to the scroll bar.
+    fn paint(
+        &self,
+        ctx: &mut dyn DrawCtx,
+        request: &ComboPopupRequest,
+        popup_y: f64,
+        radius: f64,
+        text_w: f64,
+    ) {
+        let (x, size, strength) = (request.x, self.size, self.strength);
+        // The colour the panel shows: its fill over the opaque backing.
+        let v = ctx.visuals();
+        let fill = request.state_style.popup_fill.unwrap_or(v.widget_bg);
+        let shown = v.window_fill.lerp(fill, fill.a).with_alpha(1.0);
+
+        ctx.save();
+        // The fade's strips are square; the panel's corners are not.
+        ctx.begin_path();
+        ctx.rounded_rect(x, popup_y, request.width, request.popup_h, radius);
+        ctx.clip_path();
+        if self.above {
+            let y = popup_y + request.popup_h - size;
+            ScrollView::fill_v_gradient(ctx, shown, strength, x, y, text_w, size, false);
+        }
+        if self.below {
+            ScrollView::fill_v_gradient(ctx, shown, strength, x, popup_y, text_w, size, true);
+        }
+        ctx.restore();
+    }
 }
 
 /// Bottom of the `row`th row from the top of the list's rows in view.

@@ -425,6 +425,7 @@ fn test_flex_row_distributes_space() {
 }
 
 mod combo_popup;
+mod combo_scroll_fades;
 
 /// Splitter updates its ratio when dragged across the divider.
 #[test]
