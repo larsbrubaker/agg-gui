@@ -2,7 +2,7 @@
 //! a live document and its undo transaction boundaries. A scene-backed
 //! host can leave undo/redo unhandled so they reach the scene history.
 use super::*;
-use crate::{EventResult, Modifiers, Rect, Size, Widget};
+use crate::{EventResult, Modifiers, Rect, Size, Widget, WidgetBase};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EditorCommand {
@@ -33,11 +33,17 @@ pub trait EditorHost: Widget {
 
 pub struct SvgEditor<H = widget::Standalone> {
     pub(super) host: H,
+    /// Used when the host has none, so an app that builds its tree again
+    /// can tell this editor from a widget given its old address.
+    base: WidgetBase,
 }
 
 impl<H: EditorHost> SvgEditor<H> {
     pub fn with_host(host: H) -> Self {
-        Self { host }
+        Self {
+            host,
+            base: WidgetBase::new(),
+        }
     }
 }
 
@@ -53,6 +59,17 @@ impl<H: EditorHost> Widget for SvgEditor<H> {
     }
     fn set_bounds(&mut self, b: Rect) {
         self.host.set_bounds(b)
+    }
+    /// The host's own when it has one, so the two never differ.
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        self.host.widget_base().or(Some(&self.base))
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        if self.host.widget_base().is_some() {
+            self.host.widget_base_mut()
+        } else {
+            Some(&mut self.base)
+        }
     }
     fn is_focusable(&self) -> bool {
         true
@@ -132,3 +149,6 @@ impl<H: EditorHost> SvgEditor<H> {
         EventResult::Consumed
     }
 }
+
+#[cfg(test)]
+mod focus_tests;

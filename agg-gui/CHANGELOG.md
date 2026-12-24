@@ -178,6 +178,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - Path editor: dragging or deleting a fill takes the holes in it along, as one undo step, and a
   picked fill shows the curve handles of its holes too, ready to drag. Only the outline moved,
   went or showed its handles before.
+- `SvgEditor` keeps the keyboard when the app builds the tree around it again. It had no
+  `WidgetBase`, so focus knew it only by its address: when the allocator gave that address to
+  another widget of the new tree, the keyboard went to that widget, or to none. It now answers
+  `widget_base` with its host's, or with one of its own when the host has none, so a tooltip set
+  on it also shows.
 
 - Empty nested clips in the software renderer no longer leave thin strokes
   outside a scroll view.
