@@ -69,7 +69,7 @@ pub use gpu::{
 pub mod gpu_budget;
 /// Bounded GPU waits (frame pacing, read-back) and device-loss reasons.
 mod gpu_wait;
-pub use gpu_wait::GPU_WAIT_BUDGET;
+pub use gpu_wait::{wait_for_gpu, GpuWaitError, GPU_WAIT_BUDGET};
 /// How a device's allocator reserves memory, for windows and headless alike.
 mod gpu_memory_hints;
 pub use gpu_memory_hints::GpuMemoryHints;

@@ -6,10 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.11.1] - 2026-12-23
 
 ### Added
 
+- `wait_for_gpu(device, budget)` waits for everything submitted so far, for a custom render pass
+  or an app that waits for its own work: at most `budget` (`GPU_WAIT_BUDGET` is what the crate's
+  own waits use), with a hung or lost GPU answered as a `GpuWaitError` where `Device::poll` can
+  block for good or panic.
 - Solid `DrawCtx::fill_disjoint_circles` batches reuse one antialiased mesh
   for all centers. Gradient fills use the compound path.
 

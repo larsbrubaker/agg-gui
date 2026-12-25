@@ -1,6 +1,7 @@
 //! Bounded waits for the GPU: every blocking `Device::poll` a caller cannot
-//! afford to sit in forever goes through [`wait_for_submission`], and a
-//! device's loss is recorded with the reason wgpu gave ([`DeviceLoss`]).
+//! afford to sit in forever goes through [`wait_for_submission`], or
+//! [`wait_for_gpu`] from outside this crate, and a device's loss is recorded
+//! with the reason wgpu gave ([`DeviceLoss`]).
 //!
 //! **Why a wait needs a bound.** `PollType::Wait { timeout: None }` returns
 //! only once the GPU reaches the submission. A GPU that hangs, or loses its
@@ -41,7 +42,10 @@
 //! it finds while polling a driver-lost device.
 //!
 //! Used by `crate::headless` (frame pacing) and `crate::screenshot_readback`
-//! (the read-back copy). Rust-only tests live in `gpu_wait_tests.rs`.
+//! (the read-back copy). A custom render pass or an app that must wait for
+//! its own work (a large texture upload it sends in pieces) calls
+//! [`wait_for_gpu`], so that it neither hangs nor panics where these do not.
+//! Rust-only tests live in `gpu_wait_tests.rs`.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,9 +58,13 @@ pub const GPU_WAIT_BUDGET: Duration = Duration::from_secs(30);
 
 /// Why a bounded GPU wait ended without the GPU finishing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum GpuWaitError {
+#[non_exhaustive]
+pub enum GpuWaitError {
     /// The GPU did not reach the submission within `budget`.
-    TimedOut { budget: Duration },
+    TimedOut {
+        /// The budget that expired.
+        budget: Duration,
+    },
     /// The device was lost; carries wgpu's reason, or the text of the panic
     /// wgpu raised when it found the loss while polling.
     DeviceLost(String),
@@ -77,6 +85,8 @@ impl std::fmt::Display for GpuWaitError {
         }
     }
 }
+
+impl std::error::Error for GpuWaitError {}
 
 /// A device's loss, as its device-lost callback reported it: whether it
 /// happened and the reason wgpu gave. Shared between the callback (called
@@ -133,6 +143,29 @@ pub(crate) fn watch_device_loss_reason(device: &wgpu::Device) -> std::sync::Arc<
         record.record(text);
     });
     loss
+}
+
+/// Wait at most `budget` for the GPU to finish everything submitted so far on
+/// `device`, which also frees the staging buffers of the writes it finished:
+/// the wait for a custom render pass or an app, in place of a
+/// `Device::poll` that can park its thread for good or panic (see the module
+/// docs). [`GPU_WAIT_BUDGET`] is the budget this crate's own waits use.
+///
+/// An error means the work may not have finished. A second wait on the same
+/// device is likely to spend its whole budget too, so a caller that waits
+/// repeatedly stops at the first error and leaves it to its frame to report
+/// the GPU.
+///
+/// Only a loss the poll itself fails for is reported. One recorded earlier,
+/// or a `Device::destroy`, which a poll takes for an empty queue, is known to
+/// the device's [`crate::DeviceLostFlag`]: a caller that goes on to read what
+/// the GPU wrote asks that too.
+///
+/// In a browser nothing blocks: WebGPU's poll answers at once that all is
+/// done, and WebGL's only looks, so it may answer
+/// [`GpuWaitError::TimedOut`] with the budget unspent.
+pub fn wait_for_gpu(device: &wgpu::Device, budget: Duration) -> Result<(), GpuWaitError> {
+    wait_for_submission(device, None, None, budget)
 }
 
 /// Wait at most `budget` for the GPU to reach `index` (every submission so
