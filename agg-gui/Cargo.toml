@@ -6,12 +6,12 @@ edition = "2021"
 rust-version = "1.88"
 authors = ["Lars Brubaker <larsbrubaker@matterhackers.com>"]
 license = "MIT"
-description = "Immediate-mode Rust GUI library with AGG rendering, Y-up layout, widgets, text, SVG, and native/WASM adapters"
+description = "Rust GUI library with sharp LCD subpixel text and precise AGG 2D drawing, for native apps and the browser"
 repository = "https://github.com/larsbrubaker/agg-gui"
 homepage = "https://larsbrubaker.github.io/agg-gui/"
 documentation = "https://docs.rs/agg-gui"
 readme = "README.md"
-keywords = ["gui", "widgets", "graphics", "agg", "immediate-mode"]
+keywords = ["gui", "widgets", "graphics", "agg", "wasm"]
 categories = ["gui", "graphics", "rendering"]
 exclude = [
     "reference-egui-main/",

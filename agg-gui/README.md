@@ -1,11 +1,11 @@
 # agg-gui
 
-`agg-gui` is an immediate-mode Rust GUI library built on
-[Anti-Grain Geometry (AGG)](https://github.com/larsbrubaker/agg-rust).
-It provides widgets, flex layout, text editing, markdown, SVG/image rendering,
-theming, hit-tested input, and optional native/WASM adapter helpers while keeping
-the rendering model simple: full redraw every frame, deterministic layout, and
-Y-up coordinates throughout.
+`agg-gui` is a Rust GUI library with sharp text and precise 2D drawing, for native
+apps and the browser. It rasterizes text with
+[Anti-Grain Geometry (AGG)](https://github.com/larsbrubaker/agg-rust), with LCD
+subpixel anti-aliasing on standard-density displays, and draws through wgpu or
+entirely in software. You build a tree of widgets once, and it stays in memory and
+handles layout, input and painting.
 
 > Part of the [rust-apps](https://github.com/larsbrubaker/rust-apps) suite — a collection of Rust graphics and geometry libraries by Lars Brubaker.
 
@@ -19,13 +19,132 @@ Y-up coordinates throughout.
 
 [![agg-gui demo: System and Scrolling windows over the animated bar-grid background](readme_hero.png)](https://larsbrubaker.github.io/agg-gui/)
 
-## Install
+## Why agg-gui
 
-```sh
-cargo add agg-gui
+- **Sharp text on ordinary monitors.** Text gets LCD subpixel anti-aliasing by default
+  up to 125% scaling, and an app can turn it on at any scale. Denser displays get
+  grayscale, where color fringing would cost more than it gains. Each glyph mask stores
+  separate red, green and blue coverage, so text blends correctly over whatever is
+  behind it.
+- **Text is cached, not redrawn from scratch.** Shaped text and glyph masks are kept
+  between frames, and widgets such as labels and text editors can keep their finished
+  pixels. The native and browser shells sleep when nothing needs a new frame.
+- **A real 2D drawing API.** Every widget paints through `DrawCtx`: paths, strokes,
+  Bézier curves, gradients, clipping, compositing layers and SVG. Your own widgets use
+  the same API.
+- **3D beside your UI.** A widget can run its own wgpu render passes in the middle of the
+  2D drawing, which is how a CAD viewport or a game view fits in.
+- **Large widgets included.** Beyond buttons and sliders there are a rich text editor, a
+  Markdown viewer and editor, a virtualized tree, tables, document tabs, a color picker
+  and an on-screen keyboard with word suggestions. A
+  [node-graph editor](https://crates.io/crates/agg-gui-node-editor) and a
+  [file browser](https://crates.io/crates/agg-gui-file-browser) are separate crates.
+- **Renders without a GPU.** The software renderer draws the same widget tree into a
+  memory buffer, which suits image tests and servers.
+- **No `unsafe`.** `agg-gui`, its wgpu renderer, both shells, `agg-rust` and `tess2-rust`
+  contain no `unsafe` code. The few operating-system calls that need it are isolated in
+  `agg-os`.
+- **MIT licensed**, including for closed-source apps.
+
+Apps built on it include [Notewell](https://larsbrubaker.github.io/Notewell/) (a code and
+Markdown notepad), [HDTreeMap](https://larsbrubaker.github.io/HDTreeMap/) (a disk-usage
+viewer), [AtomArtist](https://larsbrubaker.github.io/atomartist/) (node-based 3D design)
+and [Solitaire](https://larsbrubaker.github.io/solitaire/). All four run in the browser
+from those links.
+
+## How it compares
+
+Checked in December 2026 against the versions shown. These projects move quickly, so
+check their own docs before you decide.
+
+| | agg-gui 0.9 | [egui](https://github.com/emilk/egui) 0.38 | [Iced](https://github.com/iced-rs/iced) 0.14 | [Slint](https://github.com/slint-ui/slint) 1.19 | [GPUI](https://crates.io/crates/gpui) 0.3 |
+|---|---|---|---|---|---|
+| How you write UI | Widget tree kept in memory | Immediate mode: rebuilt each frame | Elm style: state, messages, view | `.slint` markup plus Rust | Declarative views over Rust state |
+| LCD subpixel text | Yes | No ([proposed](https://github.com/emilk/egui/pull/8751)) | No | Depends on the renderer | Yes, on Windows and Linux |
+| Built-in software renderer | Yes | No | Yes | Yes | No |
+| Runs in the browser | Yes | Yes | Yes | Yes | Yes |
+| Screen reader support, desktop | **Basic controls only** (next release) | Yes | No ([open issue](https://github.com/iced-rs/iced/issues/552)) | Yes | Yes |
+| License | MIT | MIT or Apache-2.0 | MIT | GPLv3, royalty-free or commercial | Apache-2.0 |
+
+[Tauri](https://tauri.app/) and [Dioxus](https://dioxuslabs.com/) take a different route:
+you write the interface with HTML and CSS, usually shown in a web view.
+
+**Choose agg-gui** for CAD, editors, diagrams, games and other graphics-heavy tools, or
+when text quality on standard-density monitors matters.
+
+**Choose something else** if you need:
+
+- **Complete screen reader support.** From the next release, labels, buttons, checkboxes,
+  switches, radio buttons, sliders, links, progress bars, windows and dialogs work with screen
+  readers on the desktop. Text editing, menus, combo boxes, lists, trees, tables and tabs do not
+  yet, and nothing does in the browser. egui, Slint and GPUI cover more. The
+  [`access`](https://docs.rs/agg-gui/latest/agg_gui/access/) module docs say how to name your
+  controls and describe your own widgets.
+- **Right-to-left text.** Arabic and Hebrew are shaped, but there is no bidirectional
+  layout, so mixed-direction lines and the caret in them are not handled properly.
+- **A large community.** agg-gui is young and mostly one person's work. egui and Iced have
+  far more tutorials, third-party widgets and answered questions.
+- **Native-looking controls.** agg-gui draws its own widgets on every platform.
+- **A stable API.** See [Status](#status).
+
+One more difference to know about: the origin is at the **bottom left and Y points up**, as
+in CAD and mathematics. Most GUI toolkits put it at the top left.
+
+## Quick start
+
+```toml
+[dependencies]
+agg-gui = { version = "0.9", features = ["clipboard"] }
+agg-gui-shell = "0.11"  # native window, input and wgpu rendering
 ```
 
-Optional features:
+```rust,no_run
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use agg_gui::{fonts::standard_ui_font, App, Button, FlexColumn, Label, Rebuilder};
+use agg_gui_shell::{run, NoHost, ShellConfig, ShellError};
+
+fn main() -> Result<(), ShellError> {
+    let config = ShellConfig::new("Counter").with_logical_size(320.0, 160.0);
+    run(config, |_init| {
+        let font = Arc::new(standard_ui_font());
+        let count = Rc::new(Cell::new(0u64));
+
+        // Rebuilds its child whenever the count changes.
+        let label = {
+            let (version, count, font) = (count.clone(), count.clone(), font.clone());
+            Rebuilder::new(
+                move || version.get(),
+                move || Box::new(Label::new(format!("Clicked {} times", count.get()), font.clone())),
+            )
+        };
+        let button = Button::new("Click me", font).on_click(move || count.set(count.get() + 1));
+
+        let root = FlexColumn::new()
+            .with_gap(8.0)
+            .with_padding(16.0)
+            .with_panel_bg()
+            .add(Box::new(label))
+            .add(Box::new(button));
+        Ok((App::new(Box::new(root)), NoHost))
+    })
+}
+```
+
+For the browser, [`agg-gui-web-shell`](https://crates.io/crates/agg-gui-web-shell) runs the
+same widget tree on a canvas through WebGPU or WebGL2. To use your own window or renderer,
+depend on `agg-gui` alone, pass input to `App`, and call `app.layout(size)` and
+`app.paint(&mut ctx)`.
+
+## Status
+
+agg-gui is pre-1.0 and changing quickly. Since 0.6, breaking changes ship only in
+`0.MINOR.0` releases, and the [changelog](https://github.com/larsbrubaker/agg-gui/blob/main/agg-gui/CHANGELOG.md)
+gives migration steps for them. A dependency on `"0.9"` won't pick up a breaking release by itself.
+
+## Cargo features
 
 | Feature | Enables |
 |---------|---------|
@@ -34,11 +153,6 @@ Optional features:
 | `bytemuck` | `bytemuck::Pod` and `Zeroable` on `gl_renderer::AaTexVertex`, so a renderer views a slice of them as bytes with `bytemuck::cast_slice` (agg-gui-wgpu turns it on) |
 | `image-extra-formats` | Markdown and SVG pictures in TIFF, OpenEXR, HDR, PNM, TGA, DDS, farbfeld and QOI (PNG, JPEG, GIF, WebP, BMP and ICO always decode) |
 | `svg-text` (default) | `<text>` in SVGs drawn with the fonts the parse options hold, through fontdb, harfrust and skrifa (about 1.1 MB of a wasm). `SvgParseOptions::new()` holds no fonts; the default options of `render_svg` and friends load the system's, and a browser has none, so a wasm app passes fonts in with `set_default_svg_parse_options(SvgParseOptions::new().with_fontdb(..))`. Without the feature an SVG's text is skipped and the rest still draws |
-
-```toml
-[dependencies]
-agg-gui = { version = "0.9", features = ["winit-adapter", "clipboard"] }
-```
 
 ## Widgets And Layout
 
@@ -99,8 +213,9 @@ agg-gui = { version = "0.9", features = ["winit-adapter", "clipboard"] }
   so floating content never renders under sibling chrome or off-screen.
 - **Drawing API** — `DrawCtx` covers paths, fills, strokes, rounded rects, circles,
   arcs, Bézier curves, text, transforms, clipping, compositing layers, image blitting,
-  SVG rendering, and inline GL content. Two implementations: software AGG rasterizer
-  + halo-AA GL path.
+  SVG rendering, and inline 3D content. Two implementations: the software AGG
+  rasterizer here, and the wgpu renderer in
+  [`agg-gui-wgpu`](https://crates.io/crates/agg-gui-wgpu).
 - **Platform adapters** — crate-owned event, cursor, clipboard, font, device-scale,
   screenshot, and platform types, with optional winit helpers. On WASM,
   `web_adapter::install_keyboard_listeners` gives any shell physical-keyboard typing
@@ -108,39 +223,16 @@ agg-gui = { version = "0.9", features = ["winit-adapter", "clipboard"] }
 - **Inspector** — built-in widget-tree inspector overlay highlighting hovered widgets,
   showing bounds and properties, reporting hover position.
 
-## Quick Start
-
-```rust,ignore
-use agg_gui::{App, FlexColumn, Label, Button};
-use std::sync::Arc;
-
-let font = Arc::new(agg_gui::Font::from_slice(FONT_BYTES).unwrap());
-
-let root = FlexColumn::new()
-    .with_gap(8.0)
-    .with_padding(16.0)
-    .add(Box::new(Label::new("Hello, world!", Arc::clone(&font))))
-    .add(Box::new(
-        Button::new("Click me", Arc::clone(&font))
-            .on_click(|| println!("clicked"))
-    ));
-
-let mut app = App::new(Box::new(root));
-// Feed OS events via `app.on_mouse_*` / `app.on_key_down`;
-// call `app.layout(size)` + `app.paint(&mut ctx)` each frame.
-```
-
-See the [demo shell](https://github.com/larsbrubaker/agg-gui) for a complete example
-covering 28+ demo windows, themes, persistence, and a GL 3-D cube.
-
 ## Design Principles
 
 - **Y-up coordinates everywhere** — origin at bottom-left, positive Y upward. One conversion at event ingestion; no per-widget flipping.
-- **Direct-to-surface rendering** — AGG paths rasterize straight to the target surface. No retained scene graph, no layout cache to invalidate.
-- **Full redraw every frame** — no dirty regions, no incremental update complexity.
+- **Paint whole frames, cache the expensive parts** — a frame that paints walks the whole
+  widget tree, so there are no dirty rectangles to track. Text and opted-in widgets are drawn
+  from caches, layout is skipped when nothing feeding it changed, and the shells paint nothing
+  while the app is idle.
 - **Theme via thread-local** — `set_visuals()` writes to a thread-local read by every `DrawCtx::visuals()` call. Zero plumbing required in widget constructors.
 - **Two-way state binding** — `Rc<Cell<T>>` shared between widgets keeps UI in sync without callbacks.
-- **No unsafe, no `RefCell` pervasion** — the widget tree is owned by `App`; mutable traversal uses index-based child access to satisfy the borrow checker cleanly.
+- **No unsafe** — the widget tree is owned by `App`; mutable traversal uses index-based child access to satisfy the borrow checker.
 
 ## License
 
