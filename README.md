@@ -28,6 +28,9 @@ If you find it useful, here are a few ways to help keep development going:
 
 > **[Open interactive WASM demo →](https://larsbrubaker.github.io/agg-gui/)**
 
+New to agg-gui? The [Guide](https://larsbrubaker.github.io/agg-gui/guide/) starts with a first
+window.
+
 [![agg-gui demo: System and Scrolling windows over the animated bar-grid background](agg-gui/readme_hero.png)](https://larsbrubaker.github.io/agg-gui/)
 
 ## Install
@@ -215,6 +218,7 @@ and feature set using agg-gui's own widgets:
 | `demo-wgpu` | wgpu demo widgets on top of `agg-gui-wgpu` (its `native_shell` / `web_shell` are deprecated wrappers over `agg-gui-shell` / `agg-gui-web-shell`) |
 | `demo-native` | Desktop demo shim on `agg-gui-shell` |
 | `demo-wasm` | WASM cdylib deployed to GitHub Pages |
+| `guide-site` | Builds the [guide](https://larsbrubaker.github.io/agg-gui/guide/)'s web pages from `docs/guide` and compiles its examples (`agg-gui-guide-site`, not published) |
 | `node-editor` | The `agg-gui-node-editor` crate: a reusable, model-agnostic node-graph editor widget (pan, zoom, noodles, property rows, hosted cards) over a graph the host owns through `NodeGraphModel` |
 | `demo/` | Frontend — TypeScript + Bun dev server on port 3001 |
 
@@ -267,10 +271,22 @@ cd demo && bun install
 bun run server.ts
 ```
 
+### Guide
+
+The guide's pages are the Markdown in `docs/guide`. This writes the website into `target/guide`;
+open `target/guide/index.html` to read it (**Open in Notewell** works only on the published site):
+
+```sh
+cargo run -p agg-gui-guide-site -- docs/guide target/guide
+```
+
 ### Run tests
 
 ```sh
 cargo test -p agg-gui
+
+# The guide: its rules, and every Rust example in it compiled
+cargo test -p agg-gui-guide-site
 ```
 
 ## Design Principles

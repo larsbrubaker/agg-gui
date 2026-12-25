@@ -56,9 +56,15 @@ Never commit a bug fix that isn't covered by a test.
 - Markdown is allowed only in: the root `README.md` and `CLAUDE.md`; a crate's own `README.md`,
   `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md`; `.claude/` (agent instructions and skills); a
   file a `.rs` pulls into rustdoc with `include_str!` (the `DrawCtx` method docs in
-  `agg-gui/src/draw_ctx/docs/`), while some `.rs` names it; and the root's `docs/later/`.
+  `agg-gui/src/draw_ctx/docs/`), while some `.rs` names it; and the root's `docs/later/` and
+  `docs/guide/`.
 - An idea for later, written down when Lars asks for it, lives in `docs/later/<idea>.md`: it is
   not scheduled work and needs no plan entry; delete it when it is built or dropped.
+- The guide for app authors lives in `docs/guide/<page>.md`: how-to text for someone writing an
+  app with agg-gui. Reference stays in rustdoc, and a page links to it rather than repeating it.
+  The `guide-site` crate's doctests compile every Rust example
+  (`cargo test -p agg-gui-guide-site`), and each push to `main` republishes the site at
+  https://larsbrubaker.github.io/agg-gui/guide/. What a page must be: `guide-site/src/lib.rs`.
 - The `markdown_placement` test (`agg-gui/tests/markdown_placement.rs`) refuses any other
   Markdown file.
 

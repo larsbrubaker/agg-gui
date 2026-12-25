@@ -1,0 +1,36 @@
+# agg-gui-guide-site: turns the Markdown in docs/guide into the plain HTML
+# pages served at https://larsbrubaker.github.io/agg-gui/guide/. How it works
+# and what it refuses: the crate docs in src/lib.rs.
+[package]
+name = "agg-gui-guide-site"
+version = "0.1.0"
+edition = "2021"
+# agg-rust (through the dev-dependencies) requires 1.88.
+rust-version = "1.88"
+license = "MIT"
+description = "Builds the agg-gui guide's web pages from docs/guide"
+repository = "https://github.com/larsbrubaker/agg-gui"
+publish = false
+
+[dependencies]
+# The version agg-gui's MarkdownView parses with, so a page means the same on
+# the web and in an agg-gui app. MIT.
+pulldown-cmark = { version = "0.11", default-features = false, features = ["html"] }
+
+# What the guide's Rust examples use. Dev-dependencies, so building the pages
+# compiles none of them: only `cargo test --doc` does, natively and, for the
+# browser example, for wasm32 (ci.yml's build-wasm job).
+[dev-dependencies]
+agg-gui = { path = "../agg-gui" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+agg-gui-shell = { path = "../agg-gui-shell" }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+agg-gui-web-shell = { path = "../agg-gui-web-shell" }
+wasm-bindgen = "0.2"
+
+# No unsafe code in this crate: the compiler refuses it. The workspace's
+# rule on unsafe is in agg-os (its src/lib.rs).
+[lints.rust]
+unsafe_code = "forbid"

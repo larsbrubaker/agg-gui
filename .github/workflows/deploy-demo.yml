@@ -97,6 +97,12 @@ jobs:
       - name: Bundle TypeScript
         run: cd demo && bun run build
 
+      # The guide for app authors (docs/guide), served at /agg-gui/guide/.
+      # After the bundle step, which deletes and recreates demo/dist. A broken
+      # link or page fails here, before anything is deployed.
+      - name: Build the guide
+        run: cargo run -p agg-gui-guide-site -- docs/guide demo/dist/guide
+
       - name: Upload built site as artifact
         uses: actions/upload-artifact@v7
         with:

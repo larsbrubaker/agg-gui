@@ -17,6 +17,7 @@ members = [
     "demo-wasm",
     "demo-ui",
     "demo-wgpu",
+    "guide-site",
     "node-editor",
 ]
 default-members = [
@@ -28,6 +29,8 @@ default-members = [
     # The automation test helper is a second binary candidate even when its
     # feature is off. Keep automation in --workspace and test it explicitly
     # with -p agg-gui-automation so plain cargo run selects demo-native.
+    # guide-site is left out for the same reason: it is a binary too, run and
+    # tested with -p agg-gui-guide-site.
     "agg-gui-shell",
     "agg-gui-wgpu",
     "agg-gui-web-shell",

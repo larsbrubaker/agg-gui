@@ -232,6 +232,12 @@ jobs:
       - name: Run wgpu renderer + shell tests
         run: cargo test -p agg-gui-wgpu -p agg-gui-shell -p demo-wgpu
 
+      # The guide for app authors (docs/guide): the rules its pages keep, and
+      # its Rust examples, which the crate's doctests compile. After the shell,
+      # which the first-window example uses.
+      - name: Run guide tests
+        run: cargo test -p agg-gui-guide-site
+
       # The model lets agg-gui-whistle's engine and native tests run on real
       # speech instead of skipping.
       # The Whistle model (16.9 MB), cached under its pinned SHA-256
@@ -439,6 +445,14 @@ jobs:
       # The UI module and the dictation worker module (simd128).
       - name: Build WASM
         run: demo/build-wasm.sh
+
+      # The guide's browser example, whose web half only exists on wasm32. The
+      # doctests are compiled here and not run (there is no browser): `true`
+      # stands in for the program that would run them.
+      - name: Compile guide examples (wasm)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: "true"
+        run: cargo test -p agg-gui-guide-site --doc --target wasm32-unknown-unknown
 
       # The file browser's model builds for the browser.
       - name: Build file model (wasm)

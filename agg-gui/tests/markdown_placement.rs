@@ -10,6 +10,9 @@
 //! - an idea for later, written down when Lars asks for it, directly in the
 //!   root's `docs/later/` folder (`docs/later/<idea>.md`, no subfolders): it
 //!   is not scheduled work, and it is deleted when it is built or dropped;
+//! - a page of the guide for app authors, directly in the root's `docs/guide/`
+//!   folder (`docs/guide/<page>.md`, no subfolders): the `guide-site` crate
+//!   publishes it as a web page and compiles its examples;
 //! - a Markdown file a `.rs` file pulls in with `include_str!("...")`, such as
 //!   the `DrawCtx` method docs in `src/draw_ctx/docs/`, which rustdoc shows as
 //!   the methods' own docs. It stays allowed only while some `.rs` names it.
@@ -52,6 +55,10 @@ const SKIPPED_TREES: &[&str] = &[
 
 /// The root folder holding ideas for later, one Markdown file per idea.
 const LATER_IDEAS_DIR: &str = "docs/later/";
+
+/// The root folder holding the guide for app authors, one Markdown file per
+/// page.
+const GUIDE_DIR: &str = "docs/guide/";
 
 /// Directory names skipped wherever they appear: build output and git.
 const SKIPPED_NAMES: &[&str] = &[".git", "target", "node_modules"];
@@ -105,9 +112,10 @@ fn placement(path: &str, context: &Context) -> Placement {
         || path
             .strip_prefix(".claude/")
             .is_some_and(|rest| !rest.is_empty())
-        || path
-            .strip_prefix(LATER_IDEAS_DIR)
-            .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+        || [LATER_IDEAS_DIR, GUIDE_DIR].iter().any(|dir| {
+            path.strip_prefix(dir)
+                .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
+        })
         || context.included.contains(path);
     if allowed {
         Placement::Allowed
@@ -243,8 +251,9 @@ fn failure_message(refused: &[String]) -> String {
          comments of the code it is about (CLAUDE.md, \"Documentation\"), then delete it. \
          Release notes go in the crate's CHANGELOG.md. Markdown may live only in the root \
          README.md and CLAUDE.md, a crate's README.md, CHANGELOG.md and \
-         THIRD_PARTY_NOTICES.md, .claude/, a file a .rs pulls in with include_str!, and an \
-         idea for later in docs/later/<idea>.md.\n",
+         THIRD_PARTY_NOTICES.md, .claude/, a file a .rs pulls in with include_str!, an idea \
+         for later in docs/later/<idea>.md, and a page of the guide for app authors in \
+         docs/guide/<page>.md.\n",
     );
     message
 }
@@ -385,6 +394,28 @@ fn markdown_placement_allows_ideas_for_later_one_level_deep() {
 }
 
 #[test]
+fn markdown_placement_allows_guide_pages_one_level_deep() {
+    let context = Context {
+        crate_dirs: ["agg-gui".to_string()].into(),
+        included: BTreeSet::new(),
+    };
+    assert_eq!(
+        placement("docs/guide/getting-started.md", &context),
+        Placement::Allowed
+    );
+    for path in [
+        // Only files directly in the folder: the site has no subfolders.
+        "docs/guide/sub/page.md",
+        // The folder's name is not itself a page.
+        "docs/guide.md",
+        // Only the repository root's folder, not one inside a crate.
+        "agg-gui/docs/guide/page.md",
+    ] {
+        assert_eq!(placement(path, &context), Placement::Refused, "{path}");
+    }
+}
+
+#[test]
 fn markdown_placement_matches_extensions_in_any_case() {
     let context = Context::default();
     for path in [
@@ -468,5 +499,7 @@ fn markdown_gate_failure_message_says_what_to_do() {
     assert!(message.starts_with("1 Markdown file(s) outside the places Markdown may live:\n"));
     assert!(message.contains("  docs/notes.md\n"));
     assert!(message.contains("into the header or doc comments of the code it is about"));
+    assert!(message.contains("docs/later/<idea>.md"));
+    assert!(message.contains("docs/guide/<page>.md"));
     assert!(failure_message(&[]).is_empty());
 }
