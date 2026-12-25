@@ -13,6 +13,7 @@
 // through `close.rs`, and the frameless (`chrome == false`) fast path
 // that forwards everything to the content child.
 
+use super::access::TitleButton;
 use super::*;
 
 impl Window {
@@ -179,23 +180,17 @@ pub(super) fn on_event(window: &mut Window, event: &Event) -> EventResult {
             let is_left_click = *button == MouseButton::Left;
 
             // Press-to-raise: any direct press on this window brings it forward.
-            window.raise_request.set(true);
-            // Z-order changes are visible; repaint.
-            crate::animation::request_draw();
-            if let Some(cb) = window.on_raised.as_mut() {
-                cb(&window.title);
-            }
+            window.raise_on_press();
 
             // Close button — highest priority.
             if is_left_click && window.in_close_button(*pos) {
-                window.close(CloseReason::CloseButton);
+                window.press_title_button(TitleButton::Close);
                 return EventResult::Consumed;
             }
 
             // Maximize / Restore button.
             if is_left_click && window.in_maximize_button(*pos) {
-                window.toggle_maximize();
-                crate::animation::request_draw();
+                window.press_title_button(TitleButton::Maximize);
                 return EventResult::Consumed;
             }
 

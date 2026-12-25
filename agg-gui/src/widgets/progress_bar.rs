@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+use crate::access::{AccessNode, AccessRange, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult};
@@ -154,6 +155,11 @@ impl ProgressBar {
     pub fn value(&self) -> f64 {
         self.props.value
     }
+
+    /// The progress as the bar shows it.
+    fn percent_text(&self) -> String {
+        format!("{:.0}%", self.props.value * 100.0)
+    }
 }
 
 impl Widget for ProgressBar {
@@ -266,7 +272,7 @@ impl Widget for ProgressBar {
 
         // Percentage text centered over bar
         if self.props.show_text {
-            let label = format!("{:.0}%", self.props.value * 100.0);
+            let label = self.percent_text();
             ctx.set_font(Arc::clone(&self.font));
             ctx.set_font_size(self.props.font_size);
             // Text color: always use theme text contrasted against the bar.
@@ -283,6 +289,15 @@ impl Widget for ProgressBar {
                 ctx.fill_text(&label, tx, ty);
             }
         }
+    }
+
+    /// The percentage is told whether or not it is painted. A value that is no
+    /// number has no place in a range.
+    fn access_node(&self) -> Option<AccessNode> {
+        let mut node = AccessNode::new(AccessRole::ProgressBar).with_value(self.percent_text());
+        let value = self.props.value;
+        node.range = value.is_finite().then(|| AccessRange::new(value, 0.0, 1.0));
+        Some(node)
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {

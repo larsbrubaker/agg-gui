@@ -62,6 +62,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::access::{AccessNode, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key};
@@ -407,6 +408,16 @@ impl Widget for ModalSheet {
 
     fn has_active_modal(&self) -> bool {
         self.visible.get()
+    }
+
+    /// A dialog that, while it shows, hides everything behind it from a screen
+    /// reader too. It draws no title, so the app names it (`with_access_name`).
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(
+            AccessNode::new(AccessRole::Dialog)
+                .with_modal(self.has_active_modal())
+                .with_bounds(self.panel),
+        )
     }
 
     /// Edge / corner grab bands (and a drag in progress) take the pointer

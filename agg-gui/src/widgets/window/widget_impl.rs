@@ -1,3 +1,4 @@
+use super::access::TitleButton;
 use super::*;
 use crate::layout_props::clamp_to_limits;
 
@@ -306,9 +307,7 @@ impl Widget for Window {
         // stale click can't fold a window whose affordance was just
         // disabled.
         if self.title_bar.take_chevron_click() && self.collapsible {
-            self.toggle_collapse();
-            self.last_title_click = None;
-            crate::animation::request_draw();
+            self.press_title_button(TitleButton::Collapse);
         }
         // Rising-edge visibility detection requests a parent raise.
         let now_visible = self.requested_visible();
@@ -597,6 +596,17 @@ impl Widget for Window {
         }
         crate::widget::paint_subtree_forced(self, ctx);
         ctx.restore();
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {

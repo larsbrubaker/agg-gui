@@ -17,7 +17,18 @@ macro_rules! widget_as_any {
 }
 pub(crate) use widget_as_any;
 
+/// How a control that is on or off tells a screen reader which.
+pub(crate) fn access_toggled(on: bool) -> crate::access::AccessToggled {
+    if on {
+        crate::access::AccessToggled::On
+    } else {
+        crate::access::AccessToggled::Off
+    }
+}
+
 pub mod absolute_layout;
+#[cfg(test)]
+mod access_tests;
 pub mod anchor_picker;
 pub mod button;
 pub mod button_theme;

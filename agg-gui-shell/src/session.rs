@@ -107,6 +107,11 @@ impl<H: ShellHost + 'static> ShellSession<H> {
     /// Open the window, bring up wgpu, build the app and paint its first
     /// frame, exactly as [`crate::run`] does, then return without running
     /// the loop. Marks the calling thread as the UI thread.
+    ///
+    /// The window is still hidden when this returns: as under `run`, handling
+    /// its first event shows it, so it appears during the first
+    /// [`pump`](Self::pump). The gates set between the two hold from the
+    /// window's first moment on screen.
     pub fn open<B>(config: ShellConfig, build: B) -> Result<Self, ShellError>
     where
         B: FnOnce(&ShellInit<'_>) -> Result<(App, H), ShellError>,
@@ -148,6 +153,8 @@ impl<H: ShellHost> ShellSession<H> {
         let queued = &mut self.queued;
         let seen = &mut self.seen;
         let status = self.event_loop.pump_events(timeout, |event, elwt| {
+            // Before the queued events: they are for a window on screen.
+            shell.show_window_before(&event, elwt);
             while let Some(next) = queued.pop_front() {
                 match next {
                     Queued::Window(event) => {

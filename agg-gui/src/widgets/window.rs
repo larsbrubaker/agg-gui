@@ -738,6 +738,7 @@ pub(crate) fn resize_cursor(dir: ResizeDir) -> CursorIcon {
     }
 }
 
+mod access;
 mod builder;
 pub mod chrome;
 mod close;

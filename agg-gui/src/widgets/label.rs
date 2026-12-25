@@ -749,6 +749,11 @@ impl Widget for Label {
         EventResult::Ignored
     }
 
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        use crate::access::{AccessNode, AccessRole};
+        Some(AccessNode::new(AccessRole::Label).with_name(self.text_str()))
+    }
+
     fn properties(&self) -> Vec<(&'static str, String)> {
         vec![
             ("text", self.text.clone()),

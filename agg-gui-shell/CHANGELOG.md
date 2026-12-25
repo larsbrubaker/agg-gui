@@ -10,10 +10,24 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- Screen readers can read and operate an agg-gui window: the shell hands `agg_gui::access`'s tree
+  to the platform through AccessKit (NSAccessibility, UI Automation, AT-SPI) and carries out what
+  they ask for. While none is running the app's widgets are not walked. It is the new Cargo
+  feature `accessibility`, on by default, and the crate's first default feature: an app that sets
+  `default-features = false` names it to have it (`features = ["accessibility"]`).
 - `ShellSession::window_occluded()`: whether the OS last reported the window as not on show
   (covered, hidden, minimized, another desktop, a locked screen). A covered window presents no
   frames on macOS until it is shown again, so a live test that waits for frames can leave that
   time out of its limit instead of failing.
+
+### Changed
+
+- The window is shown as the event loop handles its first event, with its first frame already
+  painted as before; it was shown just before the loop began. `run` behaves the same to an app.
+  `ShellSession::open` now returns with the window still hidden, and the first
+  `ShellSession::pump` shows it: a test that looks at the window on screen, or waits for its
+  focus, pumps first. Don't call `set_visible(true)` on the window in the builder closure: a
+  window already shown when the loop starts gets no accessibility tree (a warning is logged).
 
 ### Fixed
 

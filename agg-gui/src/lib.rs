@@ -28,6 +28,8 @@
 //!
 //! - [`widget`] / [`widgets`] — the [`App`] event/layout/paint driver and the
 //!   widget set (buttons, text editing, windows, flex layout, menus, …).
+//! - [`access`] — the widget tree described for screen readers, which a shell
+//!   maps to the platform's accessibility API ([`AccessTree`]).
 //! - [`draw_ctx`] — the [`DrawCtx`] drawing trait every widget paints
 //!   through; [`gfx_ctx`] is the software AGG implementation.
 //! - [`clock`] — the UI clock (real, or virtual for tests) behind every
@@ -100,6 +102,7 @@
 //! (fonts, callbacks, host state). Trees are built in code, and saved values
 //! are reflected into them.
 
+pub mod access;
 pub mod animation;
 pub mod app_state;
 pub mod card;
@@ -211,6 +214,10 @@ pub use web_key_policy::{
 };
 
 // Re-export the most commonly used types at the crate root.
+pub use access::{
+    AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessRange, AccessRole,
+    AccessSnapshotNode, AccessToggled, AccessTree, AccessUpdate, AccessVirtualChild,
+};
 pub use app_state::{OsWindowHandle, OsWindowState};
 pub use color::Color;
 pub use cursor::{

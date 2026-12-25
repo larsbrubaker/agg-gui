@@ -41,6 +41,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, MouseButton};
@@ -399,6 +400,23 @@ impl Widget for RadioButton {
     /// The label is part of the option, not a separate target: the pointer
     /// anywhere on the row belongs to the radio button.
     fn claims_pointer_exclusively(&self, _local_pos: Point) -> bool {
+        true
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(
+            AccessNode::new(AccessRole::RadioButton)
+                .with_name(self.label_text.as_str())
+                .with_toggled(crate::widgets::access_toggled(self.checked()))
+                .with_children_folded()
+                .with_action(AccessActionKind::Click),
+        )
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        if *action != AccessAction::Click {
+            return false;
+        }
+        self.activate();
         true
     }
 

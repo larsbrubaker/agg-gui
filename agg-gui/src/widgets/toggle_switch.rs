@@ -17,6 +17,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, MouseButton};
@@ -462,6 +463,22 @@ impl Widget for ToggleSwitch {
             }
             _ => EventResult::Ignored,
         }
+    }
+
+    /// A switch shows no text, so the app names it (`with_access_name`).
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(
+            AccessNode::new(AccessRole::Switch)
+                .with_toggled(crate::widgets::access_toggled(self.is_on()))
+                .with_action(AccessActionKind::Click),
+        )
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        if *action != AccessAction::Click {
+            return false;
+        }
+        self.toggle();
+        true
     }
 
     /// Hit test restricted to the pill bounds (matches the visible shape).

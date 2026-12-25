@@ -14,6 +14,7 @@
 
 use std::rc::Rc;
 
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, MouseButton};
@@ -341,6 +342,23 @@ impl Widget for Clickable {
 
     fn on_event(&mut self, event: &Event) -> EventResult {
         self.handle_event(event)
+    }
+
+    /// One button, called by the labels in it.
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(
+            AccessNode::new(AccessRole::Button)
+                .with_children_folded()
+                .with_name_from_descendants()
+                .with_action(AccessActionKind::Click),
+        )
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        if *action != AccessAction::Click {
+            return false;
+        }
+        self.fire_click();
+        true
     }
 
     fn properties(&self) -> Vec<(&'static str, String)> {

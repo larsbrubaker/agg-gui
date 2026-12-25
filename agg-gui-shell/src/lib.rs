@@ -23,11 +23,16 @@
 //!
 //! - Window creation with DPI-safe restore of a saved size (see
 //!   [`WindowBoundsStore`]) and the paint-first-then-show ordering that avoids
-//!   a white flash on start-up.
+//!   a white flash on start-up: the window is shown as the loop handles its
+//!   first event, with the first frame already in it.
 //! - Window position restore, clamped onto a connected monitor
 //!   ([`WindowBoundsStore::load_position`] / [`WindowBoundsStore::save_position`]).
 //! - Files the OS asks the app to open on macOS (Finder, Dock drop), queued from
 //!   start-up and handed to [`ShellHost::on_open_files`].
+//! - The accessibility tree ([`agg_gui::access`]) handed to the platform's
+//!   screen readers through AccessKit, and their requests (a press, a focus
+//!   move, a new value) carried out as the user's input. Until a client asks
+//!   for the tree none is built. Feature `accessibility`, on by default.
 //! - Mouse, wheel (including the shift→horizontal remap), trackpad pinch (as
 //!   a marked wheel), keyboard **down and
 //!   up**, touch, cursor-leave, modifiers, and the OS cursor icon.
@@ -86,6 +91,7 @@
 //! The browser equivalent of this crate is `agg-gui-web-shell`, whose
 //! `WebShellHost` mirrors [`ShellHost`] method for method.
 
+mod accessibility;
 mod bounds;
 mod click_policy;
 mod close_request;
@@ -111,6 +117,7 @@ mod screenshot;
 mod session;
 mod shell_init;
 mod shell_loop;
+mod shell_window;
 mod tooltip;
 mod waker;
 

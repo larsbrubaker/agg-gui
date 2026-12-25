@@ -415,6 +415,15 @@ pub struct WidgetBase {
     /// the widget by this name.  Set via
     /// [`Widget::with_name`](crate::widget::Widget::with_name).
     pub name: Option<String>,
+    /// What the app calls this widget to assistive technology, over the
+    /// widget's own name ([`crate::access`]).  Set via
+    /// [`AccessExt::with_access_name`](crate::access::AccessExt::with_access_name).
+    #[cfg_attr(feature = "reflect", reflect(ignore))]
+    pub access_name: Option<std::sync::Arc<str>>,
+    /// Which widget this is to the accessibility tree, across rebuilds
+    /// ([`AccessStamp`](crate::access::AccessStamp)).  Written only by it.
+    #[cfg_attr(feature = "reflect", reflect(ignore))]
+    pub access_stamp: crate::access::AccessStamp,
     /// Requested position of this widget's bottom-left corner in its
     /// parent's Y-up space (C# `GuiWidget.OriginRelativeParent`).  Only
     /// parents that place children by position read it —
@@ -476,6 +485,8 @@ impl WidgetBase {
             cancel_action: false,
             focus_on_click: true,
             name: None,
+            access_name: None,
+            access_stamp: Default::default(),
             origin: Point::new(0.0, 0.0),
             shared_size_group: None,
             shared_size_scope: false,

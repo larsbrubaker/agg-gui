@@ -3,11 +3,14 @@
 //! Unlike a full URL-opening widget, `Hyperlink` fires a plain `on_click`
 //! callback so callers can open URLs via whatever platform mechanism is
 //! available (`web_sys::window().open()` on WASM, `open::open()` on native).
+//! A click follows it, and so does Enter while it has the focus; Space does
+//! not, as in browsers.
 
 use std::sync::Arc;
 
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessRole};
 use crate::draw_ctx::DrawCtx;
-use crate::event::{Event, EventResult, MouseButton};
+use crate::event::{Event, EventResult, Key, MouseButton};
 use crate::geometry::{Rect, Size};
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
 use crate::text::{measure_text_metrics, Font};
@@ -77,6 +80,15 @@ impl Hyperlink {
     pub fn with_max_size(mut self, s: Size) -> Self {
         self.base.max_size = s;
         self
+    }
+
+    /// Follow the link: a click, Enter, or a screen reader's request.
+    fn follow(&mut self) {
+        if let Some(cb) = self.on_click.as_mut() {
+            cb();
+        }
+        // Click handler typically mutates app state.
+        crate::animation::request_draw();
     }
 }
 
@@ -212,15 +224,61 @@ impl Widget for Hyperlink {
                 ..
             } => {
                 if self.hit_test(*pos) {
-                    if let Some(cb) = self.on_click.as_mut() {
-                        cb();
-                    }
-                    // Click handler typically mutates app state.
-                    crate::animation::request_draw();
+                    self.follow();
                 }
+                EventResult::Consumed
+            }
+            Event::KeyDown {
+                key: Key::Enter, ..
+            } => {
+                self.follow();
                 EventResult::Consumed
             }
             _ => EventResult::Ignored,
         }
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(
+            AccessNode::new(AccessRole::Link)
+                .with_name(self.text.as_str())
+                .with_action(AccessActionKind::Click),
+        )
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        if *action != AccessAction::Click {
+            return false;
+        }
+        self.follow();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::Modifiers;
+    use crate::App;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    const FONT_BYTES: &[u8] = include_bytes!("../../../demo/assets/CascadiaCode.ttf");
+
+    /// The link answers Tab, so the keyboard must be able to follow it: Enter
+    /// does, as in a browser, and Space (which scrolls a page there) does not.
+    #[test]
+    fn enter_follows_the_focused_link_and_space_does_not() {
+        let font = Arc::new(Font::from_slice(FONT_BYTES).expect("font"));
+        let clicks = Rc::new(Cell::new(0));
+        let count = Rc::clone(&clicks);
+        let link = Hyperlink::new("egui", font).on_click(move || count.set(count.get() + 1));
+        let mut app = App::new(Box::new(link));
+        app.layout(Size::new(200.0, 40.0));
+        app.on_key_down(Key::Tab, Modifiers::default());
+        assert!(app.has_focus());
+        app.on_key_down(Key::Char(' '), Modifiers::default());
+        assert_eq!(clicks.get(), 0, "Space does not follow a link");
+        app.on_key_down(Key::Enter, Modifiers::default());
+        assert_eq!(clicks.get(), 1, "Enter follows the link");
     }
 }

@@ -9,7 +9,8 @@
 //! in the sibling [`crate::widgets::slider_math`] module so it can be unit
 //! tested in isolation and to keep this file within the project's size limit.
 //! The configuration builders live in `builders.rs`, the per-instance style
-//! in `style.rs`, painting in `paint.rs` and the enabled state in `state.rs`.
+//! in `style.rs`, painting in `paint.rs`, the enabled state in `state.rs` and
+//! what a screen reader is told and can do in `access.rs`.
 //!
 //! The values a user can tune live in [`SliderProps`], which the inspector
 //! lists and edits through reflection (the companion-props pattern on
@@ -31,6 +32,7 @@ use crate::widgets::slider_math::{
     SliderSpec,
 };
 
+mod access;
 mod builders;
 mod paint;
 mod state;
@@ -281,6 +283,16 @@ impl Slider {
         if let Some(cb) = self.on_change.as_mut() {
             cb(v);
         }
+    }
+
+    /// Take `value` as one whole edit: a change and then a release, so apps
+    /// that commit on release (an undo step) see it. Key steps and a screen
+    /// reader's requests are such edits.
+    fn edit(&mut self, value: f64) {
+        self.props.value = value;
+        self.fire();
+        self.fire_release();
+        crate::animation::request_draw();
     }
 
     fn is_vertical(&self) -> bool {
@@ -554,6 +566,17 @@ impl Widget for Slider {
         }
     }
 
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        _part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action)
+    }
+
     fn on_event(&mut self, event: &Event) -> EventResult {
         if !self.enabled() {
             // A disabled slider takes no input; a drag it was in ends with
@@ -630,12 +653,7 @@ impl Widget for Slider {
                     _ => 0.0,
                 };
                 if dir != 0.0 {
-                    // A key step is a whole edit: a change and then a release,
-                    // so apps that commit on release (an undo step) see it.
-                    self.props.value = self.nudge(dir);
-                    self.fire();
-                    self.fire_release();
-                    crate::animation::request_draw();
+                    self.edit(self.nudge(dir));
                     EventResult::Consumed
                 } else {
                     EventResult::Ignored

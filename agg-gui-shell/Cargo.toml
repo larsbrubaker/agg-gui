@@ -15,6 +15,11 @@ keywords = ["gui", "winit", "wgpu", "shell", "window"]
 categories = ["gui", "graphics", "rendering"]
 
 [features]
+default = ["accessibility"]
+# Hands agg-gui's accessibility tree to the platform's screen readers
+# (`src/accessibility.rs`). Without it the shell runs the same way and tells
+# them nothing.
+accessibility = ["dep:accesskit", "dep:accesskit_winit"]
 # Forwards to agg-gui's `reflect` feature (and agg-gui-wgpu's forward of the
 # same) so a consumer that turns default features off can re-enable reflection
 # through one knob and still get a single, consistently-featured agg-gui in the
@@ -35,6 +40,12 @@ wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 # Facade only — a library must not print. Binaries choose a logger (or none,
 # in which case every call compiles down to a branch on a static).
 log = "0.4"
+# The platform accessibility APIs (NSAccessibility, UI Automation, AT-SPI) and
+# their adapter for a winit window. accesskit: MIT OR Apache-2.0;
+# accesskit_winit: Apache-2.0. Its default features ask winit for x11 and
+# wayland, which winit's own defaults above have on already.
+accesskit = { version = "0.25", optional = true }
+accesskit_winit = { version = "0.34", optional = true }
 
 # The Windows desktop settings the shell honours go through agg-os, the
 # workspace's one crate with unsafe code (its rule: agg-os/src/lib.rs):
@@ -81,6 +92,9 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 # `png` agg-gui encodes them with.
 [dev-dependencies]
 png = "0.17"
+# The tree a platform adapter keeps: it panics on a malformed update, which is
+# how the accessibility tests check the ones the shell sends. MIT OR Apache-2.0.
+accesskit_consumer = "0.39"
 
 # Live-window tests: one real window per process, its event loop on the main
 # thread (winit on macOS requires it), so each is a `harness = false` binary
@@ -100,6 +114,12 @@ harness = false
 [[test]]
 name = "covered_window_recovery_tests"
 path = "tests/live/covered_window_recovery_tests.rs"
+harness = false
+
+# The window is shown by its first pump, not by opening the session.
+[[test]]
+name = "window_shown_tests"
+path = "tests/live/window_shown_tests.rs"
 harness = false
 
 [[test]]

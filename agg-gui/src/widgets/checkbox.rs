@@ -35,6 +35,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessRole, AccessToggled};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, MouseButton};
@@ -334,6 +335,28 @@ impl Widget for Checkbox {
 
     fn is_focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let toggled = if self.is_indeterminate() {
+            AccessToggled::Mixed
+        } else {
+            crate::widgets::access_toggled(self.effective_checked())
+        };
+        Some(
+            AccessNode::new(AccessRole::CheckBox)
+                .with_name(self.label_text.as_str())
+                .with_toggled(toggled)
+                .with_children_folded()
+                .with_action(AccessActionKind::Click),
+        )
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        if *action != AccessAction::Click {
+            return false;
+        }
+        self.toggle();
+        true
     }
 
     fn layout(&mut self, available: Size) -> Size {

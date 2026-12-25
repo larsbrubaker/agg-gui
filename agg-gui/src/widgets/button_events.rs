@@ -16,6 +16,12 @@ use crate::widget::Widget;
 use super::Button;
 
 impl Button {
+    /// Click without the pointer: a key, or a screen reader's request.
+    pub(super) fn activate(&mut self) {
+        self.fire_click();
+        crate::animation::request_draw();
+    }
+
     /// Process one event.  Called from `<Button as Widget>::on_event`.
     pub(super) fn handle_event(&mut self, event: &Event) -> EventResult {
         if !self.is_enabled() {
@@ -100,8 +106,7 @@ impl Button {
                 use crate::event::Key;
                 match key {
                     Key::Enter | Key::Char(' ') => {
-                        self.fire_click();
-                        crate::animation::request_draw();
+                        self.activate();
                         EventResult::Consumed
                     }
                     _ => EventResult::Ignored,

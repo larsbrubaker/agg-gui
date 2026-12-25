@@ -6,6 +6,9 @@
 // 800-line cap.
 #[path = "button_events.rs"]
 mod events;
+// Accessibility: the button as a screen reader hears and presses it.
+#[path = "button_access.rs"]
+mod access;
 // Leading icon (glyph or image): builders, measuring and painting.
 #[path = "button_icon.rs"]
 mod icon;
@@ -714,6 +717,17 @@ impl Widget for Button {
 
     fn on_event(&mut self, event: &Event) -> EventResult {
         self.handle_event(event)
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        _part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action)
     }
 
     fn properties(&self) -> Vec<(&'static str, String)> {

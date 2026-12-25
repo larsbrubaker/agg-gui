@@ -3,6 +3,8 @@
 //! Each option label is rendered through a backbuffered [`Label`] child,
 //! so glyph rasterization is cached and only repeated when text or color changes.
 
+mod access;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -173,6 +175,26 @@ impl RadioGroup {
             if let Some(cell) = &self.selected_cell {
                 cell.set(idx);
             }
+        }
+    }
+
+    /// Choose option `i`, as pressing it does: `on_change` is told even when
+    /// it was the chosen one already.
+    fn select(&mut self, i: usize) {
+        let was = self.selected;
+        self.selected = i;
+        self.fire();
+        if was != i {
+            crate::animation::request_draw();
+        }
+    }
+
+    /// The selection as the bound cell has it now, which the group itself
+    /// picks up at its next layout.
+    fn live_selected(&self) -> usize {
+        match &self.selected_cell {
+            Some(cell) if !self.options.is_empty() => cell.get().min(self.options.len() - 1),
+            _ => self.selected,
         }
     }
 
@@ -349,13 +371,7 @@ impl Widget for RadioGroup {
     fn layout(&mut self, available: Size) -> Size {
         // Pick up external-cell writes every frame (e.g. the System
         // window's typeface radio driving this demo's radio).
-        if let Some(cell) = &self.selected_cell {
-            let n = self.options.len();
-            if n > 0 {
-                let v = cell.get().min(n - 1);
-                self.selected = v;
-            }
-        }
+        self.selected = self.live_selected();
         if self.horizontal {
             return self.layout_horizontal(available);
         }
@@ -449,6 +465,17 @@ impl Widget for RadioGroup {
         }
     }
 
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
+    }
+
     fn on_event(&mut self, event: &Event) -> EventResult {
         match event {
             Event::MouseMove { pos } => {
@@ -475,12 +502,7 @@ impl Widget for RadioGroup {
                     self.row_for_y(pos.y)
                 };
                 if let Some(i) = hit {
-                    let was = self.selected;
-                    self.selected = i;
-                    self.fire();
-                    if was != i {
-                        crate::animation::request_draw();
-                    }
+                    self.select(i);
                     return EventResult::Consumed;
                 }
                 EventResult::Ignored

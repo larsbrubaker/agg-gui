@@ -6,7 +6,9 @@
 //! lives here rather than in a stack of captured locals. Input becomes
 //! `agg_gui::shell_input::ForwarderEvent`s fed to the loop's
 //! [`InputForwarder`], which owns the cursor position, held buttons and
-//! modifiers. Each loop iteration and each painted frame drains the thread's
+//! modifiers. What concerns the window itself (showing it, its geometry and
+//! saved bounds, the screen reader's requests) is in `shell_window.rs`. Each
+//! loop iteration and each painted frame drains the thread's
 //! `agg_gui::ui_thread` queue. When the loop ends, the device is released
 //! within agg-sharp's GPU teardown budget (`finish`).
 
@@ -23,11 +25,9 @@ use winit::event::{ElementState, Event, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Fullscreen, Window};
 
-use crate::bounds::{
-    BoundsAutoSave, ChangeGate, SavedBounds, WindowBoundsStore, WindowedSizeTracker,
-};
+use crate::bounds::{BoundsAutoSave, ChangeGate, WindowBoundsStore, WindowedSizeTracker};
 use crate::config::{RedrawPolicy, ScreenshotConfig};
-use crate::host::{ExitAction, ShellControl, ShellHost, WindowGeometry};
+use crate::host::{ExitAction, ShellControl, ShellHost};
 use crate::input::{shift_held, touch_event, wheel_delta};
 use crate::out_of_view_capture::{OutOfViewMouseCapture, PointerEventKind};
 use crate::paint::{schedule_skipped_frame, PaintRequest, Painter};
@@ -40,6 +40,9 @@ use crate::ShellError;
 /// Owns everything the running shell touches. One instance is moved into the
 /// winit callback.
 pub(crate) struct ShellLoop<H: ShellHost> {
+    /// The window's accessibility adapter. Declared before `window`, so it is
+    /// dropped while the window it is attached to still exists.
+    pub(crate) access: crate::accessibility::AccessBridge,
     pub(crate) window: Arc<Window>,
     /// `None` only during device-loss recovery, where the dead device and its
     /// surface are dropped before the replacement is created — two live
@@ -47,6 +50,10 @@ pub(crate) struct ShellLoop<H: ShellHost> {
     /// instead of unwrapping.
     pub(crate) gpu: Option<Gpu>,
     pub(crate) gpu_config: GpuConfig,
+    /// The window was put on screen (`ShellLoop::show_window_before`).
+    pub(crate) shown: bool,
+    /// When start-up began, under `AGG_GUI_TRACE_STARTUP`.
+    pub(crate) startup: Option<Instant>,
     pub(crate) painter: Painter,
     pub(crate) app: App,
     pub(crate) host: H,
@@ -114,8 +121,10 @@ pub(crate) struct ShellLoop<H: ShellHost> {
 
 impl<H: ShellHost> ShellLoop<H> {
     pub(crate) fn handle(&mut self, event: Event<()>, elwt: &ActiveEventLoop) {
+        self.show_window_before(&event, elwt);
         match event {
             Event::WindowEvent { event, .. } => {
+                self.access.process_event(&self.window, &event);
                 self.window_event(event, elwt);
                 // Focus, the caret and the text may all have moved.
                 self.ime.sync(&self.window, &self.app);
@@ -144,6 +153,7 @@ impl<H: ShellHost> ShellLoop<H> {
             // cannot loop.
             Event::UserEvent(()) => {
                 agg_gui::animation::request_draw();
+                self.serve_accessibility();
             }
 
             Event::AboutToWait => self.about_to_wait(elwt),
@@ -454,6 +464,8 @@ impl<H: ShellHost> ShellLoop<H> {
             self.window.request_redraw();
         }
 
+        self.serve_accessibility();
+
         // Files the OS asked us to open (Finder, Dock drop). Paths that came
         // in during start-up wait in the queue until this first pass.
         let files = crate::open_files::take_open_files();
@@ -501,6 +513,8 @@ impl<H: ShellHost> ShellLoop<H> {
         }) {
             painted = self.paint(elwt);
         }
+
+        self.answer_accessibility_without_frame();
 
         {
             let mut exit = self.exit.get();
@@ -632,6 +646,8 @@ impl<H: ShellHost> ShellLoop<H> {
                 if outcome.painted {
                     self.input_since_frame = false;
                     self.screenshot_last_paint = Instant::now();
+                    // The frame laid the widgets out, whoever drew it.
+                    self.publish_accessibility();
                 }
                 if outcome.captured {
                     self.screenshot_done = true;
@@ -711,56 +727,6 @@ impl<H: ShellHost> ShellLoop<H> {
             }
         }
         elwt.exit();
-    }
-
-    fn geometry(&self) -> WindowGeometry {
-        let size = self.window.inner_size();
-        WindowGeometry {
-            width: size.width,
-            height: size.height,
-            maximized: self.maximized,
-            fullscreen: self.window.fullscreen().is_some(),
-            scale_factor: crate::display_metrics::usable_display_scale(self.window.scale_factor()),
-            display_size: self.display_size.get(),
-        }
-    }
-
-    fn notify_geometry(&mut self) {
-        if let Some(monitor) = self.window.current_monitor() {
-            let size = monitor.size();
-            self.display_size
-                .set(f64::from(size.width), f64::from(size.height));
-        }
-        let geometry = self.geometry();
-        self.host.on_geometry_changed(geometry);
-    }
-
-    fn current_bounds(&self) -> SavedBounds {
-        let (width, height) = self.windowed_size.size();
-        SavedBounds {
-            width,
-            height,
-            maximized: self.maximized,
-        }
-    }
-
-    /// Persist the window bounds when they changed and no mouse button is
-    /// held, so a drag-resize doesn't hit the store on every intermediate
-    /// size.
-    fn save_bounds_if_changed(&mut self) {
-        let Some(store) = self.bounds_store.as_ref() else {
-            return;
-        };
-        let bounds = self.current_bounds();
-        let idle = self.input.buttons_down() == 0;
-        if self.bounds_auto.should_save(idle, bounds) {
-            store.save(bounds);
-        }
-        if let Some(position) = self.windowed_position.position() {
-            if self.position_auto.should_save(idle, position) {
-                store.save_position(position);
-            }
-        }
     }
 
     /// Final flush, once, however the loop ended.

@@ -1,6 +1,6 @@
 //! Startup: restore the window bounds, open the window, bring up wgpu, build
 //! the app, paint the first frame into the still-hidden window, and hand
-//! control to [`crate::shell_loop::ShellLoop`].
+//! control to [`crate::shell_loop::ShellLoop`], which shows the window.
 //!
 //! The ordering here is deliberate and load-bearing; see [`run`].
 
@@ -53,7 +53,8 @@ use crate::ShellError;
 ///    real monitor once the window exists (winit 0.30 only exposes monitors
 ///    through a live `Window`).
 /// 2. Create the window **hidden**, finish wgpu setup, build the app, and
-///    paint the first real frame before showing it — otherwise the user sees
+///    paint the first real frame before showing it, which the loop does as it
+///    handles its first event (`shell_window.rs`) — otherwise the user sees
 ///    an unstyled OS-default background and a black border around the
 ///    not-yet-configured surface.
 /// 3. Install the agg-gui host waker only after the window and GPU came up,
@@ -101,7 +102,8 @@ where
 }
 
 /// What [`bring_up`] hands its caller: the event loop and the loop state,
-/// with the window up, the GPU up, the app built and its first frame painted.
+/// with the window created but hidden, the GPU up, the app built and its first
+/// frame painted.
 pub(crate) struct BroughtUp<H: ShellHost> {
     pub(crate) event_loop: EventLoop<()>,
     pub(crate) shell: ShellLoop<H>,
@@ -204,10 +206,15 @@ where
     let exit = Rc::new(Cell::new(None::<ExitAction>));
     let error = Rc::new(RefCell::new(None::<ShellError>));
 
+    let access =
+        crate::accessibility::AccessBridge::new(config.title.clone(), event_loop.create_proxy());
     let mut shell = ShellLoop {
+        access,
         window: Arc::clone(&window),
         gpu: Some(gpu),
         gpu_config,
+        shown: false,
+        startup,
         painter,
         app,
         host,
@@ -244,8 +251,9 @@ where
     shell.refresh_click_policy();
 
     // First frame into the hidden window: after this the surface holds the
-    // fully-styled first frame, so `set_visible(true)` never flashes an
-    // OS-default background. The screenshot path is deliberately not armed
+    // fully-styled first frame, so showing the window (the loop's first
+    // event, `ShellLoop::show_window_before`) never flashes an OS-default
+    // background. The screenshot path is deliberately not armed
     // here — a capture counts settle frames from the visible window.
     if let Some(gpu) = shell.gpu.as_mut() {
         shell.painter.paint(
@@ -260,8 +268,7 @@ where
             },
         )?;
     }
-    window.set_visible(true);
-    mark("window shown");
+    mark("first frame painted");
 
     Ok(BroughtUp {
         event_loop,
@@ -324,7 +331,8 @@ fn create_window(
         .with_title(config.title.clone())
         .with_inner_size(size.to_winit())
         .with_maximized(restored.map(|b| b.maximized).unwrap_or(config.maximized))
-        // Shown after the first frame is painted, to avoid a white flash.
+        // Shown by the loop after the first frame is painted, to avoid a
+        // white flash (`ShellLoop::show_window_before`).
         .with_visible(false);
     if let Some(min) = config.min_size {
         attributes = attributes.with_min_inner_size(min.to_winit());

@@ -16,6 +16,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `agg_gui::access` describes the widget tree to screen readers in agg-gui's own types, for a shell
+  to map to the platform. A widget describes itself with `Widget::access_node` and does what it is
+  asked in `Widget::perform_access_action`; both have defaults, so existing widgets compile
+  unchanged. `with_access_name` (from `AccessExt`, stored in the new `WidgetBase::access_name`)
+  names any widget from app code. `AccessTree`, which the shell owns, returns the nodes that changed
+  since the last update, keeps their ids across rebuilds, and performs an action on the live widget.
+  A control that may be another one after a rebuild (a row's "Delete" button among others alike)
+  gets a new id instead, and is not acted on until the client has heard of it. `Label`, `Button`,
+  `Clickable`, `Checkbox`, `ToggleSwitch`, `RadioButton`, `RadioGroup`, `Slider`, `Hyperlink`,
+  `ProgressBar`, `Window` (with its collapse, maximize and close buttons) and `ModalSheet` describe
+  themselves and act as they do for the mouse and keyboard. A switch, slider, radio group, progress
+  bar or sheet shows no name of its own: give it one with `with_access_name`. Any other focusable
+  widget is reported as an unknown control.
+
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed
@@ -154,6 +168,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the line copy only while it is the same text.
 
 ### Fixed
+
+- Enter follows a focused `Hyperlink`, which Tab could reach but no key could activate. Space does
+  not, as in browsers.
 
 - A draw scheduled with `animation::request_draw_after` is no longer lost when an earlier
   deadline is due or comes due in the same frame. The later request was folded into the earlier

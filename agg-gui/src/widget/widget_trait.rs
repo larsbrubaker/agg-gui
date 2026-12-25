@@ -5,8 +5,9 @@
 //!
 //! Lives in its own file so `widget.rs` stays the module root (traversal
 //! re-exports and submodules); `widget.rs` re-exports it as
-//! `crate::widget::Widget`. The paint-pipeline hooks (`widget_trait/paint_hooks.rs`)
-//! and the layout-property hooks (`widget_trait/layout_hooks.rs`) are written
+//! `crate::widget::Widget`. The paint-pipeline hooks (`widget_trait/paint_hooks.rs`),
+//! the layout-property hooks (`widget_trait/layout_hooks.rs`) and the
+//! accessibility hooks (`widget_trait/access_hooks.rs`) are written
 //! in their own files as macros expanded inside the trait, since a trait's
 //! items cannot be split across files any other way.
 
@@ -15,6 +16,8 @@ use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
 
+#[macro_use]
+mod access_hooks;
 #[macro_use]
 mod paint_hooks;
 #[macro_use]
@@ -741,6 +744,8 @@ pub trait Widget {
     widget_paint_hooks!();
 
     widget_layout_hooks!();
+
+    widget_access_hooks!();
 
     // -------------------------------------------------------------------------
     // Visibility-gated scheduled draw propagation
