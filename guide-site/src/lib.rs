@@ -73,6 +73,10 @@ mod getting_started_examples {}
 #[doc = include_str!("../../docs/guide/layout-and-widgets.md")]
 mod layout_and_widgets_examples {}
 
+#[cfg(doctest)]
+#[doc = include_str!("../../docs/guide/accessibility.md")]
+mod accessibility_examples {}
+
 /// The guide's name, in the manifest and on every page.
 pub const GUIDE_TITLE: &str = "agg-gui guide";
 

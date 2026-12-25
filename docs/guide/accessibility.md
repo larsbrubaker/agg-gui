@@ -1,0 +1,165 @@
+# Accessibility
+
+This page shows how to make your app usable with a screen reader: which controls to name, and how
+to test that you named them all.
+
+**This is not released yet.** It is on agg-gui's `main` branch and comes with the next release. The
+published versions, which [Getting started](getting-started.md) uses, do not have it.
+
+## What your users get
+
+A screen reader tells its user what is in a window and operates it for them. agg-gui draws its own
+pixels, so the system sees one blank window unless the app says what is there.
+
+Most of that is done for you. Labels, buttons, checkboxes and the other simple controls say what
+they are, what state they are in and where they are, and they can be operated. A control that shows
+text is called by that text. Your part is to name the ones that show none.
+
+In a native app there is nothing to switch on. It is the `accessibility` feature of
+`agg-gui-shell`, on by default. If you set `default-features = false` on that crate, add
+`features = ["accessibility"]`. Let the shell show the window: if your app calls `set_visible(true)`
+on it while `run` is starting, screen readers can't read it.
+
+## Name controls that show no text
+
+A switch, a slider, a progress bar and a button with only an icon have nothing to be called by. Give
+each a name with `with_access_name`, from the `AccessExt` trait:
+
+```rust
+use std::sync::Arc;
+
+use agg_gui::fonts::standard_ui_font;
+use agg_gui::{AccessExt, Button, FlexColumn, Slider, ToggleSwitch};
+
+fn sound_panel() -> FlexColumn {
+    let font = Arc::new(standard_ui_font());
+
+    let mute = ToggleSwitch::new(false).with_access_name("Mute");
+    let volume = Slider::new(50.0, 0.0, 100.0, Arc::clone(&font)).with_access_name("Volume");
+    // The text is a Font Awesome trash can, which has no name of its own.
+    let delete = Button::new("\u{f1f8}", font).with_access_name("Delete recording");
+
+    FlexColumn::new()
+        .add(Box::new(mute))
+        .add(Box::new(volume))
+        .add(Box::new(delete))
+}
+
+fn main() {
+    sound_panel();
+}
+```
+
+- Name text fields and combo boxes too. They are not fully covered yet, and the name is all that
+  says what they are for.
+- A `Label` beside a switch does not name it. agg-gui does not know that the two belong together,
+  so name the switch as well.
+- Say what the control is for, not what it is or how it is set. The screen reader adds "switch" and
+  "on" itself.
+- The name replaces the control's own text. Without either, the text given to `with_tooltip` is
+  used.
+
+## Name repeated controls for their row
+
+In a list where every row has a "Delete" button, the user hears "Delete, Delete, Delete". Put the
+row in the name:
+
+```rust
+use std::sync::Arc;
+
+use agg_gui::text::Font;
+use agg_gui::{AccessExt, Button};
+
+fn delete_button(file_name: &str, font: Arc<Font>) -> Button {
+    Button::new("Delete", font).with_access_name(format!("Delete {file_name}"))
+}
+
+fn main() {
+    let font = Arc::new(agg_gui::fonts::standard_ui_font());
+    delete_button("report.txt", font);
+}
+```
+
+The name also protects the user when the list changes. If a row goes away just as they press its
+button, the name helps agg-gui see that the button now in its place is for another file, and not
+press that one.
+
+## Test that every control has a name
+
+An `AccessTree` holds what a screen reader would be told. It needs no window, so you can check a
+screen in an ordinary test. This one lists the controls that have no name:
+
+```rust
+use std::sync::Arc;
+
+use agg_gui::fonts::standard_ui_font;
+use agg_gui::{
+    AccessExt, AccessRole, AccessTree, App, Button, FlexColumn, Size, TextField, ToggleSwitch,
+    Widget,
+};
+
+fn profile_screen() -> Box<dyn Widget> {
+    let font = Arc::new(standard_ui_font());
+    Box::new(
+        FlexColumn::new()
+            .add(Box::new(
+                TextField::new(Arc::clone(&font)).with_access_name("Display name"),
+            ))
+            .add(Box::new(
+                ToggleSwitch::new(true).with_access_name("Show my status"),
+            ))
+            .add(Box::new(Button::new("Save", font))),
+    )
+}
+
+/// The kind of each control on `screen` that has no name.
+fn unnamed_controls(screen: Box<dyn Widget>) -> Vec<AccessRole> {
+    let mut app = App::new(screen);
+    app.layout(Size::new(400.0, 300.0));
+    // The first update holds everything on the screen.
+    let update = AccessTree::new().update(&app, "My app");
+    update
+        .nodes
+        .iter()
+        // A group only holds other things, so it may go without a name.
+        .filter(|n| n.node.role != AccessRole::Group && n.node.name.is_none())
+        .map(|n| n.node.role)
+        .collect()
+}
+
+fn main() {
+    assert_eq!(unnamed_controls(profile_screen()), []);
+
+    // A switch without a name is caught.
+    let forgotten = Box::new(ToggleSwitch::new(true));
+    assert_eq!(unnamed_controls(forgotten), [AccessRole::Switch]);
+}
+```
+
+In your app, call `unnamed_controls` from a `#[test]` function for each screen. Only what is showing
+is reported, so test a dialog or a hidden panel while it is open.
+
+## Widgets of your own
+
+If you draw your own control, implement two more methods of the `Widget` trait.
+`Widget::access_node` says what the control is now: its kind, its value and what can be done with
+it. `Widget::perform_access_action` does what the user asks for, and should run the same code as a
+click or a key press. The
+[reference](https://github.com/larsbrubaker/agg-gui/blob/main/agg-gui/src/access.rs) has complete
+examples, including a widget that draws several controls itself.
+
+A widget that only arranges others needs neither.
+
+## What is not covered yet
+
+- **Editing text.** A text field is reported with the name you give it, but not as a text field.
+  Its text can't be read or changed through the screen reader.
+- **Menus and combo boxes.** Their rows are not reported.
+- **Lists, trees, tables and tabs.** The labels and buttons inside them are reported. Rows, columns
+  and which one is selected are not.
+- **The browser.** Only the native shell passes the information on.
+
+Testing so far has been through the macOS accessibility API, the interface that screen readers use
+there. VoiceOver itself has not been tried, and neither have Windows or Linux, though the shell has
+code for both. If your users depend on a screen reader, try your app with theirs, and please
+[report what does not work](https://github.com/larsbrubaker/agg-gui/issues).

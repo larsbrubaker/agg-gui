@@ -12,6 +12,8 @@ nothing about the library.
   run the same app in a browser.
 - [Layout and widgets](layout-and-widgets.md): arrange widgets in rows and columns, choose from the
   common ones, and connect them to your app's state.
+- [Accessibility](accessibility.md): name your controls so that people can use the app with a screen
+  reader, and test that none was missed.
 
 ## Other places to look
 
