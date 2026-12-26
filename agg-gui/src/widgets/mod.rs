@@ -27,6 +27,7 @@ pub(crate) fn access_toggled(on: bool) -> crate::access::AccessToggled {
 }
 
 pub mod absolute_layout;
+mod access_line;
 #[cfg(test)]
 mod access_tests;
 pub mod anchor_picker;

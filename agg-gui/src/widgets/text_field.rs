@@ -48,6 +48,7 @@ use crate::widget::{BackbufferCache, BackbufferMode, Widget};
 // Clipboard stubs
 // ---------------------------------------------------------------------------
 
+mod access;
 mod binding;
 mod clipboard;
 mod context_menu;
@@ -92,6 +93,7 @@ mod text_edit_caret_tests;
 mod themed_text_edit_widget_color_tests;
 
 use crate::widgets::text_context_menu::TextContextMenu;
+pub(crate) use access::AccessOwner;
 use clipboard::{clipboard_get, clipboard_set};
 use sig::TextFieldSig;
 pub use theme::TextFieldTheme;
@@ -254,6 +256,10 @@ pub struct TextField {
     enabled_cell: Option<Rc<Cell<bool>>>,
     /// Caret suggestions; see `text_field/suggestions.rs`.
     suggestions: Option<suggestions::AttachedSuggestions>,
+    /// The line a screen reader is told of; see `text_field/access.rs`.
+    access_line: crate::widgets::access_line::AccessLine,
+    /// The wrapper that speaks for the field to a screen reader.
+    access_owner: Option<Rc<dyn AccessOwner>>,
 }
 
 impl TextField {
@@ -312,6 +318,8 @@ impl TextField {
             enabled: true,
             enabled_cell: None,
             suggestions: None,
+            access_line: Default::default(),
+            access_owner: None,
         }
     }
 
@@ -483,15 +491,16 @@ impl TextField {
 
     /// Insert `s` at cursor, replacing any selection.
     /// Consecutive single-char inserts are coalesced into one undo command.
-    fn do_insert(&mut self, s: &str, is_single_char: bool) {
+    /// `false` when a filter refused it, or left nothing of it.
+    fn do_insert(&mut self, s: &str, is_single_char: bool) -> bool {
         // Strip disallowed chars; bail when nothing survives.
         let filtered = self.apply_char_filter(s);
         if filtered.is_empty() {
-            return;
+            return false;
         }
         let s = filtered.as_str();
         if !self.text_filter_accepts(s) {
-            return;
+            return false;
         }
         let before = self.snap();
         let had_selection = before.cursor != before.anchor;
@@ -539,6 +548,7 @@ impl TextField {
 
         self.ensure_cursor_visible();
         self.notify_change();
+        true
     }
 
     /// Delete the selection (if any) or a single char/word, then push undo.

@@ -5,7 +5,7 @@
 //! and whether a commit has anything readable to keep (`OnEditComplete`'s
 //! guard).
 //!
-//! It is shared (`Rc<RefCell<_>>`) between the widget and the whole-edit
+//! It is shared (in `editor.rs`) between the widget and the whole-edit
 //! judge it installs on its [`TextField`](crate::widgets::TextField)
 //! ([`with_text_filter`](crate::widgets::TextField::with_text_filter)), so
 //! the judge sees the parser and options of the moment.
@@ -114,6 +114,13 @@ impl NumberState {
             return error_return;
         }
         display_number::try_read_in(text, &self.number_format).unwrap_or(error_return)
+    }
+
+    /// The value of `text` when it has one, without deciding where the value
+    /// came from as a read does.
+    pub(super) fn peek_value(&self, text: &str) -> Option<f64> {
+        let parsed = self.parser.as_ref().and_then(|parse| parse(text));
+        parsed.or_else(|| display_number::try_read_in(text, &self.number_format))
     }
 
     /// C# `ValidateRange`.
