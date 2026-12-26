@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.0.13] - 2026-12-26
 
 ### Added
 
@@ -17,6 +17,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- Requires agg-gui 0.10.
 - A rubber-band drag and a socket hover lay out no card: their frames are laid out like a pan's.
   A band's step draws again only the hosted cards whose selection ring it changes, and tests the
   cards from the canvas paint's last read of the model; a move still inside the click slop asks for

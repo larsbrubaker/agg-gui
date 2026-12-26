@@ -94,8 +94,8 @@ in CAD and mathematics. Most GUI toolkits put it at the top left.
 
 ```toml
 [dependencies]
-agg-gui = { version = "0.9", features = ["clipboard"] }
-agg-gui-shell = "0.11"  # native window, input and wgpu rendering
+agg-gui = { version = "0.10", features = ["clipboard"] }
+agg-gui-shell = "0.12"  # native window, input and wgpu rendering
 ```
 
 ```rust,no_run
@@ -142,7 +142,7 @@ depend on `agg-gui` alone, pass input to `App`, and call `app.layout(size)` and
 
 agg-gui is pre-1.0 and changing quickly. Since 0.6, breaking changes ship only in
 `0.MINOR.0` releases, and the [changelog](https://github.com/larsbrubaker/agg-gui/blob/main/agg-gui/CHANGELOG.md)
-gives migration steps for them. A dependency on `"0.9"` won't pick up a breaking release by itself.
+gives migration steps for them. A dependency on `"0.10"` won't pick up a breaking release by itself.
 
 ## Cargo features
 
