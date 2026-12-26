@@ -19,6 +19,7 @@ mod menu;
 mod menu_bar;
 mod radio;
 mod slider;
+mod text_area;
 mod tree;
 mod window;
 
