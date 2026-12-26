@@ -5,7 +5,8 @@
 //! held. A disabled button ignores the pointer, so a click passes to its parent, drops a press in
 //! progress, and draws its icon dimmed: the look dims its own image (it is asked with
 //! `enabled = false`), and the glyph draws at a fifth of its alpha. Its tooltip lives in its
-//! `WidgetBase`, so `Widget::set_tooltip_text` changes it.
+//! `WidgetBase`, so `Widget::set_tooltip_text` changes it. A screen reader finds a button called by
+//! that tooltip, or by the app's own name (`AccessExt::with_access_name`), and clicks it.
 //!
 //! The look's image is drawn centred with its corner moved to a whole device pixel, so an icon
 //! made for the device scale lands 1:1 and stays crisp. The image is kept between paints and
@@ -23,8 +24,8 @@ use std::sync::Arc;
 use agg_gui::icon_image::IconImage;
 use agg_gui::text::Font;
 use agg_gui::{
-    measure_text_metrics, Color, DrawCtx, Event, EventResult, MouseButton, Point, Rect, Size,
-    Widget, WidgetBase,
+    measure_text_metrics, AccessAction, AccessActionKind, AccessNode, AccessRole, Color, DrawCtx,
+    Event, EventResult, MouseButton, Point, Rect, Size, Widget, WidgetBase,
 };
 
 use crate::look::{glyph_face, BrowserIcon, BrowserLook};
@@ -183,6 +184,17 @@ impl BrowserIconButton {
         self.which
     }
 
+    /// Runs the click action; answers whether there is one.
+    fn click(&mut self) -> bool {
+        match self.on_click.as_mut() {
+            Some(action) => {
+                action();
+                true
+            }
+            None => false,
+        }
+    }
+
     fn contains(&self, p: Point) -> bool {
         p.x >= 0.0 && p.y >= 0.0 && p.x <= self.bounds.width && p.y <= self.bounds.height
     }
@@ -319,14 +331,18 @@ impl Widget for BrowserIconButton {
             } => {
                 let clicked = std::mem::take(&mut self.pressed) && self.contains(*pos);
                 if clicked {
-                    if let Some(action) = self.on_click.as_mut() {
-                        action();
-                    }
+                    self.click();
                 }
                 EventResult::Consumed
             }
             _ => EventResult::Ignored,
         }
+    }
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::Button).with_action(AccessActionKind::Click))
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        *action == AccessAction::Click && self.enabled && self.click()
     }
     fn properties(&self) -> Vec<(&'static str, String)> {
         vec![

@@ -3,14 +3,17 @@
 //! goes. Each folder in the breadcrumb trail (`bread_crumb.rs`) is one. Unlike agg-gui's
 //! `Hyperlink` it draws in the colour it is given (the browser's text colour) rather than the
 //! theme's link blue, and its line box is one em tall with the text centred on it
-//! ([`centered_text_baseline`]), so it lines up with the labels and buttons beside it.
+//! ([`centered_text_baseline`]), so it lines up with the labels and buttons beside it. A screen
+//! reader finds a link called by its text, or by the app's own name
+//! (`AccessExt::with_access_name`), and follows it.
 
 use std::sync::Arc;
 
 use agg_gui::cursor::{set_cursor_icon, CursorIcon};
 use agg_gui::text::{measure_advance, measure_text_metrics, Font};
 use agg_gui::{
-    Color, DrawCtx, Event, EventResult, HAnchor, MouseButton, Rect, Size, VAnchor, Widget,
+    AccessAction, AccessActionKind, AccessNode, AccessRole, Color, DrawCtx, Event, EventResult,
+    HAnchor, MouseButton, Rect, Size, VAnchor, Widget, WidgetBase,
 };
 
 use crate::fitted_text::centered_text_baseline;
@@ -25,9 +28,8 @@ pub struct LinkLabel {
     hovered: bool,
     pressed: bool,
     on_click: Box<dyn FnMut()>,
-    h_anchor: HAnchor,
-    v_anchor: VAnchor,
-    tooltip: Option<String>,
+    /// The anchors, the tooltip and the app's name for a screen reader.
+    base: WidgetBase,
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
 }
@@ -42,6 +44,9 @@ impl LinkLabel {
         color: Color,
         on_click: impl FnMut() + 'static,
     ) -> Self {
+        let mut base = WidgetBase::new();
+        base.h_anchor = HAnchor::FIT;
+        base.v_anchor = VAnchor::FIT;
         Self {
             id: id.into(),
             text: text.into(),
@@ -51,9 +56,7 @@ impl LinkLabel {
             hovered: false,
             pressed: false,
             on_click: Box::new(on_click),
-            h_anchor: HAnchor::FIT,
-            v_anchor: VAnchor::FIT,
-            tooltip: None,
+            base,
             bounds: Rect::default(),
             children: Vec::new(),
         }
@@ -61,19 +64,19 @@ impl LinkLabel {
 
     /// The horizontal anchor.
     pub fn with_h_anchor(mut self, h_anchor: HAnchor) -> Self {
-        self.h_anchor = h_anchor;
+        self.base.h_anchor = h_anchor;
         self
     }
 
     /// The vertical anchor.
     pub fn with_v_anchor(mut self, v_anchor: VAnchor) -> Self {
-        self.v_anchor = v_anchor;
+        self.base.v_anchor = v_anchor;
         self
     }
 
     /// The tooltip shown while the pointer rests on the link.
     pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
-        self.tooltip = Some(tooltip.into());
+        self.base.tooltip = Some(tooltip.into());
         self
     }
 
@@ -108,13 +111,27 @@ impl Widget for LinkLabel {
         &mut self.children
     }
     fn h_anchor(&self) -> HAnchor {
-        self.h_anchor
+        self.base.h_anchor
     }
     fn v_anchor(&self) -> VAnchor {
-        self.v_anchor
+        self.base.v_anchor
     }
-    fn tooltip_text(&self) -> Option<&str> {
-        self.tooltip.as_deref()
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
+    }
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::Link).with_name(self.text.as_str());
+        Some(node.with_action(AccessActionKind::Click))
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        let clicks = *action == AccessAction::Click;
+        if clicks {
+            (self.on_click)();
+        }
+        clicks
     }
     fn layout(&mut self, _available: Size) -> Size {
         let width = measure_advance(&self.font, &self.text, self.font_size).ceil();

@@ -151,8 +151,8 @@
 //!
 //! `ListBox` holds `ListBoxOption`s, of which the user selects some; `List`
 //! holds `ListItem`s, which are only read, with their own controls inside.
-//! `TreeView`, `ReorderList`, `ComboBox` and `MenuBar` need nothing from you.
-//! For yours:
+//! `MenuBar` needs nothing from you, and `TreeView`, `ReorderList` and
+//! `ComboBox` nothing but a name. For yours:
 //! - say [`selected`](AccessNode::selected) and
 //!   [`expanded`](AccessNode::expanded) wherever they apply, and offer `Click`
 //!   beside `Expand` and `Collapse`: macOS and Linux ask only for a click;

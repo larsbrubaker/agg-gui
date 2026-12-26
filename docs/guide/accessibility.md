@@ -166,7 +166,8 @@ A `TreeView` reads each row's secondary text and tooltip after its name, for eve
 moves to. Keep them short.
 
 Moving to a row selects it, and Enter opens it, as with the keyboard. A click from a screen reader
-only selects.
+only selects. If you turn on `with_toggle_on_row_click`, it also opens or closes a row that has
+others inside.
 
 ## What is not covered yet
 
@@ -174,7 +175,8 @@ only selects.
   Its text can't be read or changed through the screen reader.
 - **Tables, tabs and segmented controls.** The labels and buttons inside them are reported. Rows,
   columns and which one is selected are not.
-- **The file browser's files and folders.** Its menus are reported.
+- **The file browser's files and folders.** Its menus, its buttons and the folder links above the
+  list are reported.
 - **Some details, depending on the system.** On macOS and Linux the user does not hear whether a
   tree row is open or how deep it is, and on macOS not its place in the list ("5 of 1,000"). The
   library agg-gui uses to reach the system does not pass these on there yet.

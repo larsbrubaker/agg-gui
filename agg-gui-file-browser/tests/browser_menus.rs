@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use agg_gui::text::Font;
 use agg_gui::{
-    AccessAction, AccessPopup, AccessRole, AccessSnapshotNode, AccessTree, App, Key, Modifiers,
-    MouseButton, Point, Rect, Size, Widget,
+    AccessAction, AccessExt, AccessPopup, AccessRole, AccessSnapshotNode, AccessTree, App, Key,
+    Modifiers, MouseButton, Point, Rect, Size, Widget,
 };
 use agg_gui_file_browser::{
     ActionScope, BrowserAction, BrowserActions, BrowserCommand, BrowserConfig, BrowserIcon,
@@ -354,7 +354,7 @@ fn node_named(tree: &AccessTree, name: &str) -> AccessSnapshotNode {
 }
 
 /// Opens and closes the menu of the button called `name` by each action that does, ending with
-/// it open, then clicks its row `row`.
+/// it open, then clicks its row `row`. In between, real clicks open and close it as ever.
 fn work_menu_button(app: &mut App, name: &str, row: &str) {
     let mut tree = AccessTree::new();
     let mut ask = |app: &mut App, name: &str, action: AccessAction| {
@@ -383,8 +383,22 @@ fn work_menu_button(app: &mut App, name: &str, row: &str) {
         assert_eq!(button.node.expanded, Some(was_open), "before {action:?}");
         assert_eq!((did, open), (done, was_open != done), "{action:?}");
     }
+    // The menu is open. The button is the whole window; this is beside the menu.
+    let beside = Point::new(350.0, 250.0);
+    let is_open = |app: &App| app.root().has_active_modal();
+    for (from, to) in [(true, false), (false, true)] {
+        assert_eq!(is_open(app), from);
+        click_at(app, beside, MouseButton::Left);
+        assert_eq!(is_open(app), to, "a real click");
+    }
+    let (_, done, open) = ask(app, name, Collapse);
+    assert!(done && !open);
+    click_at(app, beside, MouseButton::Left);
+    assert!(is_open(app), "a real click right after the menu was closed");
     let (_, done, open) = ask(app, row, Click);
     assert!(done && !open, "{row} ran and the menu closed");
+    click_at(app, beside, MouseButton::Left);
+    assert!(is_open(app), "a real click right after a row was picked");
 }
 
 #[test]
@@ -423,9 +437,18 @@ fn a_screen_reader_opens_the_overflow_menu_and_picks_a_row() {
     let (mut app, state, ran) = browser_app(None, true, |state| {
         Box::new(OverflowButton::new(state, font()))
     });
-    let name = state.borrow().config().look.names().overflow_menu.clone();
-    work_menu_button(&mut app, &name, "Tidy");
+    work_menu_button(&mut app, "More", "Tidy");
+    let id = state.borrow().config().look.names().overflow_menu.clone();
+    assert_eq!(app.root().id(), Some(id.as_str()), "found by its id still");
     assert_eq!(*ran.borrow(), ["Tidy "]);
+
+    let named = |state: &Rc<RefCell<BrowserState>>| -> Box<dyn Widget> {
+        Box::new(OverflowButton::new(state, font()).with_access_name("File"))
+    };
+    let (app, _state, _ran) = browser_app(None, true, named);
+    let mut tree = AccessTree::new();
+    tree.update(&app, "Files");
+    node_named(&tree, "File");
 }
 
 #[test]

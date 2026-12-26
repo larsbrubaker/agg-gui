@@ -18,6 +18,7 @@ use std::sync::Arc;
 use agg_gui::text::Font;
 use agg_gui::widgets::menu::MenuEntry;
 use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget, WidgetBase};
+use agg_gui_files::tr;
 
 use super::buttons::NAV_BUTTON_SIDE;
 use super::menu_button::{asks_to_toggle, menu_button_node};
@@ -161,10 +162,11 @@ impl Widget for OverflowButton {
     fn has_active_modal(&self) -> bool {
         self.menu.is_open()
     }
-    /// A button called by its name, holding the open menu.
+    /// A button called "More", holding the open menu. `name` is not for reading out: tests and
+    /// automation find the widget by it.
     fn access_node(&self) -> Option<agg_gui::AccessNode> {
         let node = self.menu.access_node(agg_gui::AccessRole::Button);
-        let node = node.with_name(self.name.as_str());
+        let node = node.with_name(tr("More"));
         Some(menu_button_node(node, &self.face, self.menu.is_open()))
     }
     fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {

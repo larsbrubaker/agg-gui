@@ -88,21 +88,24 @@ impl PopupMenu {
         if !self.is_open() {
             return None;
         }
+        // A row that shows nothing is not reported, nor one the highlight was
+        // left on when its level closed.
+        let is_reported = |path: &[usize]| self.describe_row(path).is_some();
         let highlighted = self.state.hover_path.as_deref().filter(|path| {
-            // One left on a level that has closed, or on a row that shows
-            // nothing, is not reported.
             path.split_last()
                 .is_some_and(|(_, level)| self.state.open_path.starts_with(level))
-                && self.describe_row(path).is_some()
+                && is_reported(path)
         });
         if let Some(path) = highlighted {
             return Some(self.row_key(path));
         }
         // The pointer leaving the rows takes the highlight, not the typing.
         let typed_into = text_row(&self.items)
-            .filter(|_| self.state.open_path.is_empty() && self.text_entry_focused());
+            .map(|(index, _)| [index])
+            .filter(|_| self.state.open_path.is_empty() && self.text_entry_focused())
+            .filter(|path| is_reported(path));
         Some(match typed_into {
-            Some((index, _)) => self.row_key(&[index]),
+            Some(path) => self.row_key(&path),
             None => self.menu_key(&self.state.open_path),
         })
     }

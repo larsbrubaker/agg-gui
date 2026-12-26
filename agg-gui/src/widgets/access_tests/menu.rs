@@ -413,6 +413,28 @@ fn the_text_entry_stays_the_active_part_when_nothing_is_highlighted() {
     );
 }
 
+#[test]
+fn the_menu_is_the_active_part_while_its_text_entry_is_hidden() {
+    let _desktop = desktop();
+    let mut items: Vec<MenuEntry> = vec![MenuItem::widget_row(0, 30.0).takes_text().into()];
+    items.extend(actions(&["Apple"]));
+    let mut menu = PopupMenu::new(items);
+    let shown = Rc::new(Cell::new(true));
+    let field = TextField::new(font()).with_access_name("Search");
+    let field = Conditional::new(Rc::clone(&shown), Box::new(field)).with_access_name("Search");
+    menu.set_row_widget(0, Box::new(field));
+    let (mut screen, host, _) = open(menu);
+    screen.app.on_mouse_move(395.0, 595.0);
+    screen.painted_frame();
+    assert!(host.borrow().menu.text_entry_focused());
+    assert_eq!(screen.focused(), "Search");
+    shown.set(false);
+    screen.painted_frame();
+    assert!(screen.find("Search").is_none());
+    let menu = screen.role(AccessRole::Menu).id;
+    assert_eq!(screen.tree.full().expect("updated").focus, menu);
+}
+
 /// A field with `text` in it, focused, with its menu open.
 fn field_menu(field: TextField) -> Screen {
     let mut screen = Screen::one(field.with_access_name("field"));

@@ -241,6 +241,7 @@ pub const ENGLISH_TEXTS: &[&str] = &[
     "Date Modified",
     "Descending",
     "Folder Name",
+    "More",
     "Move",
     "Move to Recycle Bin",
     "Move to Recycle Bin?",

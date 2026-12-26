@@ -10,10 +10,15 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
-- Screen readers can read and operate the browser's menus: the list's and the folder tree's
-  right-click menus, and the view options, sorting and overflow buttons with theirs. A host that
-  shows a `ListMenu` itself passes on its new `access_node` and `perform_access_action`. The files
-  and folders themselves are not reported yet.
+- Screen readers can read and operate the browser's menus and buttons: the list's and the folder
+  tree's right-click menus, the view options, sorting and overflow buttons with theirs, the up,
+  Undo, Redo and clear-search buttons, and the folder links of the breadcrumb trail. The files and
+  folders in the list and the tree are not reported yet.
+  - `BrowserIconButton` is called by its tooltip and `LinkLabel` by its text, unless the app gives
+    a name with `with_access_name`. The overflow button is called `tr("More")`, a new text in
+    `ENGLISH_TEXTS`.
+  - A host that shows a `ListMenu` itself passes on its new `access_node` and
+    `perform_access_action`.
 - `BrowserLook::folder_header`: the folder's header over the list, as `header_markdown` draws it,
   for a look that needs the browser it stands in (to know which folder is showing, say). The
   default calls `header_markdown`, so a look that has only that one is unchanged.

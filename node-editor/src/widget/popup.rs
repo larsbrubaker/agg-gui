@@ -193,8 +193,9 @@ impl NodeEditor {
 
     /// The editor for a screen reader, holding the open menu; the canvas
     /// itself is not described. The menu is read and its rows can be clicked,
-    /// but none of it is ever the reported focus: the editor takes no keys
-    /// for its menu, so it does not claim to be modal while one is open.
+    /// but none of it is ever the reported focus, because the editor is
+    /// neither focusable nor modal. So a highlight moved by the keys that the
+    /// focused widget of a hosted card left unused is not announced.
     pub(super) fn popup_access_node(&self) -> AccessNode {
         self.popup
             .host_access_node(AccessRole::Group, self.popup_viewport())
