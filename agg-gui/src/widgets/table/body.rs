@@ -207,7 +207,7 @@ impl Widget for TableBody {
         let sum_w: f64 = widths.iter().sum();
         drop(widths);
         let w = if sum_w > 0.0 { sum_w } else { available.width };
-        let w = self.state.drag.get().map_or(w, |d| w.max(d.content_w));
+        let w = self.state.content_width(w);
         let total_h = self.state.rows.borrow().total_height().max(1.0);
         self.bounds = Rect::new(0.0, 0.0, w, total_h);
         Size::new(w, total_h)

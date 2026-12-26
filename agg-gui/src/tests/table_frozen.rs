@@ -5,6 +5,7 @@
 //! of a column, header included, filled with the column's own colour, and
 //! [`runs`] reads which column is seen where along one line of the window.
 //! Lines and fades only shade a colour, so they do not change the reading.
+//! Other hosts and scroll bars around the table are in `table_frozen_views.rs`.
 
 use super::paint_recorder::PaintRecorder;
 use super::table_fixtures::*;
@@ -24,10 +25,10 @@ const COLORS: [(u8, u8, u8); 4] = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 
 /// Four resizable columns, 550 px in a view of 300.
 const WIDTHS: [f64; 4] = [80.0, 120.0, 200.0, 150.0];
 /// Heights in the window, Y-down.
-const IN_HEADER: f64 = 11.0;
-const IN_BODY: f64 = HEADER_H + 10.0;
+pub(super) const IN_HEADER: f64 = 11.0;
+pub(super) const IN_BODY: f64 = HEADER_H + 10.0;
 
-fn columns(widths: &[f64]) -> Vec<TableColumn> {
+pub(super) fn columns(widths: &[f64]) -> Vec<TableColumn> {
     let column = |w: &f64| TableColumn::exact(*w).resizable(true);
     widths.iter().map(column).collect()
 }
@@ -39,7 +40,7 @@ fn frozen(count: usize) -> TableHarness {
 }
 
 /// Fill every cell with its column's colour, with no edge fades.
-fn flat(b: TableBuilder) -> TableBuilder {
+pub(super) fn flat(b: TableBuilder) -> TableBuilder {
     set_scroll_style(ScrollBarStyle {
         fade_strength: 0.0,
         ..ScrollBarStyle::default()
@@ -56,13 +57,13 @@ fn flat(b: TableBuilder) -> TableBuilder {
 }
 
 /// The window painted at `scale`, as rows of RGB from the top.
-struct Picture {
+pub(super) struct Picture {
     width: usize,
     pixels: Vec<u8>,
 }
 
 impl Picture {
-    fn of(app: &mut App, scale: f64) -> Self {
+    pub(super) fn of(app: &mut App, scale: f64) -> Self {
         let width = (W * scale).round() as usize;
         let height = ((HEADER_H + BODY_H) * scale).round() as usize;
         let mut fb = Framebuffer::new(width as u32, height as u32);
@@ -80,7 +81,7 @@ impl Picture {
 
     /// The columns seen along the device row `y`, each with the pixel it
     /// starts at.
-    fn runs(&self, y: usize) -> Vec<(usize, usize)> {
+    pub(super) fn runs(&self, y: usize) -> Vec<(usize, usize)> {
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for x in 0..self.width {
             let (r, g, b) = self.at(x, y);
@@ -506,6 +507,50 @@ fn narrowing_at_the_end_of_the_scroll_range_keeps_the_edge_at_the_pointer() {
         expected[col] += path[3] - path[0];
         assert_eq!(widths(&t), expected);
     }
+}
+
+/// Scrolling during a drag moves the end of the range the edge is held at,
+/// also when the table was not scrolled at the press.
+#[test]
+fn narrowing_after_scrolling_during_a_drag_keeps_the_edge_at_the_pointer() {
+    for count in [0, 1] {
+        for before in [0.0, 40.0] {
+            let mut t =
+                TableHarness::configured(uniform(50, 20.0), columns(&[80.0, 120.0, 200.0]), |b| {
+                    b.frozen_columns(count)
+                });
+            t.scroll_right(before);
+            t.press(200.0 - before, IN_HEADER);
+            t.scroll_right(1000.0);
+            for x in [90.0, 90.0, 85.0, 85.0, 95.0, 90.0] {
+                t.move_to(x, IN_HEADER);
+                t.layout();
+                assert_eq!(edge(&mut t, 1), x, "{count} frozen, from {before}");
+            }
+            t.release(90.0, IN_HEADER);
+            t.layout();
+            assert_eq!(widths(&t), [80.0, 110.0, 200.0]);
+            assert_eq!(edge(&mut t, 2), W, "at the new end");
+        }
+    }
+}
+
+/// A window that loses the pointer in the middle of a drag gets no release.
+#[test]
+fn a_cancelled_drag_ends_as_a_release_does() {
+    let mut t = frozen(1);
+    t.scroll_right(160.0);
+    t.press(80.0, IN_HEADER);
+    t.move_to(270.0, IN_HEADER);
+    t.layout();
+    t.app.on_window_deactivated();
+    t.layout();
+    assert_eq!(edge(&mut t, 0), 270.0, "still there");
+    t.move_to(100.0, IN_HEADER);
+    t.layout();
+    assert_eq!(widths(&t)[0], 270.0, "no button is down");
+    t.scroll_right(100.0);
+    assert!(!stays(&mut t), "no longer frozen, for want of room");
 }
 
 #[test]

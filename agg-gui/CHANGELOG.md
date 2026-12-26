@@ -72,6 +72,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   panics on the next edit, move, copy or composition.
 - A `TextField` whose text got shorter (keys, undo, `set_text`) while the mouse still held a
   double-clicked word no longer panics on the next edit after the mouse moves.
+- Narrowing a `Table`'s column while scrolled to the right end keeps its edge at the pointer. The
+  column went on shrinking with every mouse move, even while the pointer stayed where it was.
+- Dragging a `Table`'s column edge ends when the window loses the pointer, as when another window
+  takes over in the middle of it. The edge went on following the pointer with no button down.
 
 ## [0.10.0] - 2026-12-26
 

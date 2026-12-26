@@ -1,14 +1,18 @@
 //! The pointer in a [`Table`]'s header: dragging a column's edge, and clicks.
 //!
-//! While an edge is dragged, two things that follow from the widths are held
-//! as they were at the press, in a table with frozen columns, so that the edge
-//! stays under the pointer: how many columns are frozen, though the drag may
-//! take or make the room that decides it, and that the content reaches far
-//! enough for the sideways offset. Both are settled in the layout after the
-//! release. When that ends the freezing, the table goes back to its left end,
-//! where the columns that were frozen are painted at the same place.
+//! While an edge is dragged, two things that would follow from the widths are
+//! held, so that the edge stays under the pointer: as many columns stay frozen
+//! as at the press, though the drag may take or make the room that decides it,
+//! and the content reaches at least as far as the view does
+//! ([`TableState::content_width`]), so that narrowing a column at the end of
+//! the scroll range does not shorten the range and move the columns. Both are
+//! settled in the layout after the drag, which ends with the release or when
+//! the pointer is lost. When that ends the freezing, the table goes back to
+//! its left end, where the columns that were frozen are painted at the same
+//! place.
 
 use super::config::MIN_COL_W;
+use super::state::TableState;
 use super::Table;
 use crate::cursor::{set_cursor_icon, CursorIcon};
 use crate::event::{Event, EventResult, MouseButton};
@@ -26,8 +30,17 @@ pub(crate) struct ColumnDrag {
     width: f64,
     /// How many columns are frozen until the release.
     pub(super) frozen: usize,
-    /// The content is at least this wide until the release.
-    pub(super) content_w: f64,
+}
+
+impl TableState {
+    /// How wide the body is with columns of `total` width. While an edge is
+    /// dragged it reaches to the end of the view wherever that is scrolled to.
+    pub(super) fn content_width(&self, total: f64) -> f64 {
+        if self.drag.get().is_none() {
+            return total;
+        }
+        total.max(self.h_offset.get() + self.viewport_cell.get().width)
+    }
 }
 
 impl Table {
@@ -43,7 +56,8 @@ impl Table {
                 Event::MouseUp {
                     button: MouseButton::Left,
                     ..
-                } => {
+                }
+                | Event::MouseCaptureLost => {
                     self.state.drag.set(None);
                     self.thawed_by_drag = drag.frozen > 0;
                     crate::animation::request_draw();
@@ -119,18 +133,11 @@ impl Table {
                 over.get_or_insert(w);
             }
         }
-        let offset = self.state.h_offset.get();
-        let held = self.state.frozen_columns > 0 && offset > 0.0;
         self.state.drag.set(Some(ColumnDrag {
             col,
             from: columns.along(col, self.content_x(pos)),
             width: widths[col],
             frozen: columns.frozen(),
-            content_w: if held {
-                offset + self.bounds.width
-            } else {
-                0.0
-            },
         }));
         set_cursor_icon(CursorIcon::ResizeHorizontal);
         crate::animation::request_draw();

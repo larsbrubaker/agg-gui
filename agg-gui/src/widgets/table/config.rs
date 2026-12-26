@@ -209,7 +209,8 @@ pub struct CellInfo<'a> {
     pub row: usize,
     pub col: usize,
     /// Cell rect in widget-local Y-up coordinates of the table body.
-    /// The table has clipped to this rect before invoking the painter.
+    /// The table has clipped to this rect before invoking the painter; for a
+    /// cell partly under frozen columns, to the part of it that shows.
     pub rect: Rect,
     pub selected: bool,
     pub visuals: &'a Visuals,

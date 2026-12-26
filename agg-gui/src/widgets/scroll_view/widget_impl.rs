@@ -699,7 +699,9 @@ impl ScrollView {
     ///
     /// When `opaque_at_left` is `true` the gradient runs opaque→transparent
     /// left-to-right (left edge fade); when `false` it runs
-    /// transparent→opaque left-to-right (right edge fade).
+    /// transparent→opaque left-to-right (right edge fade).  Without width
+    /// nothing is painted: the strips overlap by half a pixel, which alone
+    /// would show.
     // Each argument is a distinct drawing/geometry input; a struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     fn fill_h_gradient(
@@ -712,6 +714,9 @@ impl ScrollView {
         h: f64,
         opaque_at_left: bool,
     ) {
+        if w <= 0.0 {
+            return;
+        }
         const STEPS: usize = 64;
         let strip_w = w / STEPS as f64;
         for i in 0..STEPS {

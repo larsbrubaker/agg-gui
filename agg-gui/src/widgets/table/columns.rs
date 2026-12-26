@@ -43,8 +43,9 @@ impl TableBuilder {
     /// [`CellInfo::rect`](super::CellInfo::rect) and
     /// [`HeaderInfo::rect`](super::HeaderInfo::rect) say where a cell is
     /// painted, frozen or not. In a table with frozen columns they start and
-    /// end on whole device pixels, and cells wholly under the frozen columns
-    /// are not painted.
+    /// end on whole device pixels. They are the whole cell's: of a cell partly
+    /// under the frozen columns only the rest shows, whatever its painter
+    /// draws, and one wholly under them is not painted.
     pub fn frozen_columns(mut self, count: usize) -> Self {
         self.state.frozen_columns = count;
         self
