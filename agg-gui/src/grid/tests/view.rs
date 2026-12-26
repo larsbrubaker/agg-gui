@@ -282,3 +282,28 @@ fn thin_lines_do_not_join_the_frozen_part() {
     assert_eq!(panes[1].rows, 1..5);
     assert_eq!(panes[0].rows, 8..65, "row 65 starts on the far edge");
 }
+
+#[test]
+fn header_bands_match_the_panes_and_need_no_other_axis() {
+    with_view(|v| {
+        let rows: Vec<_> = v.row_bands().collect();
+        let cols: Vec<_> = v.col_bands().collect();
+        assert_eq!(rows, [(3..16, 60.0, 300.0), (0..2, 20.0, 60.0)]);
+        assert_eq!(cols, [(2..9, 90.0, 400.0), (0..1, 40.0, 90.0)]);
+        let panes: Vec<_> = v.panes().into_iter().map(|p| (p.rows, p.cols)).collect();
+        let crossed: Vec<_> = rows
+            .iter()
+            .flat_map(|r| cols.iter().map(|c| (r.0.clone(), c.0.clone())))
+            .collect();
+        assert_eq!(panes, crossed);
+    });
+    let (rows, cols) = (uniform(10, 0.0), uniform(10, 50.0));
+    let view = GridView::new(&rows, &cols, 120.0, 100.0);
+    assert_eq!(view.panes(), []);
+    assert_eq!(view.row_bands().count(), 0);
+    assert_eq!(view.col_bands().collect::<Vec<_>>(), [(0..3, 0.0, 120.0)]);
+    assert_eq!(view.nearest_cell(Point::new(70.0, 10.0)), None);
+    assert_eq!(view.nearest_row(10.0), None);
+    assert_eq!(view.nearest_col(70.0), Some(1));
+    assert_eq!(view.nearest_col(900.0), Some(9));
+}

@@ -26,7 +26,9 @@ impl LineSpan {
 /// never negative, and `at` returns the line whose `start` is at or before
 /// the position and whose end is after it. The other methods follow from
 /// them; override one where the storage has a shorter way (`[f64]` does, so
-/// that stepping from line to line never adds up the sizes again).
+/// that stepping from line to line never adds up the sizes again). The other
+/// methods look lines up with `at`, so `at` must not call them, except one
+/// that is overridden.
 pub trait LineSizes {
     /// How many lines there are, zero-size ones included.
     fn count(&self) -> usize;

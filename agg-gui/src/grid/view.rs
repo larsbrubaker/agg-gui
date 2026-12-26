@@ -280,10 +280,31 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
     /// The cell at `p`, or the nearest: over a header the first one beside
     /// it, past the last line the last. `None` only when there are no cells.
     pub fn nearest_cell(&self, p: Point) -> Option<CellPos> {
-        Some(CellPos::new(
-            self.row_axis().nearest(p.y)?,
-            self.col_axis().nearest(p.x)?,
-        ))
+        Some(CellPos::new(self.nearest_row(p.y)?, self.nearest_col(p.x)?))
+    }
+
+    /// The row at `y`, or the nearest, as [`nearest_cell`](Self::nearest_cell)
+    /// has it. For a drag along the row headers, which needs no column.
+    pub fn nearest_row(&self, y: f64) -> Option<usize> {
+        self.row_axis().nearest(y)
+    }
+
+    /// [`nearest_row`](Self::nearest_row) for the column at `x`.
+    pub fn nearest_col(&self, x: f64) -> Option<usize> {
+        self.col_axis().nearest(x)
+    }
+
+    /// The rows in view, for drawing their header: each part of the grid that
+    /// scrolls as one, with its top and bottom. The scrolled rows are first
+    /// and the frozen ones last. Unlike [`panes`](Self::panes), this has the
+    /// rows also when no column has a size.
+    pub fn row_bands(&self) -> impl Iterator<Item = (Range<usize>, f64, f64)> {
+        self.row_axis().bands().into_iter().flatten()
+    }
+
+    /// [`row_bands`](Self::row_bands) for columns: left and right.
+    pub fn col_bands(&self) -> impl Iterator<Item = (Range<usize>, f64, f64)> {
+        self.col_axis().bands().into_iter().flatten()
     }
 
     /// The parts of the grid with anything to draw, at most four. The

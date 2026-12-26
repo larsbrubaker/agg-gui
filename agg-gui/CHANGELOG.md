@@ -31,8 +31,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   is arithmetic only, with no widget, data or drawing. `LineSizes` describes the rows or columns
   (`UniformLines` and `[f64]` are ready-made; implement it for a sparse index), and `lines_in`
   walks the ones in view. `GridView` places cells for one frame with headers, frozen rows and
-  columns, scroll, zoom and edges on whole device pixels, says what is under a point, and gives
-  the least scroll that shows a range. `move_cell` moves a cell cursor for the arrows, Page
+  columns, scroll, zoom and edges on whole device pixels, says what is in view and under a point,
+  and gives the least scroll that shows a range. `move_cell` moves a cell cursor for the arrows, Page
   Up/Down, Home and End. Zero-size (hidden) lines are passed over throughout.
 
 - `agg_gui::access` describes the widget tree to screen readers in agg-gui's own types, for a shell
