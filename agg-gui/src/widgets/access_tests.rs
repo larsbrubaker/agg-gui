@@ -17,9 +17,13 @@ mod combo;
 mod list;
 mod menu;
 mod menu_bar;
+mod number;
+mod password;
 mod radio;
 mod slider;
+mod suggestions;
 mod text_area;
+mod text_field;
 mod tree;
 mod window;
 
@@ -112,6 +116,48 @@ impl Screen {
         self.app.layout(VIEW);
         self.app.paint(&mut crate::GfxCtx::new(&mut pixels));
         self.tree.update(&self.app, "Test");
+    }
+
+    /// The text a client reads of the node `id`.
+    fn text(&self, id: AccessNodeId) -> String {
+        self.tree.text(id).expect("a text")
+    }
+
+    /// The selection of the node `id`: how many characters are before its
+    /// anchor and before its caret.
+    fn selection(&self, id: AccessNodeId) -> (usize, usize) {
+        let node = self.tree.node(id).expect("reported");
+        let text = node.text.as_ref().expect("a text");
+        let place = |at: AccessTextPosition| {
+            let before = text.runs.iter().take_while(|run| **run != at.run);
+            let count = |run| {
+                let run = self.tree.text_run(id, run).expect("told");
+                run.text.character_lengths.len()
+            };
+            before.map(|run| count(*run)).sum::<usize>() + at.character
+        };
+        let (anchor, caret) = text.selection.expect("a selection");
+        (place(anchor), place(caret))
+    }
+
+    fn key(&mut self, key: crate::Key, mods: crate::Modifiers) {
+        self.app.on_key_down(key, mods);
+        self.frame();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(crate::Key::Char(c), crate::Modifiers::default());
+        }
+    }
+
+    /// Take the focus away, by a click where nothing is.
+    fn blur(&mut self) {
+        let (left, mods) = (crate::MouseButton::Left, crate::Modifiers::default());
+        self.app.on_mouse_down(390.0, 590.0, left, mods);
+        self.app.on_mouse_up(390.0, 590.0, left, mods);
+        self.frame();
+        assert!(!self.app.has_focus());
     }
 
     /// The name of the node a client is told has the focus.
@@ -363,10 +409,12 @@ fn every_focusable_control_has_a_name() {
         Box::new(RadioGroup::new(vec!["A", "B"], 0, font()).with_access_name("Group")),
         Box::new(Slider::new(0.5, 0.0, 1.0, font()).with_access_name("Slider")),
         Box::new(Hyperlink::new("Link", font())),
+        Box::new(TextField::new(font()).with_access_name("Field")),
+        Box::new(DragValue::new(1.0, 0.0, 9.0, font()).with_access_name("Drag")),
     ]);
     let nodes = screen.all();
-    // Nine controls, and the group's selected option.
-    assert_eq!(nodes.iter().filter(|n| n.focusable).count(), 10);
+    // Eleven controls, and the group's selected option.
+    assert_eq!(nodes.iter().filter(|n| n.focusable).count(), 12);
     assert!(nameless(&nodes).is_empty(), "{:?}", nameless(&nodes));
     assert!(nodes.iter().all(|n| n.node.role != AccessRole::Unknown));
     // Each can be given the focus, and then has it.

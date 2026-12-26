@@ -16,7 +16,8 @@
 use super::TextSuggestionController;
 use crate::event::{Key, Modifiers};
 
-/// The list's answer to a key (see [`TextSuggestionController::preview_key`]).
+/// The list's answer to a key (see [`TextSuggestionController::preview_key`])
+/// or to a screen reader ([`TextSuggestionController::access_action`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SuggestKey {
     /// Not the list's key: the editor handles it.

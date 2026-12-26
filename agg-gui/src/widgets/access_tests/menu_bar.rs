@@ -100,7 +100,7 @@ fn a_closed_bar_is_its_titles_and_takes_no_focus() {
             "MenuItem File",
             "MenuItem Empty",
             "MenuItem View",
-            "Unknown field",
+            "TextInput field",
             "Button go"
         ],
         "each title once"

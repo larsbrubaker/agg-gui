@@ -124,7 +124,7 @@ impl TextField {
     }
 
     /// Show the caret at once, as any keypress does.
-    fn restart_blink(&mut self) {
+    pub(super) fn restart_blink(&mut self) {
         if self.focused {
             self.focus_time = Some(crate::clock::now());
         }

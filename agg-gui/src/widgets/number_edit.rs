@@ -22,17 +22,19 @@
 //! user's culture, invariant by default — so a comma-decimal user types
 //! `"1,5"` (or `"1.5"`) and sees `"2,5"` after a step. Unit tests are in
 //! `number_edit/tests.rs` and `number_edit/invariant_culture_tests.rs`;
-//! TextEditTests' NumEdit tests are in agg-gui-automation's
+//! `editor.rs` holds the commit and the step, `access.rs` what a screen reader
+//! is told and asks; TextEditTests' NumEdit tests are in agg-gui-automation's
 //! `tests/text_edit/num_edit.rs`.
 
+mod access;
 mod display_number;
+mod editor;
 #[cfg(test)]
 mod invariant_culture_tests;
 mod state;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -50,6 +52,7 @@ use crate::layout_props::WidgetBase;
 use crate::text::Font;
 use crate::widget::Widget;
 use crate::widgets::TextField;
+use editor::NumberEditor;
 use state::NumberState;
 
 /// C#'s `NumberEdit` constructor options. The defaults are C#'s: no
@@ -97,12 +100,8 @@ pub struct NumberEdit {
     /// Exactly one child: the [`TextField`] being edited.
     children: Vec<Box<dyn Widget>>,
     base: WidgetBase,
-    state: Rc<RefCell<NumberState>>,
-    /// Set by the field's `on_edit_complete`; the commit runs after the
-    /// field's event returns, where the field can be written.
-    commit_pending: Rc<RefCell<bool>>,
-    arrow_stepping: bool,
-    on_edit_complete: Option<CommitCallback>,
+    /// The value and its commit; shared with the field, for a screen reader.
+    editor: Rc<NumberEditor>,
     /// For the stand-in field [`map_field`](Self::map_field) swaps in.
     font: Arc<Font>,
 }
@@ -129,7 +128,7 @@ impl NumberEdit {
         if !options.allow_decimals && numbers.iter().any(|v| *v != v.trunc()) {
             return Err(NumberEditError::FractionNotAllowed);
         }
-        let state = Rc::new(RefCell::new(NumberState {
+        let editor = Rc::new(NumberEditor::new(NumberState {
             allow_negatives: options.allow_negatives,
             allow_decimals: options.allow_decimals,
             min_value: options.min_value,
@@ -142,21 +141,19 @@ impl NumberEdit {
             last_value: options.starting_value,
             number_format: NumberFormat::invariant(),
         }));
-        let commit_pending = Rc::new(RefCell::new(false));
-        let judge = Rc::clone(&state);
-        let pending = Rc::clone(&commit_pending);
+        let judge = Rc::clone(&editor);
+        let asked = Rc::clone(&editor);
+        let speaker = Rc::clone(&editor);
         let field = TextField::new(Arc::clone(&font))
             .with_text(display_number::format(options.starting_value, -1))
-            .with_text_filter(move |inserted, typed| judge.borrow().can_type(inserted, typed))
-            .on_edit_complete(move |_| *pending.borrow_mut() = true);
+            .with_text_filter(move |inserted, typed| judge.state.borrow().can_type(inserted, typed))
+            .on_edit_complete(move |_| asked.commit_pending.set(true))
+            .with_access_owner(speaker);
         Ok(Self {
             bounds: Rect::default(),
             children: vec![Box::new(field)],
             base: WidgetBase::new(),
-            state,
-            commit_pending,
-            arrow_stepping: true,
-            on_edit_complete: None,
+            editor,
             font,
         })
     }
@@ -198,27 +195,15 @@ impl NumberEdit {
     /// Updates [`last_parsed_text`](Self::last_parsed_text).
     pub fn value(&self) -> f64 {
         let text = self.text();
-        self.state.borrow_mut().read_value(&text)
+        self.editor.state.borrow_mut().read_value(&text)
     }
 
     /// C# `Value` (setter): clamp to the range, remember it as the last good
     /// value and show it. A programmatic write fires no callback.
     pub fn set_value(&mut self, value: f64) {
-        let new_value = self.state.borrow().validate_range(value);
-        let old_readable = self.state.borrow().reads_as_number(&self.text());
-        let current = self.value();
-        let text = {
-            let mut st = self.state.borrow_mut();
-            st.last_value = new_value;
-            st.format_value(new_value)
-        };
+        let editor = Rc::clone(&self.editor);
         if let Some(field) = self.text_field_mut() {
-            field.set_text(text.as_str());
-            // C#: when the text could not be read, the caret goes to the end
-            // of the number that replaced it.
-            if new_value == current && !old_readable {
-                field.set_cursor_position(text.chars().count());
-            }
+            editor.set_value(field, value);
         }
     }
 
@@ -232,12 +217,12 @@ impl NumberEdit {
 
     /// C# `MinValue`.
     pub fn min_value(&self) -> f64 {
-        self.state.borrow().min_value
+        self.editor.state.borrow().min_value
     }
 
     /// C# `MinValue` setter (does not re-clamp the current value, as C#).
     pub fn set_min_value(&mut self, value: f64) -> Result<(), NumberEditError> {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.editor.state.borrow_mut();
         st.check_limit(value)?;
         st.min_value = value;
         Ok(())
@@ -245,12 +230,12 @@ impl NumberEdit {
 
     /// C# `MaxValue`.
     pub fn max_value(&self) -> f64 {
-        self.state.borrow().max_value
+        self.editor.state.borrow().max_value
     }
 
     /// C# `MaxValue` setter (does not re-clamp the current value, as C#).
     pub fn set_max_value(&mut self, value: f64) -> Result<(), NumberEditError> {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.editor.state.borrow_mut();
         st.check_limit(value)?;
         st.max_value = value;
         Ok(())
@@ -258,13 +243,13 @@ impl NumberEdit {
 
     /// The Up / Down step.
     pub fn increment(&self) -> f64 {
-        self.state.borrow().increment
+        self.editor.state.borrow().increment
     }
 
     /// C# `MaxDecimalsPlaces`: decimals shown (at most 10); `<= 0` shows the
     /// shortest round-trip text. Re-shows the current value, as C#.
     pub fn set_max_decimal_places(&mut self, places: i32) {
-        self.state.borrow_mut().max_decimal_places = places;
+        self.editor.state.borrow_mut().max_decimal_places = places;
         let value = self.value();
         self.set_value(value);
     }
@@ -277,7 +262,7 @@ impl NumberEdit {
 
     /// The separators the box shows and reads numbers with.
     pub fn number_format(&self) -> NumberFormat {
-        self.state.borrow().number_format
+        self.editor.state.borrow().number_format
     }
 
     /// The number part of C#'s `CultureInfo.CurrentCulture`: the decimal
@@ -287,11 +272,11 @@ impl NumberEdit {
     /// read is left as typed.
     pub fn set_number_format(&mut self, number_format: NumberFormat) {
         let text = self.text();
-        let readable = self.state.borrow().reads_as_number(&text);
+        let readable = self.editor.state.borrow().reads_as_number(&text);
         let value = self.value();
-        self.state.borrow_mut().number_format = number_format;
+        self.editor.state.borrow_mut().number_format = number_format;
         if readable {
-            let shown = self.state.borrow().format_value(value);
+            let shown = self.editor.state.borrow().format_value(value);
             if let Some(field) = self.text_field_mut() {
                 field.set_text(shown.as_str());
             }
@@ -308,7 +293,7 @@ impl NumberEdit {
     /// one also lets letters and spaces be typed, since whatever spelling
     /// the parser understands has to be typeable first.
     pub fn set_text_value_parser(&mut self, parser: Option<TextValueParser>) {
-        self.state.borrow_mut().parser = parser;
+        self.editor.state.borrow_mut().parser = parser;
     }
 
     /// Builder form of [`set_text_value_parser`](Self::set_text_value_parser).
@@ -324,23 +309,23 @@ impl NumberEdit {
     /// `None` when the value last came from a plain number. A commit keeps
     /// it across rewriting the text as the number.
     pub fn last_parsed_text(&self) -> Option<String> {
-        self.state.borrow().last_parsed_text.clone()
+        self.editor.state.borrow().last_parsed_text.clone()
     }
 
     /// C# `ClearLastParsedText`.
     pub fn clear_last_parsed_text(&mut self) {
-        self.state.borrow_mut().last_parsed_text = None;
+        self.editor.state.borrow_mut().last_parsed_text = None;
     }
 
     /// C# `AllowExpressionEntry`: text beginning with `=` may be typed (for
     /// an owner that takes expressions over through `on_change`), and a
     /// commit leaves such text alone.
     pub fn allow_expression_entry(&self) -> bool {
-        self.state.borrow().allow_expression_entry
+        self.editor.state.borrow().allow_expression_entry
     }
 
     pub fn set_allow_expression_entry(&mut self, allow: bool) {
-        self.state.borrow_mut().allow_expression_entry = allow;
+        self.editor.state.borrow_mut().allow_expression_entry = allow;
     }
 
     pub fn with_allow_expression_entry(mut self, allow: bool) -> Self {
@@ -351,8 +336,8 @@ impl NumberEdit {
     /// Whether Up / Down step the value (default on). Turn it off when the
     /// owner steps the value itself through the field's
     /// [`with_key_intercept`](TextField::with_key_intercept).
-    pub fn with_arrow_stepping(mut self, on: bool) -> Self {
-        self.arrow_stepping = on;
+    pub fn with_arrow_stepping(self, on: bool) -> Self {
+        self.editor.arrow_stepping.set(on);
         self
     }
 
@@ -363,8 +348,8 @@ impl NumberEdit {
 
     /// C# `EditComplete`: called after every commit (Enter, focus loss with
     /// changed text, Up / Down on a value it can step).
-    pub fn on_edit_complete(mut self, cb: impl FnMut(&NumberCommit) + 'static) -> Self {
-        self.on_edit_complete = Some(Box::new(cb));
+    pub fn on_edit_complete(self, cb: impl FnMut(&NumberCommit) + 'static) -> Self {
+        *self.editor.on_edit_complete.borrow_mut() = Some(Box::new(cb));
         self
     }
 
@@ -373,69 +358,18 @@ impl NumberEdit {
     /// commit the error value silently); an expression (`=...`, with
     /// expression entry on) is the owner's to read and is left as typed.
     pub fn commit(&mut self) {
-        let text = self.text();
-        let (readable, expression) = {
-            let st = self.state.borrow();
-            let expression = st.allow_expression_entry && text.trim_start().starts_with('=');
-            (st.commit_is_readable(&text), expression)
-        };
-        if !readable {
-            let last = self.state.borrow().last_value;
-            self.set_value(last);
-        } else if !expression {
-            // Reading the value decides where it came from, and writing it
-            // back clears that; hold the parsed entry across the write so the
-            // text the user actually typed is still readable to the commit.
-            let committed_value = self.value();
-            let committed_parsed = self.last_parsed_text();
-            self.set_value(committed_value);
-            self.state.borrow_mut().last_parsed_text = committed_parsed;
-        }
+        let editor = Rc::clone(&self.editor);
         if let Some(field) = self.text_field_mut() {
-            field.mark_text_committed();
-        }
-        // Every branch leaves the committed value as the last good one (an
-        // expression leaves the previous one standing); reading the text
-        // again here would clear the parsed entry just kept.
-        let commit = NumberCommit {
-            value: self.state.borrow().last_value,
-            text: self.text(),
-            last_parsed_text: self.last_parsed_text(),
-        };
-        if let Some(mut cb) = self.on_edit_complete.take() {
-            cb(&commit);
-            self.on_edit_complete = Some(cb);
+            editor.commit(field);
         }
     }
 
-    /// Up / Down: C# `Value = Value ± increment; OnEditComplete`, on text
-    /// the box can read. An empty or whitespace-only box steps its last good
-    /// value, the one Enter or focus loss would put back. Other text it
-    /// cannot read (a number still being typed such as `"-"`, `"."` or
-    /// `"-."`, letters, a half-typed parser entry such as `"2i"`, an
-    /// expression) would step from the error value and commit a number
-    /// nobody typed, so the step does nothing there: no commit, and the text
-    /// stays as typed to keep editing.
+    /// Up / Down (`editor.rs`).
     fn step(&mut self, up: bool) {
-        let text = self.text();
-        let value = if text.trim().is_empty() {
-            self.state.borrow().last_value
-        } else if self.state.borrow().step_is_readable(&text) {
-            self.value()
-        } else {
-            return;
-        };
-        let increment = self.increment();
-        self.set_value(if up {
-            value + increment
-        } else {
-            value - increment
-        });
-        self.commit();
-        // the whole stepped value selected, as a number spinner leaves it: a digit typed next
-        // replaces it, and the next Up / Down steps on from it (writing the text put the caret
-        // at the start, where a digit would go in front of the number)
-        self.select_all();
+        let editor = Rc::clone(&self.editor);
+        if let Some(field) = self.text_field_mut() {
+            editor.step(field, up);
+        }
     }
 
     /// Deliver `event` to the field directly, then run a commit it asked for.
@@ -444,16 +378,17 @@ impl NumberEdit {
             .children
             .first_mut()
             .map_or(EventResult::Ignored, |field| field.on_event(event));
-        if std::mem::take(&mut *self.commit_pending.borrow_mut()) {
-            self.commit();
-            crate::animation::request_draw();
+        let editor = Rc::clone(&self.editor);
+        if let Some(field) = self.text_field_mut() {
+            editor.commit_if_asked(field);
         }
         result
     }
 
     /// Whether Up / Down step the value now: stepping on, field editable.
     fn steps_on_arrows(&self) -> bool {
-        self.arrow_stepping && self.text_field().is_some_and(|field| !field.read_only)
+        self.text_field()
+            .is_some_and(|field| self.editor.steps_on_arrows(field))
     }
 }
 
@@ -484,6 +419,20 @@ impl Widget for NumberEdit {
         let Some(field) = self.children.first_mut() else {
             return Size::ZERO;
         };
+        // The field is what a screen reader is told of (`access.rs`), so the
+        // name the app gave the box goes to it; a box that kept it would be
+        // reported as a group around a field with no name.
+        if let Some(name) = self.base.access_name.take() {
+            if let Some(base) = field.widget_base_mut() {
+                base.access_name = Some(name);
+            }
+        }
+        if *self.editor.tooltip.borrow() != self.base.tooltip {
+            self.editor
+                .tooltip
+                .borrow_mut()
+                .clone_from(&self.base.tooltip);
+        }
         let size = field.layout(available);
         field.set_bounds(Rect::new(0.0, 0.0, size.width, size.height));
         size

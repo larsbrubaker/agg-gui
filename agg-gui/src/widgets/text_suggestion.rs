@@ -12,8 +12,9 @@
 //! hit testing) are `text_field/suggestions.rs`,
 //! `text_area/suggestions.rs` and `markdown_editing/editor_suggestions.rs`;
 //! the list's drawing is
-//! `text_suggestion/paint.rs`, and the names automation finds the list and
-//! its rows by are `text_suggestion/names.rs`.
+//! `text_suggestion/paint.rs`, the names automation finds the list and
+//! its rows by are `text_suggestion/names.rs`, and what a screen reader is
+//! told of them is `text_suggestion/access.rs`.
 //!
 //! Unlike a popup menu, where the highlighted row is the focused one, the
 //! keyboard focus never leaves the field: the user keeps typing and each edit
@@ -48,6 +49,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::text::{measure_advance, Font};
 use crate::widgets::popup::Popup;
 
+mod access;
 mod keys;
 mod names;
 mod paint;
@@ -202,6 +204,9 @@ pub(crate) struct State {
     pub(crate) is_open: bool,
     pub(crate) suggestions: TextSuggestionList,
     pub(crate) highlight: usize,
+    /// The user went to the highlighted row since the list was last asked,
+    /// rather than typed and had it highlighted for them (`access.rs`).
+    on_row: bool,
     /// What the list was last asked at ([`QueryKey`]); `None` while closed.
     last_query: Option<QueryKey>,
     /// Set while an accept rewrites the field, so the edit it makes is not
@@ -250,6 +255,7 @@ impl TextSuggestionController {
                 is_open: false,
                 suggestions: TextSuggestionList::empty(),
                 highlight: 0,
+                on_row: false,
                 last_query: None,
                 accepting: false,
                 first_visible_row: 0,
@@ -382,6 +388,7 @@ impl TextSuggestionController {
         }
         st.suggestions = list;
         st.highlight = 0;
+        st.on_row = false;
         st.first_visible_row = 0;
         st.font = Some(st.font_override.clone().unwrap_or(font));
         if !st.is_open {
@@ -431,6 +438,7 @@ impl TextSuggestionController {
             next.min(count - 1).max(0)
         };
         st.highlight = next as usize;
+        st.on_row = true;
         st.scroll_highlight_into_view();
     }
 
@@ -552,6 +560,7 @@ impl State {
             OPEN_LISTS.with(|c| c.set(c.get().saturating_sub(1)));
         }
         self.is_open = false;
+        self.on_row = false;
         self.suggestions = TextSuggestionList::empty();
         self.last_query = None;
     }

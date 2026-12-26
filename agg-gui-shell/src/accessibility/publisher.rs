@@ -191,7 +191,8 @@ impl Publisher {
     /// node, never what it carries: that may be a password.
     fn perform(&mut self, app: &mut App, request: &ActionRequest) -> bool {
         let (action, node) = (request.action, request.target_node.0);
-        let Some((id, asked)) = asked_action(request) else {
+        let has_text = |id| self.tree.node(id).is_some_and(|node| node.text.is_some());
+        let Some((id, asked)) = asked_action(request, has_text) else {
             log::debug!("agg-gui-shell: ignoring the accessibility request {action:?} of {node}");
             return false;
         };

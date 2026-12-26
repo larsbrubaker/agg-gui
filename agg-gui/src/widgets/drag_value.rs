@@ -13,6 +13,8 @@
 //!
 //! Typical use-case: property panels, inspector rows, compact parameter editors.
 
+mod access;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -119,6 +121,10 @@ pub struct DragValue {
     /// than in `children` so we can call `set_text` on value change
     /// without downcasting.
     value_label: Label,
+    /// The edit text as a screen reader is told of it (`drag_value/access.rs`).
+    access_line: super::access_line::AccessLine,
+    /// What a screen reader's click asks for the focus by.
+    focus_id: Option<crate::focus::FocusId>,
 }
 
 // ── Constructors & builder methods ─────────────────────────────────────────
@@ -158,6 +164,8 @@ impl DragValue {
             value_cell: None,
             last_value_text: initial_text,
             value_label,
+            access_line: Default::default(),
+            focus_id: None,
         }
     }
 
@@ -304,7 +312,12 @@ impl DragValue {
 
     fn update_from_drag(&mut self, current_x: f64) {
         let delta = (current_x - self.drag_start_x) * self.speed;
-        let raw = self.drag_start_value + delta;
+        self.change_value(self.drag_start_value + delta);
+    }
+
+    /// Take over the value a drag or a screen reader asks for, stepped and
+    /// clamped.
+    fn change_value(&mut self, raw: f64) {
         let old = self.value;
         self.value = self.apply_step_and_clamp(raw);
         self.sync_label();
@@ -317,6 +330,18 @@ impl DragValue {
                 cb(v);
             }
         }
+    }
+
+    /// Type `c` at the edit's caret if it can be in a number: a digit, '.' or
+    /// '-'. Returns whether it was.
+    fn type_char(&mut self, c: char) -> bool {
+        let allowed = c.is_ascii_digit() || c == '.' || (c == '-' && self.edit_cursor == 0);
+        if allowed {
+            let byte = self.cursor_byte_offset(self.edit_cursor);
+            self.edit_text.insert(byte, c);
+            self.edit_cursor += 1;
+        }
+        allowed
     }
 
     fn enter_edit_mode(&mut self) {
@@ -426,6 +451,18 @@ impl Widget for DragValue {
 
     fn is_focusable(&self) -> bool {
         true
+    }
+
+    fn focus_id(&self) -> Option<crate::focus::FocusId> {
+        self.focus_id
+    }
+
+    fn access_node(&self) -> Option<crate::AccessNode> {
+        Some(self.describe_access())
+    }
+
+    fn perform_access_action(&mut self, action: &crate::AccessAction, _part: Option<u64>) -> bool {
+        self.run_access_action(action)
     }
 
     fn margin(&self) -> Insets {
@@ -605,12 +642,7 @@ impl Widget for DragValue {
             Event::KeyDown { key, .. } if self.editing => {
                 match key {
                     Key::Char(c) => {
-                        // Only allow numeric input: digits, '.', '-'.
-                        if c.is_ascii_digit() || *c == '.' || (*c == '-' && self.edit_cursor == 0) {
-                            let byte = self.cursor_byte_offset(self.edit_cursor);
-                            self.edit_text.insert(byte, *c);
-                            self.edit_cursor += 1;
-                        }
+                        self.type_char(*c);
                     }
                     Key::Backspace => {
                         if self.edit_cursor > 0 {

@@ -110,7 +110,7 @@ impl RichMarkdownEditWidget {
         }));
         let focus_wanted = Rc::new(Cell::new(false));
         let wanted = Rc::clone(&focus_wanted);
-        let focus_id = super::format_toolbar::next_focus_id();
+        let focus_id = crate::focus::next_focus_id();
         state.on_focus_requested(Box::new(move || {
             wanted.set(true);
             crate::focus::request_focus(focus_id);

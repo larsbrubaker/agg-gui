@@ -9,6 +9,7 @@
 //! `TextArea`, is `text_suggestion/keys.rs`.
 
 use super::*;
+use crate::access::AccessAction;
 use crate::geometry::Point;
 pub(super) use crate::widgets::text_suggestion::AttachedSuggestions;
 use crate::widgets::text_suggestion::{
@@ -220,6 +221,26 @@ impl TextField {
             SuggestKey::Closed | SuggestKey::Pass | SuggestKey::ClosedPass => {}
         }
         action.is_taken()
+    }
+
+    /// The controller whose list a screen reader is told of. While the text is
+    /// masked there is none: the rows could complete the password.
+    pub(super) fn suggest_told(&self) -> Option<&TextSuggestionController> {
+        self.text_suggestions().filter(|_| !self.masking_active())
+    }
+
+    /// Do a screen reader's `action` if it is the list's; whether it was done.
+    pub(super) fn suggest_access(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let Some(ctrl) = self.suggest_told().cloned() else {
+            return false;
+        };
+        match ctrl.access_action(action, part) {
+            SuggestKey::Accept(index) if !self.read_only => self.suggest_accept(index),
+            SuggestKey::Moved => self.suggest_place(),
+            SuggestKey::Closed => {}
+            _ => return false,
+        }
+        true
     }
 
     /// Paint the open list (from `paint_global_overlay`), recording where the

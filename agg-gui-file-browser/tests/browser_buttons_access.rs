@@ -182,6 +182,12 @@ fn undo_and_redo_run_and_decline_while_greyed() {
 }
 
 #[test]
+fn the_search_box_has_a_name() {
+    let (screen, _state) = browser();
+    assert_eq!(screen.names(AccessRole::TextInput), ["Search"]);
+}
+
+#[test]
 fn the_search_boxs_clear_button_blanks_it() {
     let (mut screen, _state) = browser();
     // A press in the field, just left of the clear button; node bounds are the window's, Y down.

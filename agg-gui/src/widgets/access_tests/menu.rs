@@ -359,8 +359,35 @@ fn rows_with_widgets_are_those_widgets() {
     assert!(!screen.tree.perform(&mut screen.app, old, &click));
 }
 
+/// A number box says nothing itself: its field does, under its name.
+#[test]
+fn a_row_with_a_wrapped_field_is_that_field() {
+    let _desktop = desktop();
+    let mut menu = PopupMenu::new(vec![
+        MenuItem::widget_row(0, 30.0).keyboard_focusable().into(),
+        MenuItem::action("Done", "done").into(),
+    ]);
+    let (told, mut tell) = log::<f64>();
+    let options = NumberEditOptions {
+        starting_value: 5.0,
+        ..NumberEditOptions::default()
+    };
+    let edit = NumberEdit::new(font(), options)
+        .expect("valid options")
+        .on_edit_complete(move |c| tell(c.value))
+        .with_access_name("Width");
+    menu.set_row_widget(0, Box::new(Named::new("width", Box::new(edit))));
+    let (mut screen, ..) = open(menu);
+    let node = screen.named("Width");
+    assert_eq!(node.node.role, AccessRole::SpinButton);
+    assert_eq!(screen.text(node.id), "5");
+    assert!(ask(&mut screen, "Width", AccessAction::Increment));
+    assert_eq!(screen.text(node.id), "6");
+    assert_eq!(*told.borrow(), [6.0]);
+}
+
 /// The field at the top of a searching menu has the focus until a row takes
-/// it, and says nothing of its text.
+/// it, and is read and set as a field anywhere is.
 #[test]
 fn the_text_entry_is_the_active_part_while_the_highlight_is_on_it() {
     let _desktop = desktop();
@@ -368,12 +395,16 @@ fn the_text_entry_is_the_active_part_while_the_highlight_is_on_it() {
     items.extend(actions(&["Apple", "Pear"]));
     let mut menu = PopupMenu::new(items);
     let field = TextField::new(font())
-        .with_text("secret")
+        .with_text("ap")
         .with_access_name("Search");
     menu.set_row_widget(0, Box::new(field));
     let (mut screen, _, told) = open(menu);
-    let search = screen.named("Search").node;
-    assert_eq!((search.role, search.value), (AccessRole::Unknown, None));
+    let search = screen.named("Search");
+    assert_eq!(search.node.role, AccessRole::TextInput);
+    assert_eq!(screen.tree.text(search.id).as_deref(), Some("ap"));
+    let text = AccessAction::SetText("pear".into());
+    assert!(ask(&mut screen, "Search", text));
+    assert_eq!(screen.tree.text(search.id).as_deref(), Some("pear"));
     assert_eq!(screen.focused(), "Search");
     key(&mut screen, Key::ArrowDown);
     assert_eq!(screen.focused(), "Apple");
@@ -445,13 +476,13 @@ fn field_menu(field: TextField) -> Screen {
 }
 
 #[test]
-fn a_text_fields_menu_is_read_and_its_text_is_not() {
+fn a_text_fields_menu_is_a_part_of_it() {
     let _desktop = desktop();
-    let mut screen = field_menu(TextField::new(font()).with_text("secret"));
+    let mut screen = field_menu(TextField::new(font()).with_text("some text"));
     assert_eq!(
         screen.outline(),
         [
-            "Unknown field",
+            "TextInput field",
             "Menu -",
             "MenuItem Cut",
             "MenuItem Copy",
@@ -460,11 +491,22 @@ fn a_text_fields_menu_is_read_and_its_text_is_not() {
         ]
     );
     let field = screen.named("field").id;
-    assert!(!format!("{:?}", screen.all()).contains("secret"));
+    assert_eq!(screen.tree.text(field).as_deref(), Some("some text"));
+    // As the keys and the mouse, a client reaches only the menu.
+    for action in [
+        AccessAction::SetText("other".into()),
+        AccessAction::SetTextSelection {
+            anchor: 0,
+            caret: 4,
+        },
+    ] {
+        assert!(!ask(&mut screen, "field", action));
+    }
+    assert_eq!(screen.tree.text(field).as_deref(), Some("some text"));
     assert!(screen.named("Copy").node.disabled, "nothing is selected");
     assert!(!ask(&mut screen, "Copy", AccessAction::Click));
     assert!(ask(&mut screen, "Select All", AccessAction::Click));
-    assert_eq!(screen.outline(), ["Unknown field"]);
+    assert_eq!(screen.outline(), ["TextInput field"]);
     assert_eq!(screen.named("field").id, field);
     assert_eq!(screen.focused(), "field");
     // It did select: the menu offers to copy now.

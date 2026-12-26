@@ -101,16 +101,20 @@ impl RowWidgets {
     /// What the widget under `id` says of itself to an assistive technology,
     /// under the name the app gave it; `None` when it says nothing and does not
     /// take the keyboard (`takes_keys` says the row does, whatever the widget
-    /// answers). Only the widget itself: not its children or the parts it draws.
+    /// answers). Only the widget itself, or the one it wraps
+    /// ([`spoken_for`]): not its other children or the parts it draws.
     pub(super) fn access_node(&self, id: usize, takes_keys: bool) -> Option<AccessNode> {
         let rows = self.rows.borrow();
-        let widget = rows.iter().find(|r| r.id == id)?.widget.as_ref();
-        if !widget.is_visible() {
+        let host = rows.iter().find(|r| r.id == id)?.widget.as_ref();
+        let (_, widget) = spoken_for(host);
+        if !host.is_visible() || !widget.is_visible() {
             return None;
         }
         let mut node = describe(widget)
             .or_else(|| takes_keys.then(|| AccessNode::new(AccessRole::Unknown)))?;
-        node.disabled |= !widget.is_enabled();
+        // The name an app gave the wrapper, until its field has it.
+        node.name = node.name.or_else(|| describe(host)?.name);
+        node.disabled |= !host.is_enabled() || !widget.is_enabled();
         node.virtual_children.clear();
         node.active_child = None;
         node.bounds = None;
@@ -127,8 +131,11 @@ impl RowWidgets {
     /// Hand an assistive technology's `action` to the widget under `id`;
     /// returns whether it was done.
     pub(super) fn perform_access_action(&self, id: usize, action: &AccessAction) -> bool {
-        self.with(id, |w| deliver_action_from(w, &[], action, None))
-            .unwrap_or(false)
+        self.with(id, |w| {
+            let (path, _) = spoken_for(w);
+            deliver_action_from(w, &path, action, None)
+        })
+        .unwrap_or(false)
     }
 
     /// Forget hover / capture (the menu closed or reopened).
@@ -363,6 +370,21 @@ impl RowWidgets {
             _ => Some(result.max_consumed()),
         }
     }
+}
+
+/// The widget that says what `host` is, and the path to it: `host`, or the
+/// field a number box or a named wrapper has as its only child, where `host`
+/// says nothing itself.
+fn spoken_for(host: &dyn Widget) -> (Vec<usize>, &dyn Widget) {
+    let (mut path, mut widget) = (Vec::new(), host);
+    while widget.access_node().is_none() && !widget.is_focusable() {
+        let [child] = widget.children() else {
+            return (Vec::new(), host);
+        };
+        path.push(0);
+        widget = child.as_ref();
+    }
+    (path, widget)
 }
 
 trait MaxConsumed {

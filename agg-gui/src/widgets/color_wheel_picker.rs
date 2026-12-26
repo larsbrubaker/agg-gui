@@ -63,6 +63,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::access::AccessExt;
 use crate::color::Color;
 use crate::geometry::Rect;
 use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
@@ -338,7 +339,8 @@ impl ColorWheelPicker {
             .with_placeholder("#RRGGBB")
             .on_change(move |s| {
                 *pending_hex.borrow_mut() = Some(s.to_string());
-            });
+            })
+            .with_access_name("Hex color");
 
         let cancel = Button::new("Cancel", Arc::clone(&self.font))
             .with_font_size(self.font_size)
