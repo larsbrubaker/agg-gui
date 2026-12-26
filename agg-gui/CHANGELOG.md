@@ -219,6 +219,16 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   pasted back through the browser's `paste` event or a Paste button's asynchronous read, counts as
   the line copy only while it is the same text.
 
+### Changed
+
+- A `MarkdownView` with nothing to load pictures with (no provider, and no loader of its own, its
+  thread's or the process's) copies a picture in the selected text as its description instead of
+  its address, and leaves out HTML it does not draw, so what the copy is pasted into loads nothing
+  the view did not. The picture's right-click menu still copies its address when asked to: "Copy
+  Image URL", and "Copy Image" of a picture that is not loaded. A view that loads pictures copies as
+  before. A loader that refuses every picture counts as none when it says so with the new
+  `RemoteImageLoader::loads_pictures`, which answers `true` unless overridden.
+
 ### Fixed
 
 - A `ComboBox` whose `with_options_cell` list is replaced while it is open no longer reports the

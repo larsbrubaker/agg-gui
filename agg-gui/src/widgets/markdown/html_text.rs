@@ -68,9 +68,10 @@ pub(super) fn write_html_block(
 
 /// One HTML block as the HTML of a copy that has only what the view shows:
 /// drawn blocks with nothing but their alignment and text, any other as the
-/// text of its lines.
+/// text of its lines, or with no `as_text` as nothing.
 pub(super) fn shown_block_html(
     html: &str,
+    as_text: bool,
     aligns: &mut AlignStack,
     escape: impl Fn(&str) -> String,
 ) -> String {
@@ -82,7 +83,7 @@ pub(super) fn shown_block_html(
     let block = read_html_block(html);
     let mut before = String::new();
     let mut after = String::new();
-    let mut shown = !block.drawn_whole;
+    let mut shown = as_text && !block.drawn_whole;
     match block.kind {
         HtmlBlockKind::Open(align) => {
             aligns.push(align, shown);
@@ -93,7 +94,7 @@ pub(super) fn shown_block_html(
                 before = "</div>\n".to_string();
                 shown = open_shown;
             }
-            None => shown = true,
+            None => shown = as_text,
         },
         HtmlBlockKind::Row { tag, align, text } if !shown => {
             let (align, text) = (name(align), escape(&text));

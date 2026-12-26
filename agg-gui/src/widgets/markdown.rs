@@ -95,6 +95,8 @@ mod cell_links;
 #[cfg(test)]
 mod clipboard_selection_tests;
 mod colors;
+#[cfg(test)]
+mod copy_pictures_tests;
 mod emphasis;
 #[cfg(test)]
 mod end_spacing_tests;

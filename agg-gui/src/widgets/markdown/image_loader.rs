@@ -11,6 +11,8 @@
 //! when it has one) and no request is made, so tests and offline hosts never
 //! touch the network. This mirrors MatterCAD's `ImageLinkSimpleX`, which
 //! fetches through the app's `WebCache`, not by itself.
+//! A view with nothing to load pictures with also copies an image as its
+//! description, not its address, so nothing it is pasted into loads it either.
 //! The thread's loader exists so UI threads running side by side in one
 //! process (headless tests, one App each) never serve each other's views.
 //! [`HttpRemoteImageLoader`] is agg-gui's own fetcher
@@ -64,6 +66,16 @@ use super::{is_fetchable_url, ImageEntry, ImagePixels, ImageState};
 pub trait RemoteImageLoader: Send + Sync {
     /// Start loading `url`; complete `done` with the result.
     fn load(&self, url: &str, done: RemoteImageDone);
+
+    /// Whether this loader ever brings a picture. One that refuses them all
+    /// says `false`: a view that uses it copies its pictures as their
+    /// descriptions, without their addresses, as a view with no loader does.
+    /// That goes for copied text: the picture's right-click menu still copies
+    /// the address when asked to ("Copy Image URL", and "Copy Image", which has
+    /// no picture to copy). It is asked at each copy, so the answer can change.
+    fn loads_pictures(&self) -> bool {
+        true
+    }
 }
 
 /// The completion of one remote image load (see [`RemoteImageLoader`]).
@@ -390,6 +402,22 @@ impl super::MarkdownView {
         entry.state = Arc::new(Mutex::new(state));
         entry.animation = Default::default();
         crate::animation::request_layout();
+    }
+
+    /// Whether this view loads pictures: it has an image or sequence provider,
+    /// its loader (its own, else this thread's, else the process default)
+    /// loads any ([`RemoteImageLoader::loads_pictures`]), or it shows a
+    /// picture already loaded. A view that does not copies the pictures in a
+    /// selection as their descriptions.
+    pub(super) fn loads_pictures(&self) -> bool {
+        self.image_provider.is_some()
+            || self.sequence_provider.is_some()
+            || self
+                .remote_image_loader
+                .clone()
+                .or_else(remote_image_loader_on_this_thread)
+                .is_some_and(|loader| loader.loads_pictures())
+            || self.images_ready() > 0
     }
 
     /// How many of this view's images have their pixels.

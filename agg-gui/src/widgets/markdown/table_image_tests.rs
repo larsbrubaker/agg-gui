@@ -170,6 +170,8 @@ fn rust_only_a_cell_image_hit_tests_and_paints() {
 
 #[test]
 fn rust_only_partial_copy_keeps_images() {
+    // A view that loads pictures (`copy_pictures_tests.rs` has one that does not).
+    let view = |markdown| view_with_images(markdown, 4, 4, Size::new(600.0, 2000.0));
     let widget = view("Before ![para](p.png) after.\n\nMore text.\n");
     let text = widget.plain_text().to_string();
     let end = text.find("after").expect("after") + "after".len();

@@ -32,7 +32,9 @@ fn copy_payloads_are_the_visible_words_and_styled_html() {
     let mut view = MarkdownView::new(
         "# Markdown\n\nParagraph with [link](https://example.com) and `code`.\n\n```text\nlet x = 1;\n```\n\n| A | B |\n| --- | --- |\n| C | D |\n\n![Alt](image.png)",
         test_font(),
-    );
+    )
+    // C#'s view loads pictures, and copies them with their addresses.
+    .with_image_provider(|_| None);
     view.layout_markdown(Size::new(480.0, 2000.0));
 
     // A selected heading word: the word, and an <h1> styled as C# does.

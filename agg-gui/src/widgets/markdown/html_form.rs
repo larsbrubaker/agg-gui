@@ -40,12 +40,30 @@ pub fn markdown_html_collapsed(markdown: &str) -> String {
 /// The viewer's parse of `markdown` as HTML, before normalising (what
 /// `styled_html.rs` styles for the clipboard).
 pub(super) fn raw_html(markdown: &str) -> String {
-    raw_html_as(markdown, false)
+    raw_html_as(markdown, HtmlForm::default())
 }
 
-/// [`raw_html`], or with `html_as_text` the HTML of what a view that shows
-/// HTML as text shows ([`super::MarkdownView::with_html_as_text`]).
-pub(super) fn raw_html_as(markdown: &str, html_as_text: bool) -> String {
+/// How a view shows its source, for [`raw_html_as`] to write the same. The
+/// default writes all of the source: its HTML as it is, and every image.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HtmlForm {
+    /// HTML the view does not draw shows as text
+    /// ([`super::MarkdownView::with_html_as_text`]).
+    pub(super) html_as_text: bool,
+    /// The view has nothing to load pictures with, so an image is written as
+    /// its description: whatever the copy is pasted into would load it from
+    /// its address. HTML the view does not draw, which can name one too (an
+    /// `<img>`, a style), is left out or, with `html_as_text`, text.
+    pub(super) images_as_text: bool,
+}
+
+/// [`raw_html`] in the given form.
+pub(super) fn raw_html_as(markdown: &str, form: HtmlForm) -> String {
+    let HtmlForm {
+        html_as_text,
+        images_as_text,
+    } = form;
+    let only_what_shows = html_as_text || images_as_text;
     let (source, headerless) = viewer_source(markdown);
     let mut events: Vec<Event<'_>> = Vec::new();
     let mut code_depth = 0;
@@ -58,22 +76,48 @@ pub(super) fn raw_html_as(markdown: &str, html_as_text: bool) -> String {
     let paired_tags = pair_style_tags(&parsed);
     let mut html_blocks = HtmlBlocks::default();
     let mut aligns = AlignStack::default();
+    // The description of the image being read, when it is written as text.
+    let mut description = String::new();
     for (idx, (event, range)) in parsed.into_iter().zip(ranges).enumerate() {
-        if html_as_text {
+        if only_what_shows {
             match html_blocks.feed(&event) {
                 HtmlFeed::Pass => {}
                 HtmlFeed::Consumed => continue,
                 HtmlFeed::Block(html) => {
-                    let shown = shown_block_html(&html, &mut aligns, escape_text);
+                    let shown = shown_block_html(&html, html_as_text, &mut aligns, escape_text);
                     events.push(Event::Html(shown.into()));
                     continue;
                 }
             }
         }
         match event {
-            Event::InlineHtml(tag) if html_as_text && !paired_tags.contains_key(&idx) => {
-                events.push(Event::Text(tag));
+            Event::Start(Tag::Image { .. }) if images_as_text => image_depth += 1,
+            Event::End(TagEnd::Image) if images_as_text => {
+                image_depth -= 1;
+                if image_depth == 0 {
+                    let text = image_label(description.trim()).to_string();
+                    events.push(Event::Text(text.into()));
+                    description.clear();
+                }
             }
+            Event::Text(text) | Event::Code(text) if images_as_text && image_depth > 0 => {
+                description.push_str(&text);
+            }
+            Event::SoftBreak | Event::HardBreak if images_as_text && image_depth > 0 => {
+                description.push(' ');
+            }
+            Event::InlineHtml(tag) if only_what_shows && !paired_tags.contains_key(&idx) => {
+                if !html_as_text {
+                    continue;
+                }
+                if images_as_text && image_depth > 0 {
+                    description.push_str(&tag);
+                } else {
+                    events.push(Event::Text(tag));
+                }
+            }
+            // Emphasis inside a description.
+            _ if images_as_text && image_depth > 0 => {}
             Event::Start(Tag::CodeBlock(_)) => {
                 code_depth += 1;
                 events.push(event);
@@ -136,6 +180,15 @@ pub(super) fn raw_html_as(markdown: &str, html_as_text: bool) -> String {
     let mut out = String::new();
     html::push_html(&mut out, events.into_iter());
     out.replace("<thead><tr></tr></thead>", "")
+}
+
+/// The text an image with description `alt` shows until its picture has loaded.
+pub(super) fn image_label(alt: &str) -> &str {
+    if alt.is_empty() {
+        "image"
+    } else {
+        alt
+    }
 }
 
 /// A text event split into its plain text and its extension spans, each span

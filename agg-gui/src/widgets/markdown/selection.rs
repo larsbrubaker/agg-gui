@@ -21,6 +21,7 @@ use crate::geometry::{Point, Rect};
 use crate::text::{measure_advance, measure_advance_with, Font, TextShapeHints};
 
 use super::cell_images::{images_of, LaidCellImage};
+use super::html_form::{image_label, HtmlForm};
 use super::styled_html::{style_html_fragment, to_styled_html_as};
 use super::table_style::cell_content_x;
 use super::{
@@ -230,7 +231,7 @@ impl MarkdownView {
                                 height: image_h,
                                 ..
                             } => {
-                                let label = if alt.is_empty() { "image" } else { alt };
+                                let label = image_label(alt);
                                 self.push_fragment(SelectableFragment {
                                     range: 0..0,
                                     text: label.to_string(),
@@ -395,7 +396,7 @@ impl MarkdownView {
                 Some(k) => {
                     let image = &cell.images[k];
                     let alt = &image.image.alt;
-                    let label = if alt.is_empty() { "image" } else { alt };
+                    let label = image_label(alt);
                     self.push_fragment(SelectableFragment {
                         range: 0..0,
                         text: label.to_string(),
@@ -598,7 +599,9 @@ impl MarkdownView {
     /// The plain text and styled HTML a copy of `range` writes (MarkdigAgg's
     /// `GetSelectionClipboardData`): the selected words, and their markup
     /// styled with the view's HTML theme, or the whole document as styled
-    /// HTML when the selection covers all of it.
+    /// HTML when the selection covers all of it. A picture is copied with its
+    /// address only by a view that loads pictures
+    /// ([`loads_pictures`](Self::loads_pictures)), else as its description.
     pub(super) fn copy_payloads(&self, range: Range<usize>) -> (String, String) {
         let plain = self
             .selectable_text
@@ -609,7 +612,14 @@ impl MarkdownView {
             && range.end == self.selectable_text.len()
             && !self.markdown.trim().is_empty()
         {
-            to_styled_html_as(&self.markdown, &self.html_theme, self.html_as_text)
+            to_styled_html_as(
+                &self.markdown,
+                &self.html_theme,
+                HtmlForm {
+                    html_as_text: self.html_as_text,
+                    images_as_text: !self.loads_pictures(),
+                },
+            )
         } else {
             style_html_fragment(
                 &super::rich_html::selection_html(self, range),

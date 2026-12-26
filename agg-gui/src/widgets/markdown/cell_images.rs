@@ -230,7 +230,7 @@ impl MarkdownView {
             let icon_room = self.paint_placeholder_icon(ctx, x, y, height, colors.text);
             ctx.set_fill_color(colors.dim_text);
             ctx.set_font_size(self.font_size * 0.85);
-            let label = if alt.is_empty() { "image" } else { alt };
+            let label = super::html_form::image_label(alt);
             ctx.fill_text(label, x + 8.0 + icon_room, y + height * 0.5);
             ctx.set_font_size(restore_font_size);
             ctx.set_fill_color(colors.text);

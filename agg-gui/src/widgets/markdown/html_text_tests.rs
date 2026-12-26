@@ -19,6 +19,8 @@ fn view(markdown: &str, as_text: bool) -> MarkdownView {
     let font = Arc::new(Font::from_slice(TEST_FONT).expect("test font"));
     let mut view = MarkdownView::new(markdown, font)
         .with_end_spacing(false)
+        // A view that loads pictures copies the document's HTML as written.
+        .with_image_provider(|_| None)
         .with_html_as_text(as_text);
     view.layout(size);
     view

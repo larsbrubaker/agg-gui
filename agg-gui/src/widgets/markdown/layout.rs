@@ -288,7 +288,7 @@ impl MarkdownView {
             let scale = (max_w / iw).min(1.0);
             (iw * scale, ih * scale)
         } else {
-            let label = if alt.is_empty() { "image" } else { alt };
+            let label = super::html_form::image_label(alt);
             let w = self.text_width(label, LineStyle::Body) + 16.0 + self.placeholder_icon_room();
             (w.min(max_w), self.font_size * 1.45)
         }

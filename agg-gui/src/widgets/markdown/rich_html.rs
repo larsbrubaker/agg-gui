@@ -16,11 +16,12 @@
 //! selection's HTML dropped every image (only a select-all, which copies the
 //! whole document's HTML, kept them).  Here a selected image copies as
 //! `<img src alt>` in a paragraph or a table cell
-//! (`rust_only_partial_copy_keeps_images`).
+//! (`rust_only_partial_copy_keeps_images`), from a view that loads pictures.
 
 use std::ops::Range;
 
 use super::cell_images::images_of;
+use super::html_form::image_label;
 use super::selection::{escape_attr, escape_html, SelectableFragment, SelectableKind};
 use super::{emphasis, LayoutItem, LineStyle, MarkdownRunStyle, MarkdownView};
 
@@ -91,7 +92,11 @@ fn render_block(
 ) -> String {
     let first = block[0];
     if let Some(table) = first.place.table {
-        return view.items.get(table).map(render_table).unwrap_or_default();
+        return view
+            .items
+            .get(table)
+            .map(|item| render_table(view, item))
+            .unwrap_or_default();
     }
     if matches!(first.kind, SelectableKind::Rule) {
         // C#: a rule copies only when the selection runs across it.
@@ -135,7 +140,7 @@ fn render_block(
         // A list item's marker ("• ", "1. ") is the list's, not the item's text.
         let start = if i == 0 { start.max(marker_len) } else { start };
         if start < end {
-            push_inline(fragment, &text[start..end], style, &mut inner);
+            push_inline(view, fragment, &text[start..end], style, &mut inner);
         }
     }
     let tag = match style {
@@ -171,7 +176,13 @@ fn goes_on(fragment: &SelectableFragment, next: &SelectableFragment) -> bool {
 }
 
 /// One fragment's selected text as inline HTML.
-fn push_inline(fragment: &SelectableFragment, selected: &str, style: LineStyle, out: &mut String) {
+fn push_inline(
+    view: &MarkdownView,
+    fragment: &SelectableFragment,
+    selected: &str,
+    style: LineStyle,
+    out: &mut String,
+) {
     match &fragment.kind {
         SelectableKind::Text { link, code, .. } => {
             let heading = matches!(
@@ -194,7 +205,7 @@ fn push_inline(fragment: &SelectableFragment, selected: &str, style: LineStyle, 
             out.push_str(&escape_html(selected));
         }
         SelectableKind::Rule => {}
-        SelectableKind::Image { url, alt, .. } => push_img(url, alt, out),
+        SelectableKind::Image { url, alt, .. } => push_img(view, url, alt, out),
     }
 }
 
@@ -219,7 +230,7 @@ fn emphasized(mut html: String, run: MarkdownRunStyle, strong_allowed: bool) -> 
 /// C# `RenderTable`: every row of a table the selection touches, header
 /// rows in `<thead>` as `<th>`, the rest in `<tbody>` as `<td>`, a cell's
 /// links as `<a href>`.
-fn render_table(item: &LayoutItem) -> String {
+fn render_table(view: &MarkdownView, item: &LayoutItem) -> String {
     let LayoutItem::Table {
         rows,
         cell_styles,
@@ -260,7 +271,7 @@ fn render_table(item: &LayoutItem) -> String {
                 }
                 pos = pos.max(cut);
                 if let Some(image) = images.get(k) {
-                    push_img(&image.image.url, &image.image.alt, &mut html);
+                    push_img(view, &image.image.url, &image.image.alt, &mut html);
                 }
             }
             html.push_str(&format!("</{tag}>"));
@@ -286,7 +297,14 @@ fn render_table(item: &LayoutItem) -> String {
     html
 }
 
-fn push_img(url: &str, alt: &str, out: &mut String) {
+/// An image: `<img>` in a copy from a view that loads pictures, else the
+/// description it shows, so nothing the copy is pasted into loads it either.
+fn push_img(view: &MarkdownView, url: &str, alt: &str, out: &mut String) {
+    if !view.loads_pictures() {
+        // The view's gap between an image and the text beside it.
+        out.push_str(&format!(" {} ", escape_html(image_label(alt))));
+        return;
+    }
     out.push_str("<img src=\"");
     out.push_str(&escape_attr(url));
     out.push_str("\" alt=\"");
