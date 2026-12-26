@@ -6,6 +6,7 @@
 //! and by the edit funnels that need to keep the caret on screen.
 
 use super::*;
+use crate::widgets::text_field_core::floor_char_boundary;
 
 impl TextField {
     /// Convert a pixel x position (in text-local space) to a byte offset in
@@ -42,7 +43,11 @@ impl TextField {
                 self.edit.borrow_mut().cursor = new_cur;
             }
             SelectGranularity::Word => {
-                let (pivot_start, pivot_end) = self.select_pivot;
+                // The text may have changed since the press (keys, undo, the
+                // app), and the word with it.
+                let (start, end) = self.select_pivot;
+                let pivot_start = floor_char_boundary(text, start);
+                let pivot_end = floor_char_boundary(text, end);
                 let (cs, ce) = word_range_at(text, new_cur);
                 let mut st = self.edit.borrow_mut();
                 if new_cur >= pivot_end {

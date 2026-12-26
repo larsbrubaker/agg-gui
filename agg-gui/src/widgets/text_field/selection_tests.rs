@@ -149,3 +149,53 @@ fn set_text_starts_the_caret_at_zero_and_set_cursor_position_moves_it() {
     f.set_text("héllo");
     assert_eq!(f.cursor_pos(), "hé".len());
 }
+
+fn key(f: &mut TextField, key: Key, ctrl: bool) {
+    let modifiers = Modifiers {
+        ctrl,
+        ..Modifiers::default()
+    };
+    f.on_event(&Event::KeyDown { key, modifiers });
+}
+
+/// The word a double-click selected can be gone while the button is still
+/// down. The drag goes on from what is left of it, and typing over the
+/// selection does not panic.
+#[test]
+fn a_word_drag_goes_on_in_a_text_that_changed() {
+    use crate::platform::{override_platform_for_thread, Platform};
+    let _windows = override_platform_for_thread(Platform::Windows);
+    type Change = fn(&mut TextField);
+    let by_keys: Change = |f| (0..5).for_each(|_| key(f, Key::Backspace, false));
+    let by_undo: Change = |f| key(f, Key::Char('z'), true);
+    // The word was at 4..7; what typing "x" leaves after a drag to the left
+    // end of the changed text, and to its right end.
+    let cases: [(Change, &str, &str); 4] = [
+        (by_keys, "x", " thrx"),
+        (by_undo, "x", "x"),
+        (|f| f.set_text("ab"), "x", "abx"),
+        // 7 is inside a character.
+        (|f| f.set_text("ééééé"), "xéé", "ééx"),
+    ];
+    for (i, (change, left, right)) in cases.into_iter().enumerate() {
+        for (x, expected) in [(0.0, left), (390.0, right)] {
+            let text = "one two three";
+            let mut f = laid_out("");
+            text.chars().for_each(|c| key(&mut f, Key::Char(c), false));
+            let pos = Point::new(x_for_offset(&f, text, 5), 16.0);
+            press(&mut f, pos.x);
+            f.on_event(&Event::MouseDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            });
+            assert_eq!(f.selection(), "two");
+            change(&mut f);
+            f.on_event(&Event::MouseMove {
+                pos: Point::new(x, 16.0),
+            });
+            key(&mut f, Key::Char('x'), false);
+            assert_eq!(f.text(), expected, "case {i}, to {x}");
+        }
+    }
+}

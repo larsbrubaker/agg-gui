@@ -46,6 +46,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   end of a paragraph whose last line was exactly full was enough.
 - A `TextArea` whose caret or selection an app put inside a character of several bytes no longer
   panics on the next edit, move, copy or composition.
+- A `TextField` whose text got shorter (keys, undo, `set_text`) while the mouse still held a
+  double-clicked word no longer panics on the next edit after the mouse moves.
 
 ## [0.10.0] - 2026-12-26
 
