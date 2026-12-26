@@ -218,6 +218,7 @@ pub use node::{
 pub use stamp::AccessStamp;
 pub(crate) use stamp::Identity;
 pub use tree::{AccessSnapshotNode, AccessTree, AccessUpdate};
+pub(crate) use walk::describe;
 
 #[cfg(test)]
 mod tests;

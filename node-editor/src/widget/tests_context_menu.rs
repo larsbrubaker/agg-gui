@@ -2,7 +2,8 @@
 //! node context menu (`NodeGraphModel::node_context_menu` /
 //! `on_node_context_action`, `widget/popup.rs`), the keyboard-delete gate
 //! (`NodeGraphModel::can_delete_from_keyboard`) and
-//! [`NodeEditor::select_node`] / [`NodeEditorCommand::SelectNode`].
+//! [`NodeEditor::select_node`] / [`NodeEditorCommand::SelectNode`], and the
+//! open menu as a screen reader reads and runs it.
 //! Shares the `Memory` model fixture via [`super::tests_common`].
 
 use super::tests_common::{fixture_with_typed_handle, mk_node, seed_nodes, Memory};
@@ -214,4 +215,22 @@ fn right_click_outside_the_selection_selects_only_that_node() {
     let memory = typed.lock().unwrap();
     assert_eq!(memory.nodes.len(), 1);
     assert_eq!(memory.nodes[0].id, NodeId(1));
+}
+
+#[test]
+fn a_screen_reader_reads_the_open_menu_and_runs_its_row() {
+    use agg_gui::{AccessAction, AccessRole};
+    let (mut editor, typed) = editor_with_two_nodes();
+    assert!(editor.access_node().is_none(), "nothing while it is closed");
+    right_click(&mut editor, 60.0, 240.0);
+    let node = editor.access_node().expect("the open menu");
+    let menu = &node.virtual_children[0];
+    assert_eq!(menu.node.role, AccessRole::Menu);
+    assert_eq!(node.active_child, Some(menu.key));
+    let delete = &menu.node.virtual_children[0];
+    assert_eq!(delete.node.name.as_deref(), Some("Delete"));
+    assert!(!editor.perform_access_action(&AccessAction::Click, Some(menu.key)));
+    assert!(editor.perform_access_action(&AccessAction::Click, Some(delete.key)));
+    assert_eq!(typed.lock().unwrap().nodes.len(), 1);
+    assert!(editor.access_node().is_none());
 }

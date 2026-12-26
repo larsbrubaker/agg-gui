@@ -24,6 +24,7 @@ mod bar;
 mod items_update;
 mod labels;
 mod named_rows;
+mod popup_access;
 mod popup_local;
 mod popup_paint;
 mod top_menu;
@@ -274,15 +275,22 @@ impl PopupMenu {
             }
         }
         let result = self.state.handle_event(&mut self.items, event, viewport);
-        if !self.row_widgets.is_empty() {
-            if self.state.open {
-                let hover = self.state.hover_path.clone();
-                self.row_widgets.sync_focus(&self.items, hover.as_deref());
-            } else {
-                self.row_widgets.forget_focus();
-            }
-        }
+        self.sync_row_focus();
         result
+    }
+
+    /// Hands the focus to the row widget the highlight is on now, or takes it
+    /// away with the menu closed.
+    fn sync_row_focus(&mut self) {
+        if self.row_widgets.is_empty() {
+            return;
+        }
+        if self.state.open {
+            let hover = self.state.hover_path.as_deref();
+            self.row_widgets.sync_focus(&self.items, hover);
+        } else {
+            self.row_widgets.forget_focus();
+        }
     }
 
     /// Return `true` if `pos` falls inside any of the popup's currently

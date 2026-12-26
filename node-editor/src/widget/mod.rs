@@ -149,8 +149,8 @@ use std::sync::{Arc, Mutex};
 
 use agg_gui::widget::{BackbufferKind, BackbufferSpec, BackbufferState};
 use agg_gui::{
-    DrawCtx, Event, EventResult, HAnchor, Insets, MenuResponse, PopupMenu, Rect, Size, VAnchor,
-    Widget, WidgetBase,
+    DrawCtx, Event, EventResult, HAnchor, Insets, PopupMenu, Rect, Size, VAnchor, Widget,
+    WidgetBase,
 };
 
 use crate::draw::{CanvasPalette, SocketSide};
@@ -524,6 +524,14 @@ impl Widget for NodeEditor {
         self.popup.is_open() || self.add_menu_overlay_open()
     }
 
+    fn access_node(&self) -> Option<agg_gui::AccessNode> {
+        self.popup_access_node()
+    }
+
+    fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {
+        self.popup_access_action(action, part)
+    }
+
     fn h_anchor(&self) -> HAnchor {
         self.base.h_anchor
     }
@@ -667,14 +675,8 @@ impl Widget for NodeEditor {
             }
         }
         if self.popup.is_open() {
-            let viewport = Size::new(self.bounds.width, self.bounds.height);
-            let (result, response) = self.popup.handle_event(event, viewport);
-            if let MenuResponse::Action(action) = response {
-                self.handle_popup_action(&action);
-                self.popup.close();
-            } else if let MenuResponse::Closed = response {
-                self.popup.close();
-            }
+            let (result, response) = self.popup.handle_event(event, self.popup_viewport());
+            self.run_popup_response(response);
             if result.is_consumed() {
                 return EventResult::Consumed;
             }

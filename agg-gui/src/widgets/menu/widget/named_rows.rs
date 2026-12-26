@@ -19,7 +19,7 @@
 use crate::geometry::{Rect, Size};
 use crate::NamedTarget;
 
-use super::super::geometry::item_at_path;
+use super::super::geometry::{item_at_path, PopupLayout};
 use super::super::model::MenuItem;
 use super::PopupMenu;
 
@@ -41,31 +41,18 @@ impl PopupMenu {
     /// target carries the row's enabled flag and its item path
     /// (`Vec<usize>`) as its object. Nothing while the popup is closed.
     pub fn named_row_targets(&self, name: &str, viewport: Size, out: &mut Vec<NamedTarget>) {
-        let origin = self.root_origin();
         for layout in self.state.layouts(&self.items, viewport) {
-            for row in &layout.rows {
-                let Some(index) = row.item_index else {
-                    continue;
-                };
-                let mut path = layout.path_prefix.clone();
-                path.push(index);
-                let Some(item) = item_at_path(&self.items, &path) else {
-                    continue;
-                };
+            let panel = self.to_host(layout.rect);
+            for (path, item, row) in self.rows_of(&layout) {
                 if item.widget_row.is_some() || menu_row_name(item) != name {
                     continue;
                 }
-                let bottom = row.rect.y.max(layout.rect.y);
-                let top = (row.rect.y + row.rect.height).min(layout.rect.y + layout.rect.height);
+                let bottom = row.y.max(panel.y);
+                let top = (row.y + row.height).min(panel.y + panel.height);
                 if top <= bottom {
                     continue;
                 }
-                let rect = Rect::new(
-                    row.rect.x - origin.x,
-                    bottom - origin.y,
-                    row.rect.width,
-                    top - bottom,
-                );
+                let rect = Rect::new(row.x, bottom, row.width, top - bottom);
                 out.push(
                     NamedTarget::new(rect)
                         .with_enabled(item.enabled)
@@ -73,5 +60,31 @@ impl PopupMenu {
                 );
             }
         }
+    }
+
+    /// The rows of the open level `layout`, separators left out: each one's
+    /// path, its item, and where it is in the host widget's local space, not
+    /// cut to a panel that scrolls. `popup_access.rs` reports the same rows.
+    pub(super) fn rows_of<'a>(
+        &'a self,
+        layout: &'a PopupLayout,
+    ) -> impl Iterator<Item = (Vec<usize>, &'a MenuItem, Rect)> + 'a {
+        layout.rows.iter().filter_map(|row| {
+            let mut path = layout.path_prefix.clone();
+            path.push(row.item_index?);
+            let item = item_at_path(&self.items, &path)?;
+            Some((path, item, self.to_host(row.rect)))
+        })
+    }
+
+    /// `rect` of the popup's space in the host widget's local space.
+    pub(super) fn to_host(&self, rect: Rect) -> Rect {
+        let origin = self.root_origin();
+        Rect::new(
+            rect.x - origin.x,
+            rect.y - origin.y,
+            rect.width,
+            rect.height,
+        )
     }
 }

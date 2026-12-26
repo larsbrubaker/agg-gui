@@ -672,6 +672,14 @@ impl Widget for MarkdownView {
         self.context_menu.is_some()
     }
 
+    fn access_node(&self) -> Option<crate::AccessNode> {
+        self.context_menu_access_node()
+    }
+
+    fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {
+        self.context_menu_access_action(action, part)
+    }
+
     fn paint_global_overlay(&mut self, ctx: &mut dyn DrawCtx) {
         self.paint_context_menu(ctx);
     }

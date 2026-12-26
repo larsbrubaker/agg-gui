@@ -525,6 +525,14 @@ impl Widget for DocumentTabs {
         self.menu.as_ref().is_some_and(menu::TabMenu::is_open)
     }
 
+    fn access_node(&self) -> Option<crate::AccessNode> {
+        self.menu_access_node()
+    }
+
+    fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {
+        self.menu_access_action(action, part)
+    }
+
     fn hit_test_global_overlay(&self, _local_pos: Point) -> bool {
         self.has_active_modal()
     }

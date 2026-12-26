@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use crate::access::{AccessAction, AccessNode, AccessRole};
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult};
 use crate::geometry::Point;
@@ -81,7 +82,26 @@ impl DocumentTabs {
             return EventResult::Consumed;
         }
         let (result, response) = open.menu.handle_local_event(event, current_viewport());
-        let id = open.id;
+        match response {
+            MenuResponse::None => {
+                if !open.menu.is_open() {
+                    self.close_menu();
+                }
+                result
+            }
+            _ => {
+                self.run_menu_response(response);
+                EventResult::Consumed
+            }
+        }
+    }
+
+    /// Close the menu once a row was chosen or it was dismissed, and send a
+    /// chosen action to the app.
+    fn run_menu_response(&mut self, response: MenuResponse) {
+        let Some(id) = self.menu.as_ref().map(TabMenu::tab_id) else {
+            return;
+        };
         match response {
             MenuResponse::Action(action) => {
                 self.close_menu();
@@ -90,19 +110,28 @@ impl DocumentTabs {
                 if let Some(index) = index {
                     self.emit(DocumentTabsEvent::MenuAction { index, id, action });
                 }
-                EventResult::Consumed
             }
-            MenuResponse::Closed => {
-                self.close_menu();
-                EventResult::Consumed
-            }
-            MenuResponse::None => {
-                if !open.menu.is_open() {
-                    self.close_menu();
-                }
-                result
-            }
+            MenuResponse::Closed => self.close_menu(),
+            MenuResponse::None => {}
         }
+    }
+
+    /// The open menu for a screen reader (`menu/widget/popup_access.rs`);
+    /// the tabs themselves are not described.
+    pub(super) fn menu_access_node(&self) -> Option<AccessNode> {
+        let menu = &self.menu.as_ref()?.menu;
+        menu.host_access_node(AccessRole::Group, current_viewport())
+    }
+
+    /// Do a screen reader's `action` on the open menu's row `part`.
+    pub(super) fn menu_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let response = self.menu.as_mut().and_then(|open| {
+            open.menu
+                .perform_access_action(action, part, current_viewport())
+        });
+        let done = response.is_some();
+        self.run_menu_response(response.unwrap_or(MenuResponse::None));
+        done
     }
 
     /// Close the menu (its tab went away, or it finished).

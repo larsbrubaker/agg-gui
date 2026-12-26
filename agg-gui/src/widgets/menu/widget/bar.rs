@@ -8,6 +8,8 @@
 //! `widget/mod.rs` (`PopupMenu`) and `state.rs`; geometry constants in
 //! `geometry.rs`. What serves a menu with a text entry (its row widgets, the
 //! highlight on the field, rows replaced while open) is `bar_text_entry.rs`.
+//! What a screen reader is told and does, and what follows a menu's response,
+//! is `bar_access.rs`.
 
 use std::sync::Arc;
 
@@ -29,6 +31,8 @@ use super::labels::BarLabels;
 use super::top_menu::{MenuTitle, TopMenu};
 use super::{is_touch_synthesized, MenuOrientation, PopupMenu};
 
+#[path = "bar_access.rs"]
+mod access;
 #[path = "bar_text_entry.rs"]
 mod text_entry;
 
@@ -380,14 +384,7 @@ impl MenuBar {
         let len = self.menus.len() as isize;
         for step in 1..len {
             let next = (current as isize + delta * step).rem_euclid(len) as usize;
-            if self.open_menu(next) {
-                // The keyboard opened this one, so it is sized for the
-                // mouse (unless the device is a phone or tablet), whatever
-                // the press before it was.
-                self.popup
-                    .state
-                    .set_touch_sized(crate::input_profile::is_mobile_touch());
-                self.sync_popup_measure();
+            if self.open_menu_without_press(next) {
                 break;
             }
         }
@@ -594,6 +591,14 @@ impl Widget for MenuBar {
         self.popup.is_open()
     }
 
+    fn access_node(&self) -> Option<crate::AccessNode> {
+        Some(self.describe_access())
+    }
+
+    fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {
+        self.run_access_action(action, part)
+    }
+
     fn modal_text_input_active(&self) -> bool {
         self.popup.text_entry_focused()
     }
@@ -703,25 +708,7 @@ impl Widget for MenuBar {
                 }
             }
             let (result, response) = self.popup.handle_event(event, current_viewport());
-            if let MenuResponse::Action(action) = response {
-                if let Some(idx) = self.open_index {
-                    self.menus[idx].items = self.popup.items.clone();
-                }
-                (self.on_action)(&action);
-                if !self.popup.is_open() {
-                    self.open_index = None;
-                    self.cache.invalidate();
-                }
-            } else if matches!(response, MenuResponse::Closed) {
-                self.open_index = None;
-                // Suppress the hover highlight on the menu the cursor
-                // is still over — without this, click-to-close-toggle
-                // leaves the bar item painted in the hover tint and
-                // reads as "still selected".  Cleared once the cursor
-                // moves to a different top-menu (or off the bar).
-                self.suppress_hover_for = self.hover_index;
-                self.cache.invalidate();
-            }
+            self.run_menu_response(response);
             if result.is_consumed() {
                 return result;
             }
@@ -765,18 +752,11 @@ impl Widget for MenuBar {
                 .map(MenuResponse::Action)
                 .unwrap_or(MenuResponse::None)
         };
-        if let MenuResponse::Action(action) = response {
-            if let Some(idx) = self.open_index {
-                self.menus[idx].items = self.popup.items.clone();
-            }
-            (self.on_action)(&action);
-            if !self.popup.is_open() {
-                self.open_index = None;
-                self.cache.invalidate();
-            }
-            EventResult::Consumed
-        } else {
-            EventResult::Ignored
+        let fired = matches!(response, MenuResponse::Action(_));
+        self.run_menu_response(response);
+        match fired {
+            true => EventResult::Consumed,
+            false => EventResult::Ignored,
         }
     }
 

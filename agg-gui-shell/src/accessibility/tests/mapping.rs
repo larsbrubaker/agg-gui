@@ -145,6 +145,21 @@ fn what_opens_and_what_is_chosen_carries_over() {
     assert_eq!(nowhere.level(), None);
 }
 
+#[test]
+fn a_shortcut_is_read_with_the_description() {
+    let described = |description: Option<&str>, shortcut: Option<&str>| {
+        let mut node = AccessNode::new(AccessRole::MenuItem).with_name("Save");
+        node.description = description.map(str::to_owned);
+        node.shortcut = shortcut.map(str::to_owned);
+        described_node(&node).description().map(str::to_owned)
+    };
+    assert_eq!(described(None, None), None);
+    assert_eq!(described(Some("To disk"), None).as_deref(), Some("To disk"));
+    assert_eq!(described(None, Some("Ctrl+S")).as_deref(), Some("Ctrl+S"));
+    let both = described(Some("To disk"), Some("Ctrl+S"));
+    assert_eq!(both.as_deref(), Some("To disk (Ctrl+S)"));
+}
+
 /// As the platform adapters ask: an item's count is looked up above it, a
 /// combo box is opened by `Expand`, a chosen option is found in its list.
 #[test]

@@ -144,6 +144,25 @@ impl Widget for MenuDemo {
         self.context_menu.is_open()
     }
 
+    /// The open context menu, for a screen reader.
+    fn access_node(&self) -> Option<agg_gui::AccessNode> {
+        self.context_menu.host_access_node(
+            agg_gui::AccessRole::Group,
+            agg_gui::widget::current_viewport(),
+        )
+    }
+
+    fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {
+        let viewport = agg_gui::widget::current_viewport();
+        let response = self
+            .context_menu
+            .perform_access_action(action, part, viewport);
+        if let Some(MenuResponse::Action(action)) = &response {
+            push_log(&self.log, action);
+        }
+        response.is_some()
+    }
+
     /// The demo is a menu host: choosing from its menus keeps focus.
     fn keeps_focus_on_press(&self) -> bool {
         true
@@ -154,9 +173,8 @@ impl Widget for MenuDemo {
             let (result, response) = self
                 .context_menu
                 .handle_event(event, agg_gui::widget::current_viewport());
-            match response {
-                MenuResponse::Action(action) => push_log(&self.log, &action),
-                MenuResponse::Closed | MenuResponse::None => {}
+            if let MenuResponse::Action(action) = response {
+                push_log(&self.log, &action);
             }
             if result.is_consumed() {
                 return result;

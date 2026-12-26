@@ -26,7 +26,10 @@ use std::sync::Arc;
 
 use agg_gui::text::Font;
 use agg_gui::widgets::menu::{MenuEntry, MenuItem, MenuResponse};
-use agg_gui::{current_viewport, DrawCtx, Event, EventResult, Point, PopupMenu, Size};
+use agg_gui::{
+    current_viewport, AccessAction, AccessNode, AccessRole, DrawCtx, Event, EventResult, Point,
+    PopupMenu, Size,
+};
 
 use crate::actions::{ActionScope, BrowserAction, BrowserCommand, BuiltinAction, Builtins};
 use crate::builtins::builtin_command;
@@ -233,6 +236,33 @@ impl ListMenu {
     pub fn handle_event(&mut self, event: &Event) -> Option<EventResult> {
         let menu = self.menu.as_mut()?;
         let (result, response) = menu.handle_event(event, current_viewport());
+        self.run_response(response);
+        Some(result)
+    }
+
+    /// The opening widget's `Widget::access_node`: a node of `role` holding the open menu, `None`
+    /// while none is open.
+    pub fn access_node(&self, role: AccessRole) -> Option<AccessNode> {
+        let menu = self.menu.as_ref()?;
+        menu.host_access_node(role, current_viewport())
+    }
+
+    /// The opening widget's `Widget::perform_access_action`: does `action` on the open menu's row
+    /// `part`, running a picked command as [`handle_event`](Self::handle_event) does.
+    pub fn perform_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let Some(response) = self
+            .menu
+            .as_mut()
+            .and_then(|menu| menu.perform_access_action(action, part, current_viewport()))
+        else {
+            return false;
+        };
+        self.run_response(response);
+        true
+    }
+
+    /// Closes the menu once a row was picked or it was dismissed, then runs the picked command.
+    fn run_response(&mut self, response: MenuResponse) {
         let picked = match response {
             MenuResponse::Action(id) => {
                 let command = id
@@ -252,7 +282,6 @@ impl ListMenu {
             command.run();
         }
         agg_gui::animation::request_draw();
-        Some(result)
     }
 
     /// Paints the open menu.

@@ -8,7 +8,8 @@
 //! - `expanded`, the popup kind and `Expand`/`Collapse`: Windows only. So what
 //!   opens must also take a `Click`, which macOS and Linux ask for;
 //! - position and count: Windows and Linux; level: Windows only;
-//! - the shortcut: none of them yet;
+//! - the shortcut: none of them, so it is also put after the description, which
+//!   all of them pass on;
 //! - `selected`: all of them, for list and tree items. Windows clicks such an
 //!   item only while it is not selected, and a radio menu item only while it is
 //!   off.
@@ -87,8 +88,12 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     if let Some(value) = value {
         node.set_value(value.as_str());
     }
-    if let Some(description) = &from.description {
-        node.set_description(description.as_str());
+    match (&from.description, &from.shortcut) {
+        (Some(description), Some(shortcut)) => {
+            node.set_description(format!("{description} ({shortcut})"));
+        }
+        (Some(only), None) | (None, Some(only)) => node.set_description(only.as_str()),
+        (None, None) => {}
     }
     if let Some(range) = from.range {
         // A platform has no use for an infinite limit, and NaN is no number.

@@ -758,6 +758,8 @@ impl PopupMenuState {
     }
 }
 
+#[path = "state_access.rs"]
+mod access;
 #[path = "state_aim.rs"]
 mod aim;
 #[path = "state_paths.rs"]

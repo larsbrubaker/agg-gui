@@ -19,10 +19,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::access::{describe, AccessAction, AccessNode, AccessRole, Identity};
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
-use crate::widget::{dispatch_event_dyn, hit_test_subtree, paint_subtree, Widget};
+use crate::widget::{
+    deliver_action_from, dispatch_event_dyn, hit_test_subtree, paint_subtree, Widget,
+};
 
 use super::geometry::{contains, item_at_path, PopupLayout};
 use super::model::MenuEntry;
@@ -93,6 +96,39 @@ impl RowWidgets {
         let mut rows = self.rows.borrow_mut();
         let row = rows.iter_mut().find(|r| r.id == id)?;
         Some(f(row.widget.as_mut()))
+    }
+
+    /// What the widget under `id` says of itself to an assistive technology,
+    /// under the name the app gave it; `None` when it says nothing and does not
+    /// take the keyboard (`takes_keys` says the row does, whatever the widget
+    /// answers). Only the widget itself: not its children or the parts it draws.
+    pub(super) fn access_node(&self, id: usize, takes_keys: bool) -> Option<AccessNode> {
+        let rows = self.rows.borrow();
+        let widget = rows.iter().find(|r| r.id == id)?.widget.as_ref();
+        if !widget.is_visible() {
+            return None;
+        }
+        let mut node = describe(widget)
+            .or_else(|| takes_keys.then(|| AccessNode::new(AccessRole::Unknown)))?;
+        node.disabled |= !widget.is_enabled();
+        node.virtual_children.clear();
+        node.active_child = None;
+        node.bounds = None;
+        Some(node)
+    }
+
+    /// Which widget is under `id`, to tell it from one put there later.
+    pub(super) fn identity(&self, id: usize) -> Option<Identity> {
+        let rows = self.rows.borrow();
+        let row = rows.iter().find(|r| r.id == id)?;
+        Some(Identity::of(row.widget.as_ref()))
+    }
+
+    /// Hand an assistive technology's `action` to the widget under `id`;
+    /// returns whether it was done.
+    pub(super) fn perform_access_action(&self, id: usize, action: &AccessAction) -> bool {
+        self.with(id, |w| deliver_action_from(w, &[], action, None))
+            .unwrap_or(false)
     }
 
     /// Forget hover / capture (the menu closed or reopened).

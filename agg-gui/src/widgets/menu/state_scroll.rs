@@ -110,7 +110,19 @@ impl PopupMenuState {
     /// movement (C# `ScrollableWidget.ScrollIntoView`'s minimum scroll); a
     /// row already in view leaves the panel where it is.
     pub(super) fn reveal_hover(&mut self, items: &[MenuEntry], viewport: Size) {
-        let Some((&idx, prefix)) = self.hover_path.as_ref().and_then(|p| p.split_last()) else {
+        if let Some(path) = self.hover_path.clone() {
+            self.reveal_row(items, &path, viewport);
+        }
+    }
+
+    /// [`Self::reveal_hover`] for the row at `path`, highlighted or not.
+    pub(in super::super) fn reveal_row(
+        &mut self,
+        items: &[MenuEntry],
+        path: &[usize],
+        viewport: Size,
+    ) {
+        let Some((&idx, prefix)) = path.split_last() else {
             return;
         };
         let prefix = prefix.to_vec();

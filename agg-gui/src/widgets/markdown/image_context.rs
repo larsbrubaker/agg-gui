@@ -6,6 +6,7 @@
 //! This module adapts the actions onto the shared menu infrastructure so
 //! Markdown context menus match the rest of the UI.
 
+use crate::access::{AccessAction, AccessNode, AccessRole};
 use crate::clipboard;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, Modifiers, MouseButton};
@@ -169,22 +170,47 @@ impl MarkdownView {
             modifiers: Modifiers::default(),
         };
         let (result, response) = menu_state.menu.handle_event(&event, current_viewport());
-        match response {
-            MenuResponse::Action(action_id) => {
-                let image = menu_state.image.clone();
-                self.context_menu = None;
-                self.suppress_next_left_mouse_up = true;
-                if let Some(action) = ImageContextAction::from_id(&action_id) {
-                    self.run_menu_action(action, image.as_ref());
-                }
-            }
-            MenuResponse::Closed => {
-                self.context_menu = None;
-                self.suppress_next_left_mouse_up = true;
-            }
-            MenuResponse::None => {}
-        }
+        // The release of the press that closed the menu is still to come.
+        self.suppress_next_left_mouse_up |= response != MenuResponse::None;
+        self.run_menu_response(response);
         result.is_consumed()
+    }
+
+    /// Close the menu once a row was chosen or it was dismissed, and do what
+    /// was chosen.
+    fn run_menu_response(&mut self, response: MenuResponse) {
+        if response == MenuResponse::None {
+            return;
+        }
+        let image = self.context_menu.take().and_then(|menu| menu.image);
+        if let MenuResponse::Action(id) = response {
+            if let Some(action) = ImageContextAction::from_id(&id) {
+                self.run_menu_action(action, image.as_ref());
+            }
+        }
+    }
+
+    /// The open menu for a screen reader, held by an unknown control, which
+    /// the view is to one (`menu/widget/popup_access.rs`).
+    pub(super) fn context_menu_access_node(&self) -> Option<AccessNode> {
+        let menu = &self.context_menu.as_ref()?.menu;
+        menu.host_access_node(AccessRole::Unknown, current_viewport())
+    }
+
+    /// Do a screen reader's `action` on the open menu's row `part`.
+    pub(super) fn context_menu_access_action(
+        &mut self,
+        action: &AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        let response = self.context_menu.as_mut().and_then(|state| {
+            state
+                .menu
+                .perform_access_action(action, part, current_viewport())
+        });
+        let done = response.is_some();
+        self.run_menu_response(response.unwrap_or(MenuResponse::None));
+        done
     }
 
     fn run_menu_action(&mut self, action: ImageContextAction, image: Option<&ImageContextTarget>) {

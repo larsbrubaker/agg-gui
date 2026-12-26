@@ -162,6 +162,19 @@ impl Widget for TextField {
         self.context_menu.is_open()
     }
 
+    /// The open right-click menu; nothing of the text (`text_context_menu.rs`).
+    fn access_node(&self) -> Option<crate::AccessNode> {
+        self.context_menu.access_node()
+    }
+
+    fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {
+        let (done, chosen) = self.context_menu.perform_access_action(action, part);
+        if let Some(chosen) = chosen {
+            self.apply_text_menu_action(chosen);
+        }
+        done
+    }
+
     /// The open right-click menu's rows ("Cut Menu Item", ...) and the open
     /// suggestion list ("Text Suggestions") with its rows in view ("[red]
     /// Suggestion", `text_suggestion/names.rs`) for GUI automation.

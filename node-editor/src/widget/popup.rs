@@ -11,7 +11,9 @@
 //! 800-line guardrail without sacrificing the canvas / state-machine
 //! narrative of the parent file.
 
-use agg_gui::{Event, MenuEntry, MenuItem, PopupMenu};
+use agg_gui::{
+    AccessAction, AccessNode, AccessRole, Event, MenuEntry, MenuItem, MenuResponse, PopupMenu, Size,
+};
 
 use super::{NodeEditor, SharedModel};
 use crate::model::{NodeContextPress, NodeId};
@@ -167,9 +169,42 @@ impl NodeEditor {
         if !self.popup.is_open() {
             return false;
         }
-        let viewport = agg_gui::Size::new(self.bounds.width, self.bounds.height);
-        let layouts = self.popup.state.layouts(&self.popup.items, viewport);
+        let layouts = self
+            .popup
+            .state
+            .layouts(&self.popup.items, self.popup_viewport());
         agg_gui::widgets::menu::geometry::hit_test(&layouts, pos).is_some()
+    }
+
+    /// The space the menu is laid out in: the editor's own.
+    pub(super) fn popup_viewport(&self) -> Size {
+        Size::new(self.bounds.width, self.bounds.height)
+    }
+
+    /// Run the action the menu's `response` carries, and close the menu.
+    pub(super) fn run_popup_response(&mut self, response: MenuResponse) {
+        if let MenuResponse::Action(action) = &response {
+            self.handle_popup_action(action);
+        }
+        if response != MenuResponse::None {
+            self.popup.close();
+        }
+    }
+
+    /// The open menu for a screen reader; the canvas itself is not described.
+    pub(super) fn popup_access_node(&self) -> Option<AccessNode> {
+        self.popup
+            .host_access_node(AccessRole::Group, self.popup_viewport())
+    }
+
+    /// Do a screen reader's `action` on the open menu's row `part`.
+    pub(super) fn popup_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let viewport = self.popup_viewport();
+        let Some(response) = self.popup.perform_access_action(action, part, viewport) else {
+            return false;
+        };
+        self.run_popup_response(response);
+        true
     }
 
     /// The right-click menu while it is open (editor-local coordinates,

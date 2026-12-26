@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use crate::access::{AccessAction, AccessNode, AccessRole};
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Modifiers, MouseButton};
 use crate::geometry::Point;
@@ -131,7 +132,12 @@ impl TextContextMenu {
             return (EventResult::Ignored, None);
         };
         let (result, response) = menu.handle_event(event, current_viewport());
-        let action = match response {
+        (result, self.take_response(response))
+    }
+
+    /// The command `response` chose; the menu goes away once it has closed.
+    fn take_response(&mut self, response: MenuResponse) -> Option<TextMenuAction> {
+        match response {
             MenuResponse::Action(id) => {
                 self.menu = None;
                 TextMenuAction::from_id(&id)
@@ -141,8 +147,33 @@ impl TextContextMenu {
                 None
             }
             MenuResponse::None => None,
-        };
-        (result, action)
+        }
+    }
+
+    /// The host widget's [`Widget::access_node`](crate::Widget::access_node):
+    /// an unknown control holding the open menu, `None` while it is closed
+    /// (`menu/widget/popup_access.rs`). It says nothing of the host's text.
+    pub fn access_node(&self) -> Option<AccessNode> {
+        let menu = self.menu.as_ref()?;
+        menu.host_access_node(AccessRole::Unknown, current_viewport())
+    }
+
+    /// Do an assistive technology's `action` on the row `part`; returns
+    /// whether it was done, and any chosen command for the caller to dispatch
+    /// as after [`handle_event`](Self::handle_event).
+    pub fn perform_access_action(
+        &mut self,
+        action: &AccessAction,
+        part: Option<u64>,
+    ) -> (bool, Option<TextMenuAction>) {
+        let response = self
+            .menu
+            .as_mut()
+            .and_then(|menu| menu.perform_access_action(action, part, current_viewport()));
+        match response {
+            Some(response) => (true, self.take_response(response)),
+            None => (false, None),
+        }
     }
 
     /// Convenience wrapper for a synthetic left click at `pos` — used by tests

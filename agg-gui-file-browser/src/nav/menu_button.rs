@@ -16,7 +16,8 @@ use std::sync::Arc;
 use agg_gui::text::Font;
 use agg_gui::widgets::menu::{MenuEntry, MenuItem, MenuResponse, MenuSelection};
 use agg_gui::{
-    current_viewport, DrawCtx, Event, EventResult, Point, PopupMenu, Rect, Size, Widget, WidgetBase,
+    current_viewport, AccessAction, AccessNode, AccessRole, DrawCtx, Event, EventResult, Point,
+    PopupMenu, Rect, Size, Widget, WidgetBase,
 };
 
 use crate::icon_button::BrowserIconButton;
@@ -152,6 +153,12 @@ impl NavMenuButton {
     fn menu_event(&mut self, event: &Event) -> Option<EventResult> {
         let menu = self.menu.as_mut()?;
         let (result, response) = menu.handle_event(event, current_viewport());
+        self.run_menu_response(response);
+        Some(result)
+    }
+
+    /// Closes the menu once a row was picked or it was dismissed, then runs the picked row.
+    fn run_menu_response(&mut self, response: MenuResponse) {
         let picked = match response {
             MenuResponse::Action(id) => {
                 let run = id
@@ -172,7 +179,6 @@ impl NavMenuButton {
             agg_gui::animation::request_layout();
         }
         agg_gui::animation::request_draw();
-        Some(result)
     }
 }
 
@@ -226,6 +232,22 @@ impl Widget for NavMenuButton {
     /// While the menu is open it takes every event: a click outside closes it.
     fn has_active_modal(&self) -> bool {
         self.menu_is_open()
+    }
+    /// The open menu, for a screen reader.
+    fn access_node(&self) -> Option<AccessNode> {
+        let menu = self.menu.as_ref()?;
+        menu.host_access_node(AccessRole::Group, current_viewport())
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let Some(response) = self
+            .menu
+            .as_mut()
+            .and_then(|menu| menu.perform_access_action(action, part, current_viewport()))
+        else {
+            return false;
+        };
+        self.run_menu_response(response);
+        true
     }
     fn claims_pointer_exclusively(&self, _local_pos: Point) -> bool {
         self.menu_is_open()

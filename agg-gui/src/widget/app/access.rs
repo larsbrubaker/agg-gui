@@ -76,11 +76,7 @@ impl App {
                 return true;
             }
         }
-        let done = {
-            let _root = event_root::enter_dispatch(self.root.as_ref());
-            deliver_action(self.root.as_mut(), path, action, virtual_child)
-        };
-        settle_pending_check_at_root(self.root.as_mut());
+        let done = deliver_action_from(self.root.as_mut(), path, action, virtual_child);
         self.remember_told_selection();
         done
     }
@@ -101,6 +97,24 @@ impl App {
         let widget = widget_at_path_ref(self.root.as_ref(), path)?;
         widget.access_node()?.active_child
     }
+}
+
+/// Hand `action` to the widget at `path` below `root`, with what a dispatch
+/// does around an event: a handler can ask where it sits, and a radio button
+/// settles. `root` is the app's, or a widget outside its tree that a menu's row
+/// hosts.
+pub(crate) fn deliver_action_from(
+    root: &mut dyn Widget,
+    path: &[usize],
+    action: &AccessAction,
+    virtual_child: Option<u64>,
+) -> bool {
+    let done = {
+        let _root = event_root::enter_dispatch(root);
+        deliver_action(root, path, action, virtual_child)
+    };
+    settle_pending_check_at_root(root);
+    done
 }
 
 /// Hand `action` to the widget at `path` below `widget`, marking the widgets

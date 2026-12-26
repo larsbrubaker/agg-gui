@@ -278,6 +278,13 @@ impl Widget for BrowserTree {
     fn claims_pointer_exclusively(&self, _local_pos: Point) -> bool {
         self.menu.is_open()
     }
+    /// The open menu, for a screen reader.
+    fn access_node(&self) -> Option<agg_gui::AccessNode> {
+        self.menu.access_node(agg_gui::AccessRole::Unknown)
+    }
+    fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {
+        self.menu.perform_access_action(action, part)
+    }
     /// A press on a row asks for the keys.
     fn is_focusable(&self) -> bool {
         true

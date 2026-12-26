@@ -2,7 +2,8 @@
 //! shell uses them: real widgets in an [`App`], laid out, read and operated
 //! through an [`AccessTree`]. This file holds the harness, the simple controls
 //! and the audit that every control has a name; `access_tests/slider.rs`,
-//! `access_tests/radio.rs` and `access_tests/window.rs` hold the rest.
+//! `access_tests/radio.rs`, `access_tests/window.rs`, `access_tests/menu.rs` and
+//! `access_tests/menu_bar.rs` hold the rest.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,6 +14,8 @@ use crate::access::*;
 use crate::text::Font;
 use crate::{App, Rect, Size, Widget};
 
+mod menu;
+mod menu_bar;
 mod radio;
 mod slider;
 mod window;
@@ -97,6 +100,22 @@ impl Screen {
                 format!("{:?} {name}", n.node.role)
             })
             .collect()
+    }
+
+    /// Draw a frame, then tell the tree: an open popup learns only from
+    /// painting where its host is.
+    fn painted_frame(&mut self) {
+        let mut pixels = crate::Framebuffer::new(VIEW.width as u32, VIEW.height as u32);
+        self.app.layout(VIEW);
+        self.app.paint(&mut crate::GfxCtx::new(&mut pixels));
+        self.tree.update(&self.app, "Test");
+    }
+
+    /// The name of the node a client is told has the focus.
+    fn focused(&self) -> String {
+        let focus = self.tree.full().expect("updated").focus;
+        let node = self.tree.node(focus).expect("reported");
+        node.node.name.clone().unwrap_or_else(|| "-".to_owned())
     }
 
     /// Ask for `action` on `id`, then draw a frame.

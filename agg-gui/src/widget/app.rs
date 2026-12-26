@@ -18,6 +18,7 @@ mod touch;
 mod tree_paths;
 mod under_mouse;
 mod voice;
+pub(crate) use access::deliver_action_from;
 use tree_paths::{collect_focusable, widget_at_path, widget_at_path_ref};
 pub use under_mouse::{under_mouse_state_of, UnderMouseState, WidgetId};
 

@@ -376,8 +376,8 @@ fn clips_children_away(widget: &dyn Widget) -> bool {
 }
 
 /// The node reported for `widget`, its name settled; `None` when it is
-/// transparent.
-fn describe(widget: &dyn Widget) -> Option<AccessNode> {
+/// transparent. A menu asks it too, for the widgets its rows host.
+pub(crate) fn describe(widget: &dyn Widget) -> Option<AccessNode> {
     let mut node = match widget.access_node() {
         Some(node) => node,
         None if widget.is_focusable() => AccessNode::new(AccessRole::Unknown),

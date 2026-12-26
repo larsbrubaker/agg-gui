@@ -5,13 +5,17 @@
 //! host runs act as the browser's own menu's do (the tree's on the folder clicked); a host that
 //! declines leaves the browser opening its own menu; and Delete or Backspace, in the list and in
 //! the tree, run the app's command marked `as_remove` when it can run, and nothing when it can't.
+//! A screen reader reads the browser's own open menus and runs their rows.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use agg_gui::text::Font;
-use agg_gui::{App, Key, Modifiers, MouseButton, Point, Rect, Size, Widget};
+use agg_gui::{
+    AccessAction, AccessRole, AccessTree, App, Key, Modifiers, MouseButton, Point, Rect, Size,
+    Widget,
+};
 use agg_gui_file_browser::{
     ActionScope, BrowserAction, BrowserActions, BrowserCommand, BrowserConfig, BrowserList,
     BrowserMenus, BrowserRef, BrowserState, BrowserTree, Builtins, MenuScope, MenuSource,
@@ -301,4 +305,36 @@ fn the_delete_key_runs_nothing_when_the_remove_row_cannot_run() {
     key(&mut app, Key::Delete);
     assert!(ran.borrow().is_empty());
     assert_eq!(state.borrow().entries().len(), 2, "nothing removed");
+}
+
+/// The names of the rows in the open menu a screen reader is told of; clicks the first.
+fn read_menu_and_click(app: &mut App) -> Vec<String> {
+    let mut tree = AccessTree::new();
+    let nodes = tree.update(app, "Files").nodes;
+    let is_row = |role| role == AccessRole::MenuItem;
+    let rows: Vec<_> = nodes.iter().filter(|n| is_row(n.node.role)).collect();
+    let names = rows.iter().filter_map(|n| n.node.name.clone()).collect();
+    if let Some(first) = rows.first() {
+        assert!(tree.perform(app, first.id, &AccessAction::Click));
+        app.layout(Size::new(WIDTH, HEIGHT));
+    }
+    names
+}
+
+#[test]
+fn a_screen_reader_reads_the_open_menu_and_runs_its_row() {
+    let (mut app, _state, ran) = browser_app(None, true, list_view);
+    assert!(read_menu_and_click(&mut app).is_empty(), "none is open");
+    let at = centre_of(&app, "Row Item a.txt");
+    click_at(&mut app, at, MouseButton::Right);
+    assert_eq!(read_menu_and_click(&mut app), ["Erase"]);
+    assert_eq!(*ran.borrow(), ["Erase a.txt"]);
+    let list: &BrowserList = of_type(&app, "BrowserList");
+    assert!(!list.menu_is_open());
+
+    let (mut app, _state, ran) = browser_app(None, true, tree_view);
+    let at = centre_of(&app, "Projects Tree Node");
+    click_at(&mut app, at, MouseButton::Right);
+    assert_eq!(read_menu_and_click(&mut app), ["Erase"]);
+    assert_eq!(*ran.borrow(), ["Erase Projects"]);
 }
