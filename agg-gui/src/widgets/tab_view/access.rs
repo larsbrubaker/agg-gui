@@ -73,13 +73,7 @@ impl TabView {
         let Some(tab) = tab.filter(|&i| i < self.tab_labels.len()) else {
             return false;
         };
-        self.switch_to(tab);
-        // `switch_to` has nothing to do for the page on show, but the app may
-        // have asked for another since the last layout: the user's word is the
-        // later one.
-        if let Some(cell) = &self.active_tab_cell {
-            cell.set(tab);
-        }
+        self.press_tab(tab);
         true
     }
 }

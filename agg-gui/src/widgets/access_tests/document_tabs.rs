@@ -259,3 +259,32 @@ fn a_drag_in_progress_leaves_the_order_as_the_app_has_it() {
     screen.app.on_mouse_up(to.x, to.y, MouseButton::Left, mods);
     assert_eq!(events.borrow().len(), 2, "activated and moved");
 }
+
+#[test]
+fn a_request_for_one_of_two_tabs_with_the_same_id_is_refused() {
+    let tabs = docs(&["a", "b", "c"]);
+    tabs.borrow_mut()[1].id = 1;
+    let (mut screen, events) = screen_over(&tabs);
+    for name in ["a", "b", "Close a", "Close b"] {
+        assert!(!screen.click(name), "{name}: which one is not known");
+    }
+    assert!(events.borrow().is_empty());
+    assert!(screen.click("Close c"));
+}
+
+#[test]
+fn the_app_is_asked_for_its_tabs_no_more_often_without_a_client() {
+    let asked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&asked);
+    let tabs = move || {
+        count.set(count.get() + 1);
+        vec![DocumentTab::new(1, "a")]
+    };
+    let mut app = App::new(Box::new(DocumentTabs::new(font(), tabs, |_| {})));
+    let mut pixels = crate::Framebuffer::new(VIEW.width as u32, VIEW.height as u32);
+    app.layout(VIEW);
+    app.paint(&mut crate::GfxCtx::new(&mut pixels));
+    assert_eq!(asked.get(), 2, "by the layout and by the paint");
+    AccessTree::new().update(&app, "Test");
+    assert!(asked.get() > 2, "a client has them read again");
+}

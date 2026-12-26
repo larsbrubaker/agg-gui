@@ -49,6 +49,10 @@ struct Probe {
     action: Option<Action>,
     /// Run as the focus arrives at a widget below, before that one hears.
     on_focus_below: Option<FocusBelow>,
+    /// Run as the focus leaves a widget below, before that one hears.
+    on_blur_below: Option<FocusBelow>,
+    /// Tabs it draws itself, keyed by their place, the first one selected.
+    tabs: Option<Rc<RefCell<Vec<&'static str>>>>,
     /// The answer of `tooltip_text`, which can depend on the pointer.
     hover_tip: Option<String>,
 }
@@ -71,6 +75,8 @@ fn probe(node: Option<AccessNode>) -> Probe {
         text: None,
         action: None,
         on_focus_below: None,
+        on_blur_below: None,
+        tabs: None,
         hover_tip: None,
     }
 }
@@ -139,7 +145,12 @@ impl Widget for Probe {
         EventResult::Ignored
     }
     fn preview_event(&mut self, event: &Event) -> EventResult {
-        if let (Event::FocusGained, Some(f)) = (event, self.on_focus_below.as_mut()) {
+        let hook = match event {
+            Event::FocusGained => self.on_focus_below.as_mut(),
+            Event::FocusLost => self.on_blur_below.as_mut(),
+            _ => None,
+        };
+        if let Some(f) = hook {
             f(&mut self.children);
         }
         EventResult::Ignored
@@ -193,6 +204,15 @@ impl Widget for Probe {
         let mut node = self.node.clone()?;
         if let Some(name) = &self.live_name {
             node.name = Some(name.borrow().clone());
+        }
+        let tabs = self.tabs.iter().flat_map(|tabs| tabs.borrow().clone());
+        for (i, name) in tabs.enumerate() {
+            let tab = AccessNode::new(AccessRole::Tab)
+                .with_name(name)
+                .with_selected(i == 0)
+                .with_action(AccessActionKind::Click);
+            let bounds = Rect::new(0.0, 0.0, 5.0, 5.0);
+            node = node.with_virtual_child(AccessVirtualChild::new(i as u64, bounds, tab));
         }
         Some(node)
     }

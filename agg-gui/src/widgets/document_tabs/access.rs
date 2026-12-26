@@ -10,7 +10,8 @@
 //!   tab the app has closed or renamed since is refused though no layout has
 //!   run. A tab not laid out yet is told at the end of the strip.
 //! - A part is known by its document's id: it stays the same as the tab moves
-//!   and as others close.
+//!   and as others close. Of two tabs with one id nobody can say which was
+//!   meant, so nothing is done to either.
 //! - Unsaved, missing and preview are part of the name. Of what a platform is
 //!   given only the name is always spoken: a description comes after a pause,
 //!   or not at all, as the user has it set. The tooltip is the description, when
@@ -185,7 +186,7 @@ impl DocumentTabs {
             return true;
         }
         let tabs = (self.provider)();
-        let event = tabs.iter().enumerate().find_map(|(index, tab)| {
+        let mut events = tabs.iter().enumerate().filter_map(|(index, tab)| {
             let id = tab.id;
             if part == Part::Tab(id).key() {
                 Some(DocumentTabsEvent::Activate { index, id })
@@ -195,10 +196,10 @@ impl DocumentTabs {
                 None
             }
         });
-        let found = event.is_some();
-        if let Some(event) = event {
-            self.emit(event);
-        }
-        found
+        let (Some(event), None) = (events.next(), events.next()) else {
+            return false;
+        };
+        self.emit(event);
+        true
     }
 }

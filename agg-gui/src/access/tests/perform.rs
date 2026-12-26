@@ -385,3 +385,56 @@ fn a_part_of_a_widget_replaced_as_the_focus_came_is_not_asked() {
     assert!(!tree.perform(&mut app, two, &AccessAction::Focus));
     assert!(log.borrow().is_empty(), "{log:?}");
 }
+
+/// Tabs over a page that is the button "Page", noting what they are asked.
+fn tabs_over_page(names: &Rc<RefCell<Vec<&'static str>>>, log: &Log) -> Probe {
+    let list = AccessNode::new(AccessRole::TabList).with_name("tabs");
+    let tabs = Probe {
+        tabs: Some(Rc::clone(names)),
+        ..probe(Some(list)).holding(vec![button("Page")])
+    };
+    logging(tabs, log)
+}
+
+#[test]
+fn a_tab_that_moved_as_the_focus_left_the_page_is_not_pressed() {
+    for (goes, done) in [(None, true), (Some("b"), false), (Some("c"), true)] {
+        let log = Log::default();
+        let names = Rc::new(RefCell::new(vec!["a", "b", "c"]));
+        let left = Rc::clone(&names);
+        let tabs = Probe {
+            on_blur_below: Some(Box::new(move |_| {
+                left.borrow_mut().retain(|name| Some(*name) != goes);
+            })),
+            ..tabs_over_page(&names, &log)
+        };
+        let mut app = app_of(vec![tabs]);
+        tab(&mut app, 1);
+        assert_eq!(app.focused_path(), Some(&[0, 0][..]));
+        let (mut tree, b) = tree_and_id(&app, "b");
+        let click = AccessAction::Click;
+        assert_eq!(tree.perform(&mut app, b, &click), done, "{goes:?}");
+        assert_eq!(log.borrow().len(), usize::from(done), "{log:?}");
+        assert!(!app.has_focus());
+    }
+}
+
+#[test]
+fn tabs_replaced_as_the_focus_left_their_page_are_not_pressed() {
+    let log = Log::default();
+    let names = Rc::new(RefCell::new(vec!["a", "b"]));
+    let mut replacement = Some(tabs_over_page(&names, &log));
+    let holder = Probe {
+        on_blur_below: Some(Box::new(move |children| {
+            if let Some(new) = replacement.take() {
+                children[0] = Box::new(new);
+            }
+        })),
+        ..plain(vec![tabs_over_page(&names, &log)])
+    };
+    let mut app = app_of(vec![holder]);
+    tab(&mut app, 1);
+    let (mut tree, b) = tree_and_id(&app, "b");
+    assert!(!tree.perform(&mut app, b, &AccessAction::Click));
+    assert!(log.borrow().is_empty(), "{log:?}");
+}

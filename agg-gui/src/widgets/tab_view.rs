@@ -6,6 +6,7 @@
 //! What a screen reader is told of it is in `tab_view/access.rs`.
 
 mod access;
+mod sidebar;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,6 +21,10 @@ use crate::text::Font;
 use crate::widget::Widget;
 use crate::widgets::spacers::Spacer;
 
+#[cfg(test)]
+#[path = "tab_view/sidebar_tests.rs"]
+mod sidebar_tests;
+
 const ACTION_BTN_W: f64 = 100.0;
 const DIVIDER_W: f64 = 6.0;
 const MIN_SIDEBAR_W: f64 = 160.0;
@@ -27,10 +32,11 @@ const MIN_SIDEBAR_W: f64 = 160.0;
 /// A tabbed panel container.
 ///
 /// `children[0]` = active tab content.
-/// `children[1]` = sidebar widget (optional, in `hidden_sidebar` while hidden).
+/// `children[1]` = sidebar (optional, there but not visible while hidden): a
+/// wrapper around the app's widget (`tab_view/sidebar.rs`).
 pub struct TabView {
     bounds: Rect,
-    /// children[0]=active content, children[1]=sidebar (if any, while it shows)
+    /// children[0]=active content, children[1]=sidebar (if any)
     children: Vec<Box<dyn Widget>>,
     base: WidgetBase,
     tab_contents: Vec<Box<dyn Widget>>,
@@ -46,9 +52,6 @@ pub struct TabView {
     action_active: bool,
     // Sidebar state
     show_sidebar: Option<Rc<Cell<bool>>>,
-    /// The sidebar while it does not show: out of the tree, so that neither
-    /// the Tab key nor a screen reader finds it.
-    hidden_sidebar: Option<Box<dyn Widget>>,
     sidebar_w: f64,
     sidebar_dragging: bool,
     /// When set, writes `active_tab` on every tab switch AND is re-read
@@ -75,7 +78,6 @@ impl TabView {
             on_action: None,
             action_active: false,
             show_sidebar: None,
-            hidden_sidebar: None,
             sidebar_w: 320.0,
             sidebar_dragging: false,
             active_tab_cell: None,
@@ -162,8 +164,9 @@ impl TabView {
     /// `show.get()` is true.  The divider between content and sidebar is
     /// user-draggable.  Call this AFTER all `add_tab` calls.
     pub fn with_sidebar(mut self, widget: Box<dyn Widget>, show: Rc<Cell<bool>>) -> Self {
+        let sidebar = sidebar::Sidebar::new(widget, Rc::clone(&show));
         self.show_sidebar = Some(show);
-        self.children.push(widget); // sidebar at children[1]; layout hides it
+        self.children.push(Box::new(sidebar)); // sidebar always at children[1]
         self
     }
 
@@ -218,6 +221,17 @@ impl TabView {
             cb();
         }
         crate::animation::request_draw();
+    }
+
+    /// What a press of tab `i` does, whoever presses it.
+    fn press_tab(&mut self, i: usize) {
+        self.switch_to(i);
+        // `switch_to` has nothing to do for the page on show, but the app may
+        // have asked for another since the last layout: the user's word is the
+        // later one.
+        if let Some(cell) = &self.active_tab_cell {
+            cell.set(i);
+        }
     }
 
     fn switch_to(&mut self, new_idx: usize) {
@@ -299,11 +313,6 @@ impl Widget for TabView {
         }
         let content_h = (available.height - self.bar_height()).max(0.0);
         let showing = self.sidebar_showing();
-        if showing {
-            self.children.extend(self.hidden_sidebar.take());
-        } else if self.children.len() > 1 {
-            self.hidden_sidebar = self.children.pop();
-        }
         let sw = if showing {
             clamp_to_limits(self.sidebar_w, MIN_SIDEBAR_W, available.width * 0.8)
         } else {
@@ -320,10 +329,16 @@ impl Widget for TabView {
             child.layout(Size::new(content_w, content_h));
             child.set_bounds(Rect::new(0.0, 0.0, content_w, content_h));
         }
-        // Sidebar at children[1], while it shows
+        // Sidebar at children[1]
         if let Some(sidebar) = self.children.get_mut(1) {
-            sidebar.layout(Size::new(sw, content_h));
-            sidebar.set_bounds(Rect::new(content_w + DIVIDER_W, 0.0, sw, content_h));
+            if showing {
+                sidebar.layout(Size::new(sw, content_h));
+                sidebar.set_bounds(Rect::new(content_w + DIVIDER_W, 0.0, sw, content_h));
+            } else {
+                // Not visible, so nothing finds it wherever it is.
+                sidebar.layout(Size::ZERO);
+                sidebar.set_bounds(Rect::new(available.width + 1.0, 0.0, 0.0, 0.0));
+            }
         }
 
         available
@@ -523,7 +538,7 @@ impl Widget for TabView {
                     }
                 }
                 if let Some(i) = self.tab_index_at(*pos) {
-                    self.switch_to(i);
+                    self.press_tab(i);
                     crate::animation::request_draw();
                     return EventResult::Consumed;
                 }

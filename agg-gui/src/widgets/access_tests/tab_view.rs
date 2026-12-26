@@ -197,3 +197,19 @@ fn a_hidden_sidebar_is_not_told_and_not_reached() {
     screen.frame();
     assert_eq!(screen.outline()[4..], ["Button In one", "Button Side"]);
 }
+
+#[test]
+fn a_press_on_the_tab_on_show_wins_over_what_the_app_chose_before() {
+    let cell = Rc::new(Cell::new(0));
+    let mut screen = screen_of(pages().with_active_tab_cell(Rc::clone(&cell)));
+    let at = screen.named("One").bounds.center();
+    cell.set(1);
+    let mods = Modifiers::default();
+    screen
+        .app
+        .on_mouse_down(at.x, at.y, MouseButton::Left, mods);
+    screen.app.on_mouse_up(at.x, at.y, MouseButton::Left, mods);
+    screen.frame();
+    assert_eq!(cell.get(), 0);
+    assert_eq!(selected(&screen), [Some(true), Some(false)]);
+}

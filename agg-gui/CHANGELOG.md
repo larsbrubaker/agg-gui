@@ -51,8 +51,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
-- The Tab key no longer moves the focus into a `TabView`'s sidebar while that is hidden, and a
-  sidebar that is hidden lets go of the focus. While hidden it is not among the view's `children()`.
+- A hidden `TabView` sidebar is not visible any more, where it only had no size. The Tab key does not
+  move the focus into it, and one that is hidden lets go of the focus, so a field in it ends its
+  edit. Nor does it get keys nobody took or events sent to every widget, open a modal, or keep the
+  app drawing. It is still laid out, at no size. In the view's `children()` a widget of its own now
+  stands around it, whose `as_any` is the sidebar's.
+- A press on the tab a `TabView` shows is no longer lost when the app wrote another tab to the shared
+  cell since the last layout.
 - A `TextArea`'s caret among spaces hidden where a line wraps is drawn on the line they follow. It
   was drawn on the last line of the whole text, and the view scrolled there: typing a space at the
   end of a paragraph whose last line was exactly full was enough.
