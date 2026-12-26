@@ -198,3 +198,19 @@ fn a_hidden_sidebar_stays_in_its_place_and_asks_for_nothing() {
     key(&mut app);
     assert_eq!(keys.get(), 1, "a key nobody took");
 }
+
+#[test]
+fn what_a_sidebar_paints_past_its_edge_is_cut_by_the_view_alone() {
+    let (mut app, _) = app_with(listener().0);
+    // Laid out again at another size: the view's edge is where it is now.
+    for width in [VIEW.width, 600.0] {
+        let view = Size::new(width, VIEW.height);
+        app.layout(view);
+        let clip = |path: &[usize]| {
+            let place = crate::widget::paint_geometry::paint_placement(app.root(), path, view);
+            place.expect("in the tree").clip
+        };
+        assert_eq!(clip(&[1, 0]), Rect::new(0.0, 0.0, width, VIEW.height));
+        assert_eq!(clip(&[1, 0]), clip(&[0]), "as the page beside it");
+    }
+}

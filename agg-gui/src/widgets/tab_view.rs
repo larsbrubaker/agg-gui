@@ -52,6 +52,8 @@ pub struct TabView {
     action_active: bool,
     // Sidebar state
     show_sidebar: Option<Rc<Cell<bool>>>,
+    /// The size of `bounds`, by which the sidebar's wrapper clips.
+    size: Rc<Cell<Size>>,
     sidebar_w: f64,
     sidebar_dragging: bool,
     /// When set, writes `active_tab` on every tab switch AND is re-read
@@ -78,6 +80,7 @@ impl TabView {
             on_action: None,
             action_active: false,
             show_sidebar: None,
+            size: Rc::default(),
             sidebar_w: 320.0,
             sidebar_dragging: false,
             active_tab_cell: None,
@@ -164,7 +167,7 @@ impl TabView {
     /// `show.get()` is true.  The divider between content and sidebar is
     /// user-draggable.  Call this AFTER all `add_tab` calls.
     pub fn with_sidebar(mut self, widget: Box<dyn Widget>, show: Rc<Cell<bool>>) -> Self {
-        let sidebar = sidebar::Sidebar::new(widget, Rc::clone(&show));
+        let sidebar = sidebar::Sidebar::new(widget, Rc::clone(&show), Rc::clone(&self.size));
         self.show_sidebar = Some(show);
         self.children.push(Box::new(sidebar)); // sidebar always at children[1]
         self
@@ -271,6 +274,7 @@ impl Widget for TabView {
     }
     fn set_bounds(&mut self, b: Rect) {
         self.bounds = b;
+        self.size.set(Size::new(b.width, b.height));
     }
     fn children(&self) -> &[Box<dyn Widget>] {
         &self.children

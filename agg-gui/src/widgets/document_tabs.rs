@@ -126,7 +126,9 @@ const WHEEL_STEP: f64 = 48.0;
 /// One tab as the app describes it (see the module header).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DocumentTab {
-    /// Stable identity across reorders and closes (the app's document id).
+    /// The app's document id: stable across reorders and closes, and unique
+    /// among the tabs. Of two tabs with the same one, a screen reader can't
+    /// press either: its request is refused.
     pub id: u64,
     /// The title shown (elided to fit).
     pub title: String,

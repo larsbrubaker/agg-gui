@@ -53,9 +53,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - A hidden `TabView` sidebar is not visible any more, where it only had no size. The Tab key does not
   move the focus into it, and one that is hidden lets go of the focus, so a field in it ends its
-  edit. Nor does it get keys nobody took or events sent to every widget, open a modal, or keep the
-  app drawing. It is still laid out, at no size. In the view's `children()` a widget of its own now
-  stands around it, whose `as_any` is the sidebar's.
+  edit. Nor does it get keys nobody took or files dropped where nobody under the pointer took them,
+  or open a modal, and its `needs_draw` and `next_draw_deadline` no longer keep the app drawing. It
+  is still laid out, at no size, and hears events for every widget, such as `WindowDeactivated`. In
+  the view's `children()` a wrapper now stands around it: `as_any` is the sidebar's, `id` and
+  `type_name` are the wrapper's.
 - A press on the tab a `TabView` shows is no longer lost when the app wrote another tab to the shared
   cell since the last layout.
 - A `TextArea`'s caret among spaces hidden where a line wraps is drawn on the line they follow. It

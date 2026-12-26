@@ -22,14 +22,17 @@ pub(super) struct Sidebar {
     /// The app's widget.
     children: Vec<Box<dyn Widget>>,
     show: Rc<Cell<bool>>,
+    /// How large the view is now, which the view keeps up to date.
+    view: Rc<Cell<Size>>,
 }
 
 impl Sidebar {
-    pub(super) fn new(widget: Box<dyn Widget>, show: Rc<Cell<bool>>) -> Self {
+    pub(super) fn new(widget: Box<dyn Widget>, show: Rc<Cell<bool>>, view: Rc<Cell<Size>>) -> Self {
         Self {
             bounds: Rect::default(),
             children: vec![widget],
             show,
+            view,
         }
     }
 }
@@ -74,9 +77,12 @@ impl Widget for Sidebar {
         available
     }
     fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
-    /// None of its own: the view's clip holds the sidebar.
+    /// The whole view, which clips the sidebar as it does the page: a focus
+    /// ring or a shadow may reach over the divider. (`None` would be the
+    /// sidebar's own rectangle.)
     fn clip_children_rect(&self) -> Option<(f64, f64, f64, f64)> {
-        None
+        let view = self.view.get();
+        Some((-self.bounds.x, -self.bounds.y, view.width, view.height))
     }
     fn on_event(&mut self, _event: &Event) -> EventResult {
         EventResult::Ignored
