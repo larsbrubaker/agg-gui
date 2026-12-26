@@ -81,6 +81,12 @@
 //! action lands on the right document even if the tabs changed meanwhile;
 //! the menu closes when its tab goes away, and an action for a tab already
 //! gone is dropped.
+//!
+//! # Screen readers (`document_tabs/access.rs`)
+//!
+//! A screen reader reads the tabs, activates and closes them and presses the +
+//! button. The strip says a few words of its own to it, which an app in another
+//! language than English replaces with [`DocumentTabs::with_access_names`].
 
 use std::sync::Arc;
 
@@ -96,6 +102,7 @@ use crate::theme::Visuals;
 use crate::widget::Widget;
 use crate::widgets::menu::MenuEntry;
 
+mod access;
 mod drag;
 mod hover;
 mod layout;
@@ -236,6 +243,7 @@ pub struct DocumentTabs {
     provider: TabsProvider,
     handler: EventHandler,
     menu_builder: Option<MenuBuilder>,
+    access_names: access::Names,
 
     tabs: Vec<DocumentTab>,
     slots: Vec<Slot>,
@@ -287,6 +295,7 @@ impl DocumentTabs {
             provider: Box::new(tabs),
             handler: Box::new(on_event),
             menu_builder: None,
+            access_names: access::Names::default(),
             tabs: Vec::new(),
             slots: Vec::new(),
             tabs_w: 0.0,
@@ -526,11 +535,11 @@ impl Widget for DocumentTabs {
     }
 
     fn access_node(&self) -> Option<crate::AccessNode> {
-        Some(self.menu_access_node())
+        Some(self.describe_access())
     }
 
     fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {
-        self.menu_access_action(action, part)
+        self.run_access_action(action, part)
     }
 
     fn hit_test_global_overlay(&self, _local_pos: Point) -> bool {

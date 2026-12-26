@@ -668,13 +668,24 @@ fn the_menu_of_a_document_tab_is_read() {
         .with_context_menu(|_, _| actions(&["Close", "Close others"]));
     let mut screen = Screen::one(strip);
     screen.painted_frame();
-    assert_eq!(screen.outline(), ["Group -"]);
+    let strip = screen.role(AccessRole::TabList).id;
     click_with(&mut screen, Point::new(20.0, 15.0), MouseButton::Right);
+    assert_eq!(
+        screen.outline(),
+        [
+            "TabList -",
+            "Menu -",
+            "MenuItem Close",
+            "MenuItem Close others"
+        ],
+        "only the menu can be used"
+    );
     assert!(ask(&mut screen, "Close others", AccessAction::Click));
     let event = told.borrow().last().cloned().expect("told");
     let DocumentTabsEvent::MenuAction { index, id, action } = event else {
         panic!("{event:?}");
     };
     assert_eq!((index, id, action.as_str()), (0, 7, "Close others"));
-    assert_eq!(screen.outline(), ["Group -"]);
+    assert!(screen.find("one").is_some() && screen.find("two").is_some());
+    assert_eq!(screen.role(AccessRole::TabList).id, strip);
 }

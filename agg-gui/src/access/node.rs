@@ -82,6 +82,14 @@ pub enum AccessRole {
     /// One item of a tree. Give it [`AccessNode::selected`] when a click
     /// selects it: Windows offers no other way to click it.
     TreeItem,
+    /// The tabs of a set of pages, holding [`Tab`](Self::Tab)s. The pages are
+    /// beside it, not in it.
+    TabList,
+    /// A tab, a direct child of its [`TabList`](Self::TabList), which macOS
+    /// asks for. Say whether its page is on show with
+    /// [`AccessNode::selected`], and its [`position`](AccessNode::position).
+    /// Put its close button beside it: a tab is one thing to press.
+    Tab,
     /// A field of one line of text. Its text is its [`text`](AccessNode::text),
     /// not its `value`.
     TextInput,
@@ -284,9 +292,9 @@ pub struct AccessNode {
     /// `Collapse` while it is open, and `Click` too where a click does it:
     /// only Windows asks for the first two.
     pub expanded: Option<bool>,
-    /// It can be selected in the list or tree it is in, and whether it is.
-    /// Selecting it is a `Click`. Not for a menu's items: Windows then takes no
-    /// click on them.
+    /// It can be selected in the list, tree or tab list it is in, and whether
+    /// it is. Selecting it is a `Click`. Not for a menu's items: Windows then
+    /// takes no click on them.
     pub selected: Option<bool>,
     /// What it opens.
     pub popup: Option<AccessPopup>,

@@ -14,14 +14,17 @@ use crate::text::Font;
 use crate::{App, Rect, Size, Widget};
 
 mod combo;
+mod document_tabs;
 mod list;
 mod menu;
 mod menu_bar;
 mod number;
 mod password;
 mod radio;
+mod segmented;
 mod slider;
 mod suggestions;
+mod tab_view;
 mod text_area;
 mod text_field;
 mod tree;

@@ -63,7 +63,7 @@ check their own docs before you decide.
 | LCD subpixel text | Yes | No ([proposed](https://github.com/emilk/egui/pull/8751)) | No | Depends on the renderer | Yes, on Windows and Linux |
 | Built-in software renderer | Yes | No | Yes | Yes | No |
 | Runs in the browser | Yes | Yes | Yes | Yes | Yes |
-| Screen reader support, desktop | **Partial**, no tables or tabs (text fields: next release) | Yes | No ([open issue](https://github.com/iced-rs/iced/issues/552)) | Yes | Yes |
+| Screen reader support, desktop | **Partial**, no tables (text fields and tabs: next release) | Yes | No ([open issue](https://github.com/iced-rs/iced/issues/552)) | Yes | Yes |
 | License | MIT | MIT or Apache-2.0 | MIT | GPLv3, royalty-free or commercial | Apache-2.0 |
 
 [Tauri](https://tauri.app/) and [Dioxus](https://dioxuslabs.com/) take a different route:
@@ -76,9 +76,9 @@ when text quality on standard-density monitors matters.
 
 - **Complete screen reader support.** Labels, buttons, checkboxes, switches, radio buttons, sliders,
   links, progress bars, menus, combo boxes, lists, trees, windows and dialogs work with screen
-  readers on the desktop, and from the next release so do text fields and text areas. Tables, tabs
-  and the rich text and Markdown widgets do not yet, and nothing does in the browser. egui, Slint
-  and GPUI cover more. The [`access`](https://docs.rs/agg-gui/latest/agg_gui/access/) module docs
+  readers on the desktop, and from the next release so do text fields, text areas, tabs and
+  segmented controls. Tables and the rich text and Markdown widgets do not yet, and nothing does in
+  the browser. egui, Slint and GPUI cover more. The [`access`](https://docs.rs/agg-gui/latest/agg_gui/access/) module docs
   say how to name your controls and describe your own widgets.
 - **Right-to-left text.** Arabic and Hebrew are shaped, but there is no bidirectional
   layout, so mixed-direction lines and the caret in them are not handled properly.

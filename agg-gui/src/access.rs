@@ -170,6 +170,22 @@
 //! - a widget that wraps another and forwards its events by hand forwards
 //!   both hooks too.
 //!
+//! # Tabs of your own
+//!
+//! `SegmentedControl` and `TabView` need nothing but a name, and
+//! `DocumentTabs` not even that; in another language than English, give it its
+//! words with
+//! [`with_access_names`](crate::widgets::DocumentTabs::with_access_names). For
+//! yours:
+//! - a `TabList` holds the `Tab`s directly, each with its
+//!   [`selected`](AccessNode::selected) and its
+//!   [`position`](AccessNode::position);
+//! - the page is beside the list, not in it. Say of the tab whose page is on
+//!   show that it is selected, not of one the app has just asked for;
+//! - what else a tab holds (a close button) comes after it, beside it;
+//! - what the user must hear of a tab (unsaved) belongs in its name: a
+//!   description is not always spoken.
+//!
 //! # Text the user reads and edits
 //!
 //! `TextField`, `TextArea`, `NumberEdit` and `DragValue` need nothing but a
@@ -299,8 +315,8 @@
 //!   places may be wrong.
 //! - Replacing a text while an input method composes in it: the platform's
 //!   input method is not told, and may still add what was being composed.
-//! - Tables, tabs and segmented controls: labels and buttons that are widgets
-//!   inside them are reported, but not rows, columns, or which one is selected.
+//! - Tables: labels and buttons that are widgets inside them are reported, but
+//!   not rows, columns, or which one is selected.
 //! - A widget hosted in a menu's row is reported itself, not what is inside it.
 //! - What AccessKit does not pass on: macOS and Linux are not told whether
 //!   something is expanded or how deep a tree row is, and macOS not a row's

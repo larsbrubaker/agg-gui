@@ -5,7 +5,7 @@
 //! is decided before, in `access/tree.rs`.
 
 use super::tree_paths::widget_at_path_ref;
-use crate::access::{AccessAction, Identity};
+use crate::access::{AccessAction, AccessRole, AccessVirtualChild, Identity};
 use crate::geometry::Rect;
 use crate::widget::keyboard_scroll::current_lift;
 use crate::widget::tree::active_modal_path;
@@ -55,7 +55,9 @@ impl App {
     /// field a menu left it on, unless the widget has it already.
     ///
     /// A widget told to open its popup takes the focus first, as a press gives
-    /// it, so that it is there when the popup closes.
+    /// it, so that it is there when the popup closes. A page swapped for that of
+    /// another tab lets go of the focus first, as a press has it, or what had it
+    /// would not hear and the focus fall to whatever stands there in the other.
     pub(crate) fn run_access_action(
         &mut self,
         path: &[usize],
@@ -92,6 +94,13 @@ impl App {
         {
             return false;
         }
+        if *action == AccessAction::Click && self.swaps_focused_page(path, virtual_child) {
+            let asked = widget_at_path_ref(self.root.as_ref(), path).map(Identity::of);
+            self.set_focus(None);
+            if widget_at_path_ref(self.root.as_ref(), path).map(Identity::of) != asked {
+                return false;
+            }
+        }
         let done = deliver_action_from(self.root.as_mut(), path, action, virtual_child);
         self.remember_told_selection();
         done
@@ -117,6 +126,22 @@ impl App {
                     .access_node()
                     .is_some_and(|node| node.popup.is_some())
         })
+    }
+
+    /// The focus is inside the widget at `path`, whose part `part` is the tab
+    /// of a page that is not on show.
+    fn swaps_focused_page(&self, path: &[usize], part: Option<u64>) -> bool {
+        fn is_other_tab(parts: &[AccessVirtualChild], key: u64) -> bool {
+            parts.iter().any(|part| {
+                let node = &part.node;
+                let is_it = part.key == key && node.role == AccessRole::Tab;
+                (is_it && node.selected == Some(false)) || is_other_tab(&node.virtual_children, key)
+            })
+        }
+        let below = |focus: &[usize]| focus.starts_with(path) && focus.len() > path.len();
+        part.filter(|_| self.focus.as_deref().is_some_and(below))
+            .zip(widget_at_path_ref(self.root.as_ref(), path).and_then(|w| w.access_node()))
+            .is_some_and(|(part, node)| is_other_tab(&node.virtual_children, part))
     }
 
     /// The part the widget at `path` names as its active one.

@@ -3,7 +3,7 @@
 //! Each option label is rendered through a backbuffered [`Label`] child,
 //! so glyph rasterization is cached and only repeated when text or color changes.
 
-mod access;
+pub(super) mod access;
 
 use std::cell::Cell;
 use std::rc::Rc;

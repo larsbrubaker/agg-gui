@@ -116,14 +116,11 @@ impl DocumentTabs {
         }
     }
 
-    /// The strip for a screen reader, holding the open menu
-    /// (`menu/widget/popup_access.rs`); the tabs themselves are not described.
-    pub(super) fn menu_access_node(&self) -> AccessNode {
-        let role = AccessRole::Group;
-        match &self.menu {
-            Some(open) => open.menu.host_access_node(role, current_viewport()),
-            None => AccessNode::new(role),
-        }
+    /// The strip as a node of `role` holding the open menu
+    /// (`menu/widget/popup_access.rs`); `None` while none is open.
+    pub(super) fn menu_access_node(&self, role: AccessRole) -> Option<AccessNode> {
+        let open = self.menu.as_ref().filter(|open| open.is_open())?;
+        Some(open.menu.host_access_node(role, current_viewport()))
     }
 
     /// Do a screen reader's `action` on the open menu's row `part`.

@@ -3,6 +3,9 @@
 //! An optional action button can be placed at the right end of the tab bar.
 //! An optional sidebar widget can be shown to the right of the content area
 //! via [`with_sidebar`], separated by a draggable vertical divider.
+//! What a screen reader is told of it is in `tab_view/access.rs`.
+
+mod access;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,10 +27,10 @@ const MIN_SIDEBAR_W: f64 = 160.0;
 /// A tabbed panel container.
 ///
 /// `children[0]` = active tab content.
-/// `children[1]` = sidebar widget (optional, always stored even when hidden).
+/// `children[1]` = sidebar widget (optional, in `hidden_sidebar` while hidden).
 pub struct TabView {
     bounds: Rect,
-    /// children[0]=active content, children[1]=sidebar (if any)
+    /// children[0]=active content, children[1]=sidebar (if any, while it shows)
     children: Vec<Box<dyn Widget>>,
     base: WidgetBase,
     tab_contents: Vec<Box<dyn Widget>>,
@@ -43,6 +46,9 @@ pub struct TabView {
     action_active: bool,
     // Sidebar state
     show_sidebar: Option<Rc<Cell<bool>>>,
+    /// The sidebar while it does not show: out of the tree, so that neither
+    /// the Tab key nor a screen reader finds it.
+    hidden_sidebar: Option<Box<dyn Widget>>,
     sidebar_w: f64,
     sidebar_dragging: bool,
     /// When set, writes `active_tab` on every tab switch AND is re-read
@@ -69,6 +75,7 @@ impl TabView {
             on_action: None,
             action_active: false,
             show_sidebar: None,
+            hidden_sidebar: None,
             sidebar_w: 320.0,
             sidebar_dragging: false,
             active_tab_cell: None,
@@ -156,7 +163,7 @@ impl TabView {
     /// user-draggable.  Call this AFTER all `add_tab` calls.
     pub fn with_sidebar(mut self, widget: Box<dyn Widget>, show: Rc<Cell<bool>>) -> Self {
         self.show_sidebar = Some(show);
-        self.children.push(widget); // sidebar always at children[1]
+        self.children.push(widget); // sidebar at children[1]; layout hides it
         self
     }
 
@@ -202,6 +209,15 @@ impl TabView {
 
     fn action_btn_hit(&self, pos: Point) -> bool {
         self.action_label.is_some() && pos.y >= self.content_height() && pos.x >= self.tabs_width()
+    }
+
+    /// What a press of the action button does.
+    fn press_action(&mut self) {
+        self.action_active = !self.action_active;
+        if let Some(ref cb) = self.on_action {
+            cb();
+        }
+        crate::animation::request_draw();
     }
 
     fn switch_to(&mut self, new_idx: usize) {
@@ -283,6 +299,11 @@ impl Widget for TabView {
         }
         let content_h = (available.height - self.bar_height()).max(0.0);
         let showing = self.sidebar_showing();
+        if showing {
+            self.children.extend(self.hidden_sidebar.take());
+        } else if self.children.len() > 1 {
+            self.hidden_sidebar = self.children.pop();
+        }
         let sw = if showing {
             clamp_to_limits(self.sidebar_w, MIN_SIDEBAR_W, available.width * 0.8)
         } else {
@@ -299,16 +320,10 @@ impl Widget for TabView {
             child.layout(Size::new(content_w, content_h));
             child.set_bounds(Rect::new(0.0, 0.0, content_w, content_h));
         }
-        // Sidebar at children[1]
+        // Sidebar at children[1], while it shows
         if let Some(sidebar) = self.children.get_mut(1) {
-            if showing {
-                sidebar.layout(Size::new(sw, content_h));
-                sidebar.set_bounds(Rect::new(content_w + DIVIDER_W, 0.0, sw, content_h));
-            } else {
-                sidebar.layout(Size::new(0.0, 0.0));
-                // Place off-screen so hit_test never fires
-                sidebar.set_bounds(Rect::new(available.width + 1.0, 0.0, 0.0, 0.0));
-            }
+            sidebar.layout(Size::new(sw, content_h));
+            sidebar.set_bounds(Rect::new(content_w + DIVIDER_W, 0.0, sw, content_h));
         }
 
         available
@@ -459,6 +474,17 @@ impl Widget for TabView {
             && local_pos.y <= self.bounds.height
     }
 
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
+    }
+
     fn on_event(&mut self, event: &Event) -> EventResult {
         match event {
             Event::MouseMove { pos } => {
@@ -484,11 +510,7 @@ impl Widget for TabView {
                 ..
             } => {
                 if self.action_btn_hit(*pos) {
-                    self.action_active = !self.action_active;
-                    if let Some(ref cb) = self.on_action {
-                        cb();
-                    }
-                    crate::animation::request_draw();
+                    self.press_action();
                     return EventResult::Consumed;
                 }
                 // Divider drag — only in the content area (y < content_h)

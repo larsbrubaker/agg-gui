@@ -21,12 +21,16 @@
 //! visible structure; this widget's `paint()` only draws the chrome and
 //! retints the labels.
 //!
+//! What a screen reader is told of it is in `segmented/access.rs`.
+//!
 //! Unit tests live in `segmented_tests.rs` (pulled in as a child module)
 //! to keep this file under the 800-line cap.
 
 #[cfg(test)]
 #[path = "segmented_tests.rs"]
 mod tests;
+
+mod access;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -727,6 +731,17 @@ impl Widget for SegmentedControl {
             }
             _ => EventResult::Ignored,
         }
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
     }
 
     fn properties(&self) -> Vec<(&'static str, String)> {

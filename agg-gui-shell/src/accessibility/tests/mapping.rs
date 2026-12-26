@@ -1,5 +1,9 @@
 //! The vocabulary, both ways (`mapping.rs`).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, NodeId, Orientation, Rect, Role, ScrollHint,
     TextPosition, TextSelection, Toggled, TreeId,
@@ -9,7 +13,7 @@ use agg_gui::access::{
     AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessPopup, AccessPosition,
     AccessRange, AccessRole, AccessTextPosition, AccessToggled, AccessTree, AccessVirtualChild,
 };
-use agg_gui::App;
+use agg_gui::{AccessExt, App, DocumentTab, DocumentTabs, DocumentTabsEvent};
 
 use super::super::mapping::{asked_action, described_node, tree_update, Asked};
 use super::{scene, Probe, VIEW};
@@ -41,6 +45,8 @@ fn every_role_has_its_accesskit_role() {
         (AccessRole::ListItem, Role::ListItem),
         (AccessRole::Tree, Role::Tree),
         (AccessRole::TreeItem, Role::TreeItem),
+        (AccessRole::TabList, Role::TabList),
+        (AccessRole::Tab, Role::Tab),
         (AccessRole::TextInput, Role::TextInput),
         (AccessRole::MultilineTextInput, Role::MultilineTextInput),
         (AccessRole::PasswordInput, Role::PasswordInput),
@@ -216,6 +222,63 @@ fn a_platform_finds_the_items_of_an_open_list() {
         let container = item.selection_container(&common_filter);
         assert_eq!(container.map(|c| c.id()), Some(list.id()));
     }
+}
+
+/// As the platform adapters ask: macOS wants the tabs directly below their list,
+/// and all of them the count above a tab. Between them stand close buttons.
+#[test]
+fn a_platform_finds_the_tabs_of_a_strip() {
+    let font = agg_gui::fonts::standard_ui_font();
+    let tabs = || {
+        vec![
+            DocumentTab::new(1, "a").dirty(true),
+            DocumentTab::new(2, "b").active(true),
+        ]
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&events);
+    let strip = DocumentTabs::new(Arc::new(font), tabs, move |e| log.borrow_mut().push(e));
+    let mut app = App::new(Box::new(strip.with_access_name("Open files")));
+    app.layout(VIEW);
+    let mut ours = AccessTree::new();
+    let update = ours.update(&app, "Title");
+    let tree = Tree::new(tree_update(&update, true), true);
+
+    let list = tree.state().root().children().next().expect("a tab list");
+    assert_eq!(list.role(), Role::TabList);
+    assert_eq!(list.label().as_deref(), Some("Open files"));
+    assert!(list.is_container_with_selectable_children());
+    let below: Vec<_> = list.filtered_children(common_filter).collect();
+    let roles: Vec<_> = below.iter().map(|node| node.role()).collect();
+    let (tab, button) = (Role::Tab, Role::Button);
+    assert_eq!(roles, [tab, button, tab, button, button]);
+    let items: Vec<_> = list.items(common_filter).collect();
+    assert_eq!(items.len(), 2, "the buttons are none");
+    for (index, (item, name)) in items.iter().zip(["a, unsaved", "b"]).enumerate() {
+        assert_eq!(item.label().as_deref(), Some(name));
+        assert_eq!(item.is_selected(), Some(index == 1));
+        assert_eq!(item.position_in_set(), Some(index));
+        assert_eq!(item.size_of_set_from_container(&common_filter), Some(2));
+        assert!(item.is_clickable(&common_filter));
+        let container = item.selection_container(&common_filter);
+        assert_eq!(container.map(|c| c.id()), Some(list.id()));
+    }
+
+    let (asked, _) = tree
+        .state()
+        .locate_node(items[0].id())
+        .expect("in the tree");
+    let request = ActionRequest {
+        target_node: asked,
+        ..request(Action::Click, None)
+    };
+    let (id, asked) = asked_action(&request, |_| false).expect("a click");
+    let Asked::Action(click) = asked else {
+        panic!("{asked:?}");
+    };
+    assert!(ours.perform(&mut app, id, &click));
+    let activated = DocumentTabsEvent::Activate { index: 0, id: 1 };
+    assert_eq!(*events.borrow(), [activated]);
 }
 
 /// Each action offered comes back as the action it stands for.

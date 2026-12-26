@@ -10,8 +10,9 @@
 //! - position and count: Windows and Linux; level: Windows only;
 //! - the shortcut: none of them, so it is also put after the description, which
 //!   all of them pass on;
-//! - `selected`: all of them, for list and tree items. Windows clicks such an
-//!   item only while it is not selected, and a radio menu item only while it is
+//! - `selected`: all of them, for list and tree items and for tabs (macOS has a
+//!   tab as a radio button that is on or off). Windows clicks such an item only
+//!   while it is not selected, and a radio button or menu item only while it is
 //!   off;
 //! - a text, by its runs: all of them, with its selection and the requests to
 //!   select. A field of one line also has them as its value; one of many lines
@@ -243,6 +244,8 @@ fn role(role: AccessRole) -> Role {
         AccessRole::ListItem => Role::ListItem,
         AccessRole::Tree => Role::Tree,
         AccessRole::TreeItem => Role::TreeItem,
+        AccessRole::TabList => Role::TabList,
+        AccessRole::Tab => Role::Tab,
         AccessRole::TextInput => Role::TextInput,
         AccessRole::MultilineTextInput => Role::MultilineTextInput,
         AccessRole::PasswordInput => Role::PasswordInput,

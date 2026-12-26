@@ -3,8 +3,8 @@
 This page shows how to make your app usable with a screen reader: which controls to name, and how
 to test that you named them all.
 
-Screen reader support came with agg-gui 0.10. **Text fields and text areas are not released yet:**
-they are on agg-gui's `main` branch and come with the next release.
+Screen reader support came with agg-gui 0.10. **Text fields, text areas, tabs and segmented
+controls are not released yet:** they are on agg-gui's `main` branch and come with the next release.
 
 ## What your users get
 
@@ -52,6 +52,8 @@ fn main() {
 
 - Name combo boxes, trees and reorderable lists too. The user hears a combo box's current choice,
   but only the name says what the choice is about.
+- Name segmented controls and tab views. The user hears each segment or tab, but only the name says
+  what they choose between.
 - Name text fields, text areas and number boxes. The user hears what is typed in them, but only the
   name says what they are for. A placeholder is read as a hint and is not a name.
 - A `Label` beside a switch does not name it. agg-gui does not know that the two belong together,
@@ -123,8 +125,9 @@ fn unnamed_controls(screen: Box<dyn Widget>) -> Vec<AccessRole> {
     update
         .nodes
         .iter()
-        // A group only holds other things, so it may go without a name.
-        .filter(|n| n.node.role != AccessRole::Group && n.node.name.is_none())
+        // These only hold other things, so they may go without a name.
+        .filter(|n| !matches!(n.node.role, AccessRole::Group | AccessRole::TabList))
+        .filter(|n| n.node.name.is_none())
         .map(|n| n.node.role)
         .collect()
 }
@@ -170,6 +173,47 @@ Moving to a row selects it, and Enter opens it, as with the keyboard. A click fr
 only selects. If you turn on `with_toggle_on_row_click`, it also opens or closes a row that has
 others inside.
 
+## Tabs
+
+A `TabView` tells its tabs, which one is selected, its action button and the page on show. The name
+you give it stands for the whole view. A `SegmentedControl` is read as a group of radio buttons.
+
+`DocumentTabs` tells each tab, followed by a "Close" button for it, and the + button last. A
+document's state is part of its tab's name: "notes.txt, unsaved", "file missing" or "preview". The
+tooltip is read as extra information. If your app is not in English, give the strip your own words:
+
+```rust
+use std::sync::Arc;
+
+use agg_gui::fonts::standard_ui_font;
+use agg_gui::{DocumentTab, DocumentTabs};
+
+fn tab_name(tab: &DocumentTab) -> String {
+    let mut name = tab.title.clone();
+    if tab.dirty {
+        name += ", nicht gespeichert";
+    }
+    if tab.missing {
+        name += ", Datei fehlt";
+    }
+    if tab.preview {
+        name += ", Vorschau";
+    }
+    name
+}
+
+fn main() {
+    let font = Arc::new(standard_ui_font());
+    let documents = || vec![DocumentTab::new(1, "notes.txt").dirty(true)];
+    DocumentTabs::new(font, documents, |_event| {})
+        .with_new_tab_tooltip("Neuer Tab")
+        .with_access_names(tab_name, |tab| format!("{} schließen", tab.title));
+}
+```
+
+A screen reader can't open the strip's context menu yet, keep a preview tab or move a tab. Offer
+those in your app's menu too.
+
 ## Text fields and text areas
 
 `TextField`, `TextArea`, `NumberEdit` and `DragValue` need only a name. The user can read their text
@@ -187,8 +231,8 @@ by character, word and line, select in it, and pick from a suggestion list.
 
 - **Rich text and Markdown.** `RichTextEdit`, the Markdown editor and `MarkdownView` are reported
   with the name you give them, but their text can't be read through the screen reader.
-- **Tables, tabs and segmented controls.** The labels and buttons inside them are reported. Rows,
-  columns and which one is selected are not.
+- **Tables.** The labels and buttons inside them are reported. Rows, columns and which one is
+  selected are not.
 - **The file browser's files and folders.** Its menus, its buttons and the folder links above the
   list are reported.
 - **Some details, depending on the system.** On macOS and Linux the user does not hear whether a

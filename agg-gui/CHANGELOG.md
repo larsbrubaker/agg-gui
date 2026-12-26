@@ -17,6 +17,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `AccessTree::select_text`. Without that, its clients are not told of any text.
 - Text widgets are reported as what they are, where they were `AccessRole::Unknown`: a test looks
   for `TextInput`, `PasswordInput`, `MultilineTextInput` or `SpinButton` now.
+- `SegmentedControl` is reported as a `RadioGroup`, where it was `Unknown` with its labels, and
+  `DocumentTabs` as a `TabList`, where it was a `Group`. `TabView` is a `Group` around its page now.
 
 ### Added
 
@@ -36,6 +38,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - The suggestion Enter or Tab would accept is spoken as a suggestion list opens and as typing
   changes it, while the keyboard focus stays in the text. A widget of your own has the same with
   `AccessNode::with_live`: its name is spoken when it changes, wherever the focus is.
+- Screen readers can read and operate `SegmentedControl`, `TabView` and `DocumentTabs`: which one is
+  selected, how many there are, and for documents a "Close" button after each tab and whether it is
+  unsaved, missing or a preview. Name the first two with `with_access_name`. An app that is not in
+  English gives `DocumentTabs` its words with the new `with_access_names`. For widgets of your own
+  there are `AccessRole::TabList` and `AccessRole::Tab`.
 
 ### Changed
 
@@ -44,6 +51,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- The Tab key no longer moves the focus into a `TabView`'s sidebar while that is hidden, and a
+  sidebar that is hidden lets go of the focus. While hidden it is not among the view's `children()`.
 - A `TextArea`'s caret among spaces hidden where a line wraps is drawn on the line they follow. It
   was drawn on the last line of the whole text, and the view scrolled there: typing a space at the
   end of a paragraph whose last line was exactly full was enough.
