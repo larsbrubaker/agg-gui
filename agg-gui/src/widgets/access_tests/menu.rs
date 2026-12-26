@@ -25,7 +25,7 @@ pub(super) fn key(screen: &mut Screen, key: Key) {
     screen.painted_frame();
 }
 
-fn click_with(screen: &mut Screen, at: Point, button: MouseButton) {
+pub(super) fn click_with(screen: &mut Screen, at: Point, button: MouseButton) {
     let mods = Modifiers::default();
     screen.app.on_mouse_move(at.x, at.y);
     screen.app.on_mouse_down(at.x, at.y, button, mods);
@@ -593,30 +593,40 @@ fn every_text_widget_has_its_menu_read() {
     let _desktop = desktop();
     let plain = InlineStyle::default();
     let doc = RichDoc::from_blocks(vec![Block::from_run(TextRun::new("secret", plain))]);
-    let widgets: [Box<dyn Widget>; 3] = [
-        Box::new(TextArea::new(font()).with_text("secret")),
-        Box::new(MarkdownView::new("secret", font())),
-        Box::new(RichTextEdit::new(doc, single_font_resolver(font()))),
+    let unknown = AccessRole::Unknown;
+    let widgets: [(Box<dyn Widget>, AccessRole); 3] = [
+        (
+            Box::new(TextArea::new(font()).with_text("secret")),
+            AccessRole::MultilineTextInput,
+        ),
+        (Box::new(MarkdownView::new("secret", font())), unknown),
+        (
+            Box::new(RichTextEdit::new(doc, single_font_resolver(font()))),
+            unknown,
+        ),
     ];
-    for widget in widgets {
+    for (widget, role) in widgets {
         let name = widget.type_name();
+        let alone = [format!("{role:?} -")];
         let mut screen = Screen::column(vec![widget]);
         screen.painted_frame();
-        assert_eq!(screen.outline(), ["Unknown -"], "{name}");
-        let at = screen.role(AccessRole::Unknown).bounds;
+        assert_eq!(screen.outline(), alone, "{name}");
+        let at = screen.role(role).bounds;
         let at = Point::new(at.x + 12.0, at.y + 12.0);
         click_with(&mut screen, at, MouseButton::Right);
-        assert!(!format!("{:?}", screen.all()).contains("secret"), "{name}");
+        if role == unknown {
+            assert!(!format!("{:?}", screen.all()).contains("secret"), "{name}");
+        }
         assert!(
             ask(&mut screen, "Select All", AccessAction::Click),
             "{name}"
         );
-        assert_eq!(screen.outline(), ["Unknown -"], "{name}");
+        assert_eq!(screen.outline(), alone, "{name}");
         // Nothing is left of the click that never was: this one opens the menu.
         click_with(&mut screen, at, MouseButton::Right);
         assert!(screen.find("Copy").is_some(), "{name}");
         press(&mut screen, Point::new(390.0, 590.0));
-        assert_eq!(screen.outline(), ["Unknown -"], "{name}");
+        assert_eq!(screen.outline(), alone, "{name}");
     }
 }
 

@@ -13,6 +13,7 @@
 //! funnel returns without a change while the area is read-only
 //! (`read_only.rs`), whatever path reached it.
 
+use super::caret_api::{settled_ends, settled_range};
 use super::text_edit::{replace_recorded, Edit};
 use super::undo_group::EditKind;
 use super::*;
@@ -121,9 +122,9 @@ impl TextArea {
     pub(super) fn move_word(&mut self, dir: i32, extend_selection: bool) {
         let st = self.edit.borrow();
         let p = if dir < 0 {
-            prev_word_boundary(&st.text, st.cursor)
+            prev_word_boundary(&st.text, settled_ends(&st).1)
         } else {
-            next_word_boundary(&st.text, st.cursor)
+            next_word_boundary(&st.text, settled_ends(&st).1)
         };
         drop(st);
         self.move_cursor_to(p, extend_selection);
@@ -191,6 +192,7 @@ impl TextArea {
         if self.read_only {
             return;
         }
+        self.settle_caret();
         let start = self.visual_line_start_at_cursor();
         {
             let mut st = self.edit.borrow_mut();
@@ -216,7 +218,7 @@ impl TextArea {
         }
         if self.text_filter.is_some() {
             let st = self.edit.borrow();
-            let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+            let (lo, hi) = settled_range(&st);
             let starts = touched_line_starts(&st.text, lo, hi);
             let mut result = st.text.clone();
             for &s in starts.iter().rev() {
@@ -409,9 +411,9 @@ impl TextArea {
     pub(super) fn move_char(&mut self, dir: i32, with_selection: bool) {
         let st = self.edit.borrow();
         let p = if dir < 0 {
-            prev_char_boundary(&st.text, st.cursor)
+            prev_char_boundary(&st.text, settled_ends(&st).1)
         } else {
-            next_char_boundary(&st.text, st.cursor)
+            next_char_boundary(&st.text, settled_ends(&st).1)
         };
         drop(st);
         self.move_cursor_to(p, with_selection);
@@ -524,7 +526,7 @@ impl TextArea {
             });
         }
         let st = self.edit.borrow();
-        let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+        let (lo, hi) = settled_range(&st);
         Some(crate::widget::CaretWord {
             word: word_before_caret(st.text.get(..lo)?).to_string(),
             next: st.text.get(hi..).and_then(|t| t.chars().next()),
@@ -542,6 +544,7 @@ impl TextArea {
         if !self.enabled_now() || self.read_only || self.composition.is_some() {
             return false;
         }
+        self.settle_caret();
         let (normalized, _) = normalize_line_endings(text, 0);
         if self.text_filter_cut(normalized.as_str()) != Some(normalized.as_str()) {
             return false;

@@ -58,6 +58,7 @@ use super::*;
 use crate::widgets::text_suggestion::{
     caret_in_insert, AttachedSuggestions, QueryKey, SuggestKey, TextSuggestionController,
 };
+use crate::AccessAction;
 
 impl TextArea {
     /// Offer `controller`'s suggestions below the caret while this area is
@@ -81,11 +82,11 @@ impl TextArea {
     /// Whether the list may show now: focused, editable, enabled, nothing
     /// selected and no composition in the buffer.
     fn suggestions_allowed(&self) -> bool {
-        if !self.focused || self.read_only || !self.enabled_now() || self.composition.is_some() {
-            return false;
-        }
-        let st = self.edit.borrow();
-        st.cursor == st.anchor
+        self.focused
+            && !self.read_only
+            && self.enabled_now()
+            && self.composition.is_none()
+            && self.selection().is_none()
     }
 
     /// Ask the provider at the caret, showing its answer or closing when
@@ -104,7 +105,8 @@ impl TextArea {
         // many megabytes per keystroke is what typing would cost.
         let shown = {
             let st = self.edit.borrow();
-            ctrl.requery(&st.text, st.cursor, key, font)
+            let (_, caret) = super::caret_api::settled_ends(&st);
+            ctrl.requery(&st.text, caret, key, font)
         };
         if shown {
             self.suggest_place();
@@ -124,6 +126,28 @@ impl TextArea {
     fn suggest_close_if_stale(&self) -> bool {
         self.text_suggestions()
             .is_some_and(|c| c.close_if_stale(&self.suggest_key()))
+    }
+
+    /// The list, while it is open and of the text and caret as they are, for a
+    /// screen reader (`text_suggestion/access.rs`).
+    pub(super) fn suggest_told(&self) -> Option<&TextSuggestionController> {
+        self.text_suggestions()
+            .filter(|c| c.is_current(&self.suggest_key()))
+    }
+
+    /// Do `action` on the list or on its row `part`, as far as it is the
+    /// list's to do; what it leaves is the area's.
+    pub(super) fn suggest_access(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        let Some(ctrl) = self.suggest_told().cloned() else {
+            return false;
+        };
+        match ctrl.access_action(action, part) {
+            SuggestKey::Accept(index) if !self.read_only => self.suggest_accept(index),
+            SuggestKey::Moved => self.suggest_place(),
+            SuggestKey::Closed => {}
+            _ => return false,
+        }
+        true
     }
 
     /// Ask again after an edit, while the list is open (C#

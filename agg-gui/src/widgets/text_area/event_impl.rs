@@ -302,7 +302,7 @@ impl TextArea {
                         // any within-line selection).
                         let multi_line = {
                             let st = self.edit.borrow();
-                            let (lo, hi) = (st.cursor.min(st.anchor), st.cursor.max(st.anchor));
+                            let (lo, hi) = super::caret_api::settled_range(&st);
                             hi > lo && st.text[lo..hi].contains('\n')
                         };
                         if shift {

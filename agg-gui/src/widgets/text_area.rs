@@ -65,9 +65,13 @@
 //!     [`TextAreaHistory`] handle ([`with_history`](TextArea::with_history),
 //!     `history.rs`), so an area rebuilt on it continues both.
 //!
-//! Deferred (known gaps, filed for later polish):
-//!   * input-method composition;
-//!   * BiDi and RTL layout.
+//!   * input-method composition, shown in the text while it is composed
+//!     (`ime.rs`).
+//!
+//!   * for a screen reader, the text by visual lines, the selection and the
+//!     requests of both (`access.rs`).
+//!
+//! Deferred (a known gap, filed for later polish): BiDi and RTL layout.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -362,6 +366,9 @@ pub struct TextArea {
     line_clipboard_when_empty: bool,
     /// Caret suggestions; see `text_area/suggestions.rs`.
     suggestions: Option<crate::widgets::text_suggestion::AttachedSuggestions>,
+    /// What a screen reader was last told of the text; see
+    /// `text_area/access.rs`.
+    access: access::AccessCache,
 }
 
 impl TextArea {
@@ -439,6 +446,7 @@ impl TextArea {
             read_only: false,
             line_clipboard_when_empty: false,
             suggestions: None,
+            access: Default::default(),
         }
     }
 
@@ -574,6 +582,7 @@ pub use stateful_highlight::{HighlightSpan, StatefulHighlighter};
 pub use undo::{normalize_line_endings, reserve_text_headroom, text_with_headroom};
 pub use undo_stack::{DEFAULT_UNDO_BYTE_BUDGET, MAX_UNDO_STEPS, MIN_UNDO_STEPS};
 
+mod access;
 mod band;
 mod builders;
 mod callbacks;
@@ -636,6 +645,8 @@ mod baseline_tests;
 #[cfg(test)]
 mod caret_api_tests;
 #[cfg(test)]
+mod caret_inside_tests;
+#[cfg(test)]
 mod caret_move_tests;
 #[cfg(test)]
 mod click_pen_tests;
@@ -649,6 +660,8 @@ mod edit_strip_tests;
 mod frame_tests;
 #[cfg(test)]
 mod frameless_band_tests;
+#[cfg(test)]
+mod hidden_space_tests;
 #[cfg(test)]
 mod highlight_cache_tests;
 #[cfg(test)]

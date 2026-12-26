@@ -49,8 +49,7 @@ impl TouchSelectable for TextArea {
     }
 
     fn ts_anchor_cursor(&self) -> (usize, usize) {
-        let st = self.edit.borrow();
-        (st.anchor, st.cursor)
+        self.anchor_and_caret()
     }
 
     fn ts_select(&mut self, anchor: usize, cursor: usize) {
