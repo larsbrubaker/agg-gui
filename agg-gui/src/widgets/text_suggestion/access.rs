@@ -34,7 +34,7 @@ use std::hash::{Hash, Hasher};
 
 use super::{State, SuggestKey, TextSuggestion, TextSuggestionController};
 use crate::access::{
-    AccessAction, AccessActionKind, AccessNode, AccessPopup, AccessPosition, AccessRole,
+    clean, AccessAction, AccessActionKind, AccessNode, AccessPopup, AccessPosition, AccessRole,
     AccessVirtualChild,
 };
 
@@ -70,10 +70,12 @@ impl TextSuggestionController {
         // On a row the focus says it already.
         let next = st.suggestions.suggestions.get(st.highlight);
         if let Some(row) = next.filter(|_| !st.on_row) {
-            list.name = Some(match &row.detail {
-                Some(detail) => format!("{}, {detail}", row.label),
-                None => row.label.clone(),
-            });
+            // Only what has words, or a comma is left over.
+            let parts = [Some(&row.label), row.detail.as_ref()]
+                .into_iter()
+                .flatten();
+            let parts: Vec<_> = parts.filter_map(|part| clean(part)).collect();
+            list.name = Some(parts.join(", "));
             list.live = true;
         }
         node.with_popup(AccessPopup::ListBox)

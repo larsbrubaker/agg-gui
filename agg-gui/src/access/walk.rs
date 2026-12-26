@@ -460,7 +460,7 @@ fn gather_labels(widget: &dyn Widget, clipped_away: bool, out: &mut Vec<String>)
 /// `text` as it is read out: without the private-use characters icon fonts
 /// draw their icons with (a screen reader says nonsense for them, or nothing)
 /// and trimmed; `None` when nothing is left.
-fn clean(text: &str) -> Option<String> {
+pub(crate) fn clean(text: &str) -> Option<String> {
     let is_icon = |c: char| matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}');
     let kept: String = text.chars().filter(|c| !is_icon(*c)).collect();
     let kept = kept.trim();

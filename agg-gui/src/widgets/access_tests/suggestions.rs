@@ -144,6 +144,45 @@ fn the_row_enter_would_take_is_spoken_while_the_focus_is_on_the_text() {
 }
 
 #[test]
+fn only_what_has_words_is_spoken_of_a_row() {
+    for (label, detail, words) in [
+        ("apple", "", "apple"),
+        ("apple", " \u{F00C}", "apple"),
+        ("\u{F00C}", "20", "20"),
+        ("\u{F00C} apple", "20 \u{F00C}", "apple, 20"),
+    ] {
+        let list = TextSuggestionController::new(move |_: &str, caret: usize| {
+            let row = TextSuggestion::new(label).with_detail(detail);
+            TextSuggestionList::new(0, caret, vec![row])
+        });
+        let (mut screen, _, _) = field(&list);
+        screen.type_text("a");
+        let told = spoken(&screen).map(|(_, words)| words);
+        assert_eq!(told.as_deref(), Some(words), "{label:?} {detail:?}");
+    }
+}
+
+#[test]
+fn a_row_the_wheel_brings_the_highlight_to_is_spoken() {
+    let words: Vec<_> = (10..40).map(|n| format!("a{n}")).collect();
+    let list = offering(words.clone());
+    let (mut screen, _, _) = field(&list);
+    screen.type_text("a");
+    screen.painted_frame();
+    let (id, first) = spoken(&screen).expect("the first row");
+    assert_eq!(first, "a10, 20");
+    let over = list.row_bounds(1).expect("in view").center();
+    screen
+        .app
+        .on_mouse_wheel(over.x, VIEW.height - over.y, -1.0);
+    screen.painted_frame();
+    let now = list.highlight_index();
+    assert_ne!(now, 0, "the wheel moved it");
+    assert_eq!(screen.focused(), "Fruit");
+    assert_eq!(spoken(&screen), Some((id, words[now].clone())));
+}
+
+#[test]
 fn a_request_on_the_text_takes_the_focus_back_to_it() {
     let list = fruit();
     let (mut screen, id, changes) = field(&list);

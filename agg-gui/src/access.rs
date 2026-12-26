@@ -355,7 +355,7 @@ pub use text::{
     ACCESS_TEXT_LIMIT,
 };
 pub use tree::{AccessSnapshotNode, AccessTree, AccessUpdate};
-pub(crate) use walk::describe;
+pub(crate) use walk::{clean, describe};
 
 #[cfg(test)]
 mod tests;

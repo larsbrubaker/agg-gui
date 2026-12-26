@@ -313,7 +313,8 @@ pub struct AccessNode {
     /// the name changes, wherever the focus is: a status line, a count of
     /// results. Not the description or the value, nor what is inside it. To
     /// stop, drop the name along with this; Linux speaks no name that was
-    /// there before.
+    /// there before. One that was hidden for a while, say behind a modal
+    /// dialog, is spoken again when it returns.
     pub live: bool,
     /// What it can be asked to do. `Focus` is added for every focusable
     /// widget, so a widget lists the others only.
