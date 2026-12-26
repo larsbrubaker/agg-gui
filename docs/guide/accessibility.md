@@ -3,8 +3,8 @@
 This page shows how to make your app usable with a screen reader: which controls to name, and how
 to test that you named them all.
 
-**This is not released yet.** It is on agg-gui's `main` branch and comes with the next release. The
-published versions, which [Getting started](getting-started.md) uses, do not have it.
+Screen reader support came with agg-gui 0.10. **Text fields and text areas are not released yet:**
+they are on agg-gui's `main` branch and come with the next release.
 
 ## What your users get
 
@@ -199,5 +199,5 @@ by character, word and line, select in it, and pick from a suggestion list.
 Most testing so far has been through the macOS accessibility API, the interface that screen readers
 use there. VoiceOver itself has had only a short trial, without text fields. Windows and Linux have
 not been tried, though the shell has code for both. If your users depend on a screen reader, try
-your app with theirs, and please [report what does not
-work](https://github.com/larsbrubaker/agg-gui/issues).
+your app with theirs, and please
+[report what does not work](https://github.com/larsbrubaker/agg-gui/issues).

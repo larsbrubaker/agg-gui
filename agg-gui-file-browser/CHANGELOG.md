@@ -6,14 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Added
+
+- Screen readers can read and edit the search box, which is called `tr("Search")`.
+
 ## [0.0.21] - 2026-12-26
 
 ### Added
 
 - Screen readers can read and operate the browser's menus and buttons: the list's and the folder
   tree's right-click menus, the view options, sorting and overflow buttons with theirs, the up,
-  Undo, Redo and clear-search buttons, the search box, called `tr("Search")`, and the folder links
-  of the breadcrumb trail. The files and folders in the list and the tree are not reported yet.
+  Undo, Redo and clear-search buttons, and the folder links of the breadcrumb trail. The files and
+  folders in the list and the tree are not reported yet.
   - `BrowserIconButton` is called by its tooltip and `LinkLabel` by its text, unless the app gives
     a name with `with_access_name`. The overflow button is called `tr("More")`, a new text in
     `ENGLISH_TEXTS`.

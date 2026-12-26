@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Added
+
+- Screen readers can read text by character, word and line, follow its caret and selection, select
+  in it and replace it: the shell passes on the texts `agg_gui::access` reports. Its log names a
+  request but never what it carries, which may be a password.
+
 ## [0.12.0] - 2026-12-26
 
 ### Added
@@ -16,8 +24,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   feature `accessibility`, on by default, and the crate's first default feature: an app that sets
   `default-features = false` names it to have it (`features = ["accessibility"]`). A menu row's
   shortcut is sent as part of its description, since AccessKit's own field for it reaches no
-  platform yet. Texts are sent with their caret and selection. The log names a request but never
-  what it carries, which may be a password.
+  platform yet.
 - `ShellSession::window_occluded()`: whether the OS last reported the window as not on show
   (covered, hidden, minimized, another desktop, a locked screen). A covered window presents no
   frames on macOS until it is shown again, so a live test that waits for frames can leave that
