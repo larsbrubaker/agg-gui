@@ -10,8 +10,9 @@
 //!
 //! The simple built-in controls describe themselves, and one that shows text
 //! is called by it. Name the ones that show none: a switch, a slider, a button
-//! with only an icon. The name wins over the widget's own; without one, a
-//! `with_tooltip` text serves.
+//! with only an icon. Name a text field and a number box too: what is typed in
+//! one is its value, and its placeholder is told as such, not as its name. The
+//! name wins over the widget's own; without one, a `with_tooltip` text serves.
 //!
 //! ```
 //! use agg_gui::{AccessExt, ToggleSwitch};
@@ -168,7 +169,8 @@
 //!
 //! # Text the user reads and edits
 //!
-//! A widget that holds a text tells of its visual lines and its selection, in
+//! `TextField`, `TextArea`, `NumberEdit` and `DragValue` need nothing but a
+//! name. For a text of your own: a widget that holds a text tells of its visual lines and its selection, in
 //! byte offsets ([`AccessText`]); reading by character, word and line comes of
 //! that. The lines are asked for after every painted frame, so make them when
 //! the text or its layout changes, and hand out the same `Rc` until then.
@@ -288,8 +290,12 @@
 //!
 //! # Not covered yet
 //!
-//! - Editing text in the built-in fields. A text field is reported as an unknown control with its
-//!   given name; its text is not read and can't be set.
+//! - The rich text and Markdown editors and `MarkdownView`: each is an unknown
+//!   control with its given name, and its text is not read.
+//! - Text written from right to left is read in order, but its characters'
+//!   places may be wrong.
+//! - Replacing a text while an input method composes in it: the platform's
+//!   input method is not told, and may still add what was being composed.
 //! - Tables, tabs and segmented controls: labels and buttons that are widgets
 //!   inside them are reported, but not rows, columns, or which one is selected.
 //! - A widget hosted in a menu's row is reported itself, not what is inside it.

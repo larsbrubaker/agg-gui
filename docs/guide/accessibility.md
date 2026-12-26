@@ -52,7 +52,8 @@ fn main() {
 
 - Name combo boxes, trees and reorderable lists too. The user hears a combo box's current choice,
   but only the name says what the choice is about.
-- Name text fields. They are not fully covered yet, and the name is all that says what they are for.
+- Name text fields, text areas and number boxes. The user hears what is typed in them, but only the
+  name says what they are for. A placeholder is read as a hint and is not a name.
 - A `Label` beside a switch does not name it. agg-gui does not know that the two belong together,
   so name the switch as well.
 - Say what the control is for, not what it is or how it is set. The screen reader adds "switch" and
@@ -169,10 +170,23 @@ Moving to a row selects it, and Enter opens it, as with the keyboard. A click fr
 only selects. If you turn on `with_toggle_on_row_click`, it also opens or closes a row that has
 others inside.
 
+## Text fields and text areas
+
+`TextField`, `TextArea`, `NumberEdit` and `DragValue` need only a name. The user can read their text
+by character, word and line, select in it, and pick from a suggestion list.
+
+- **Passwords.** While a field hides its text, a screen reader gets one bullet for each character
+  and no suggestions. If your app shows the password, it is read like any other text.
+- **Callbacks.** Assistive software can replace the whole text of a field at once. Your filters
+  apply, `on_change` is called once, and one undo takes it back. If the field does not have the
+  keyboard focus, `on_edit_complete` is called right away.
+- **Long texts.** Of a text over 100 KB, only the part around the caret and the view is reported,
+  and it can't be replaced as a whole this way.
+
 ## What is not covered yet
 
-- **Editing text.** A text field is reported with the name you give it, but not as a text field.
-  Its text can't be read or changed through the screen reader.
+- **Rich text and Markdown.** `RichTextEdit`, the Markdown editor and `MarkdownView` are reported
+  with the name you give them, but their text can't be read through the screen reader.
 - **Tables, tabs and segmented controls.** The labels and buttons inside them are reported. Rows,
   columns and which one is selected are not.
 - **The file browser's files and folders.** Its menus, its buttons and the folder links above the
@@ -182,7 +196,8 @@ others inside.
   library agg-gui uses to reach the system does not pass these on there yet.
 - **The browser.** Only the native shell passes the information on.
 
-Testing so far has been through the macOS accessibility API, the interface that screen readers use
-there. VoiceOver itself has not been tried, and neither have Windows or Linux, though the shell has
-code for both. If your users depend on a screen reader, try your app with theirs, and please
-[report what does not work](https://github.com/larsbrubaker/agg-gui/issues).
+Most testing so far has been through the macOS accessibility API, the interface that screen readers
+use there. VoiceOver itself has had only a short trial, without text fields. Windows and Linux have
+not been tried, though the shell has code for both. If your users depend on a screen reader, try
+your app with theirs, and please [report what does not
+work](https://github.com/larsbrubaker/agg-gui/issues).

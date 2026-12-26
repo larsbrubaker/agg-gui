@@ -16,7 +16,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   feature `accessibility`, on by default, and the crate's first default feature: an app that sets
   `default-features = false` names it to have it (`features = ["accessibility"]`). A menu row's
   shortcut is sent as part of its description, since AccessKit's own field for it reaches no
-  platform yet.
+  platform yet. Texts are sent with their caret and selection. The log names a request but never
+  what it carries, which may be a password.
 - `ShellSession::window_occluded()`: whether the OS last reported the window as not on show
   (covered, hidden, minimized, another desktop, a locked screen). A covered window presents no
   frames on macOS until it is shown again, so a live test that waits for frames can leave that

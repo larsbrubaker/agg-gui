@@ -59,6 +59,21 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
     `access_node` and `perform_access_action` too.
   - For widgets of your own there are the roles, states and actions these use (`AccessRole::Menu`,
     `ListBox`, `Tree`, ...; `expanded`, `selected`, `position`; `AccessAction::Expand`, ...).
+- Screen readers can also read and edit text: `TextField`, `TextArea`, `NumberEdit` and `DragValue`
+  report their text, caret and selection, and take a new selection or a new text. An app only names
+  them (`with_access_name`); a placeholder is not a name. A new text goes through the field's
+  filters, is one undo step and calls `on_change` once; on a field without the focus it calls
+  `on_edit_complete` at once. A masked password is reported as bullets. Of a text over
+  `ACCESS_TEXT_LIMIT` (100 KB) a part around the caret and the view is reported. Caret suggestion
+  lists are read, moved through and picked from. A click asked of a `DragValue` opens its edit.
+  - A test that looks for `AccessRole::Unknown` finds `TextInput`, `PasswordInput`,
+    `MultilineTextInput` or `SpinButton` there now.
+  - For widgets of your own there are `AccessNode::with_text`, `with_placeholder` and
+    `with_read_only`, `AccessText`, `AccessTextLine`, `AccessMask` and `access_word_starts`, and the
+    actions `SetText` and `SetTextSelection`. A shell of your own also sends on
+    `AccessUpdate::runs` and hands selections to `AccessTree::select_text`.
+  - A widget that names an `active_child` can be asked for `AccessAction::Focus` with no part. Return
+    `false` if its keys are always on a part.
 
 - `Label::with_break_long_words(true)` shows a word too wide for a wrapped label whole, such as a
   long path, command or address: it is broken between characters over as many lines as it needs,
