@@ -80,6 +80,9 @@
 //! }
 //! ```
 //!
+//! What the user should hear of though the focus is elsewhere (a status line)
+//! is [`live`](AccessNode::live).
+//!
 //! A widget made of others needs none of this unless it is one thing to the
 //! user: [`with_children_folded`](AccessNode::with_children_folded) and
 //! [`with_name_from_descendants`](AccessNode::with_name_from_descendants) make

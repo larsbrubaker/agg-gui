@@ -33,6 +33,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
     actions `SetText` and `SetTextSelection`.
   - A widget that names an `active_child` can be asked for `AccessAction::Focus` with no part. Return
     `false` if its keys are always on a part.
+- The suggestion Enter or Tab would accept is spoken as a suggestion list opens and as typing
+  changes it, while the keyboard focus stays in the text. A widget of your own has the same with
+  `AccessNode::with_live`: its name is spoken when it changes, wherever the focus is.
 
 ### Changed
 

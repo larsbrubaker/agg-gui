@@ -13,6 +13,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - Screen readers can read text by character, word and line, follow its caret and selection, select
   in it and replace it: the shell passes on the texts `agg_gui::access` reports. Its log names a
   request but never what it carries, which may be a password.
+- Screen readers announce what `agg_gui::access` marks as `live`, politely.
 
 ## [0.12.0] - 2026-12-26
 

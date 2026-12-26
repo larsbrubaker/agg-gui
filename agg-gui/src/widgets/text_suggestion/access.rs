@@ -13,6 +13,13 @@
 //! move asks the provider again, and that gives the focus back to the text; so
 //! does a client's request on the text itself.
 //!
+//! While the focus is on the text, the user still has to hear which row the
+//! accepting key would take. So the list is then called by the highlighted row
+//! and is `live`: that is spoken as the list opens and as another row takes the
+//! place, and not again while the words stay the same. The list says it, and
+//! not the row, as a row that was there before is not spoken on Linux when it
+//! becomes live; nor is there a part for it that a user would come upon.
+//!
 //! No row is told as selected: the highlight is where the keys are, and not a
 //! choice. Windows would neither select nor invoke a row that is selected
 //! already, so the first one could not be picked.
@@ -59,6 +66,15 @@ impl TextSuggestionController {
             if st.on_row && i == st.highlight {
                 node.active_child = Some(key);
             }
+        }
+        // On a row the focus says it already.
+        let next = st.suggestions.suggestions.get(st.highlight);
+        if let Some(row) = next.filter(|_| !st.on_row) {
+            list.name = Some(match &row.detail {
+                Some(detail) => format!("{}, {detail}", row.label),
+                None => row.label.clone(),
+            });
+            list.live = true;
         }
         node.with_popup(AccessPopup::ListBox)
             .with_expanded(true)

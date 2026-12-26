@@ -309,6 +309,12 @@ pub struct AccessNode {
     pub modal: bool,
     /// It runs vertically (a slider).
     pub vertical: bool,
+    /// Its name is spoken, when the user pauses, as it appears and whenever
+    /// the name changes, wherever the focus is: a status line, a count of
+    /// results. Not the description or the value, nor what is inside it. To
+    /// stop, drop the name along with this; Linux speaks no name that was
+    /// there before.
+    pub live: bool,
     /// What it can be asked to do. `Focus` is added for every focusable
     /// widget, so a widget lists the others only.
     pub actions: Vec<AccessActionKind>,
@@ -352,6 +358,7 @@ impl AccessNode {
             read_only: false,
             modal: false,
             vertical: false,
+            live: false,
             actions: Vec::new(),
             bounds: None,
             children_folded: false,
@@ -452,6 +459,12 @@ impl AccessNode {
 
     pub fn with_vertical(mut self, vertical: bool) -> Self {
         self.vertical = vertical;
+        self
+    }
+
+    /// See [`live`](Self::live).
+    pub fn with_live(mut self, live: bool) -> Self {
+        self.live = live;
         self
     }
 

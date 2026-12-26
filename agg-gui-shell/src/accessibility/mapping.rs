@@ -21,6 +21,9 @@
 //!   rest agg-gui refuses;
 //! - the placeholder: all of them, while the text is empty: as the placeholder
 //!   on macOS and Linux, as the help text on Windows;
+//! - `live`: all of them, as an announcement of the name, or of a label's text,
+//!   when the node appears and when that changes. macOS and Windows also when
+//!   it becomes live, Linux not;
 //! - a password: AccessKit masks one itself, but only when its characters
 //!   differ, so agg-gui's bullets go through as they are.
 //!
@@ -30,7 +33,7 @@
 //! number is always `SetValue`, never made a text.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Orientation, Rect, Role,
+    Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Orientation, Rect, Role,
     TextDirection, TextPosition, TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use agg_gui::access::{
@@ -203,6 +206,11 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     } else if from.role == AccessRole::Slider {
         node.set_orientation(Orientation::Horizontal);
     }
+    // Said either way: a node that does not say is as live as its parent.
+    node.set_live(match from.live {
+        true => Live::Polite,
+        false => Live::Off,
+    });
     for action in from.actions.iter().filter_map(|&kind| offered_action(kind)) {
         node.add_action(action);
     }

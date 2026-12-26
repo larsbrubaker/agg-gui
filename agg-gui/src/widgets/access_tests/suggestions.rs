@@ -61,7 +61,7 @@ fn an_open_list_is_a_part_of_the_field_and_hides_nothing() {
     let open = [
         "Button Above",
         "TextInput Fruit",
-        "ListBox -",
+        "ListBox apple, 20",
         "ListBoxOption apple",
         "ListBoxOption apricot",
         "ListBoxOption avocado",
@@ -108,6 +108,39 @@ fn the_focus_is_on_a_row_only_once_the_user_went_there() {
     key(&mut screen, Key::Escape);
     assert_eq!(screen.focused(), "Fruit");
     assert!(screen.find("apple").is_none());
+}
+
+/// The one part to be spoken when it changes, as a client is told of it.
+fn spoken(screen: &Screen) -> Option<(AccessNodeId, String)> {
+    let mut live = screen.all().into_iter().filter(|n| n.node.live);
+    let node = live.next()?;
+    assert!(live.next().is_none(), "no more than one");
+    Some((node.id, node.node.name.expect("words")))
+}
+
+#[test]
+fn the_row_enter_would_take_is_spoken_while_the_focus_is_on_the_text() {
+    let (mut screen, id, _) = field(&fruit());
+    assert_eq!(spoken(&screen), None);
+    screen.type_text("a");
+    let opened = spoken(&screen).expect("the first row");
+    assert_eq!(opened.1, "apple, 20");
+    // The same row again: nothing about it changes.
+    screen.type_text("p");
+    assert_eq!(spoken(&screen).as_ref(), Some(&opened));
+    // On a row the focus says it.
+    key(&mut screen, Key::ArrowDown);
+    assert_eq!(
+        (spoken(&screen), screen.focused().as_str()),
+        (None, "apricot")
+    );
+    assert!(screen.act(id, AccessAction::Focus));
+    assert_eq!(spoken(&screen), Some((opened.0, "apricot".to_owned())));
+    // Another row by typing.
+    screen.type_text("r");
+    assert_eq!(spoken(&screen), Some((opened.0, "apricot, 20".to_owned())));
+    key(&mut screen, Key::Escape);
+    assert_eq!(spoken(&screen), None);
 }
 
 #[test]
