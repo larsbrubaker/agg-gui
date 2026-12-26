@@ -26,7 +26,7 @@ the live graph and returns the moves for the host to apply. `NodeEditor::set_pal
 
 ```toml
 [dependencies]
-agg-gui-node-editor = "0.0.12"
+agg-gui-node-editor = "0.0.13"
 ```
 
 ```rust,ignore

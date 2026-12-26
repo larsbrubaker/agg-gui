@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.0.21] - 2026-12-26
 
 ### Added
 
@@ -22,6 +22,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `BrowserLook::folder_header`: the folder's header over the list, as `header_markdown` draws it,
   for a look that needs the browser it stands in (to know which folder is showing, say). The
   default calls `header_markdown`, so a look that has only that one is unchanged.
+
+### Changed
+
+- Requires agg-gui 0.10.
 
 ## [0.0.20] - 2026-12-12
 

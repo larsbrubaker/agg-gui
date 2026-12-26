@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.12.0] - 2026-12-26
 
 ### Added
 
@@ -25,6 +25,7 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- Requires agg-gui 0.10 and agg-gui-wgpu 0.12.
 - The window is shown as the event loop handles its first event, with its first frame already
   painted as before; it was shown just before the loop began. `run` behaves the same to an app.
   `ShellSession::open` now returns with the window still hidden, and the first

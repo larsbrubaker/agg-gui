@@ -6,13 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-26
 
 ### Breaking
 
 - `TextSuggestion` has a new public field, `caret_offset: Option<usize>`. Code that builds one
   with a struct literal must add `caret_offset: None` (or build it with `TextSuggestion::new`
   and the `with_*` builders, which set it).
+- `WidgetBase` has two new public fields, `access_name` and `access_stamp`. Code that names every
+  field in a struct literal builds it with `WidgetBase::new()` instead, or adds
+  `..WidgetBase::default()`.
 
 ### Added
 
@@ -31,8 +34,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   is arithmetic only, with no widget, data or drawing. `LineSizes` describes the rows or columns
   (`UniformLines` and `[f64]` are ready-made; implement it for a sparse index), and `lines_in`
   walks the ones in view. `GridView` places cells for one frame with headers, frozen rows and
-  columns, scroll, zoom and edges on whole device pixels, says what is under a point, and gives
-  the least scroll that shows a range. `move_cell` moves a cell cursor for the arrows, Page
+  columns, scroll, zoom and edges on whole device pixels, says what is in view and under a point,
+  and gives the least scroll that shows a range. `move_cell` moves a cell cursor for the arrows, Page
   Up/Down, Home and End. Zero-size (hidden) lines are passed over throughout.
 
 - `agg_gui::access` describes the widget tree to screen readers in agg-gui's own types, for a shell
