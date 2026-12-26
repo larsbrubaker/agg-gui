@@ -15,6 +15,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   request but never what it carries, which may be a password.
 - Screen readers announce what `agg_gui::access` marks as `live`, politely.
 - Screen readers are told of tabs and tab lists as such.
+- A `Table`'s rows, cells and column headers are passed on to screen readers. AccessKit does not pass
+  on whether a table's row is selected on Windows and macOS.
 
 ## [0.12.0] - 2026-12-26
 

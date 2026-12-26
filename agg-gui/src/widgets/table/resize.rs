@@ -160,10 +160,15 @@ impl Table {
             return EventResult::Ignored;
         };
         let local_y = pos.y - (self.bounds.height - self.header_height);
+        self.click_header_cell(col, local_x, local_y)
+    }
+
+    /// Tell the app that the header of `col` was clicked at this place in it.
+    pub(super) fn click_header_cell(&self, col: usize, x: f64, y: f64) -> EventResult {
         let Some(clicked) = &mut *self.header_click.borrow_mut() else {
             return EventResult::Ignored;
         };
-        let result = clicked(col, local_x, local_y);
+        let result = clicked(col, x, y);
         if result.is_consumed() {
             crate::animation::request_draw();
         }

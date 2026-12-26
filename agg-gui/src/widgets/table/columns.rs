@@ -3,7 +3,8 @@
 //! [`Columns`] is made from the column widths, the frozen count, the sideways
 //! offset and the view's width whenever it is needed ([`TableState::columns`]).
 //! The header (`header.rs`), the body (`body.rs`) and resizing (`resize.rs`)
-//! paint and hit-test through it, so they cannot disagree. Which column is at
+//! paint and hit-test through it, and a screen reader is told the places it
+//! gives (`access.rs`), so they cannot disagree. Which column is at
 //! a position is [`crate::grid`]'s answer.
 //!
 //! Two spaces are used. *View* x starts at the table's left edge. *Content* x
@@ -21,6 +22,7 @@ use super::state::TableState;
 use super::TableBuilder;
 use crate::draw_ctx::DrawCtx;
 use crate::grid::LineSizes;
+use crate::widgets::scrollbar::settle_scroll_offset;
 
 /// The least width of the view that frozen columns must leave for the others.
 /// With less, nothing is frozen.
@@ -212,6 +214,38 @@ impl Columns {
         })
     }
 
+    /// Every column's left end and width in the view, from the first. Of one
+    /// partly under the frozen columns it is the part that shows. One wholly
+    /// under them is put as far left of the view as it is scrolled past them,
+    /// so that, like everything scrolled out of sight, it is outside.
+    pub(super) fn in_view(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        self.placed().map(|(col, x, width)| {
+            let (from, to) = (x - self.offset, x + width - self.offset);
+            if col < self.frozen || self.frozen == 0 {
+                (from, width)
+            } else if self.covered(x + width) {
+                (from - self.frozen_w, width)
+            } else {
+                let from = from.max(self.frozen_w);
+                (from, to - from)
+            }
+        })
+    }
+
+    /// The offset nearest to the present one that shows `col` between the
+    /// frozen columns and the end of a view `view` wide, or its left end when
+    /// it is wider than that.
+    pub(super) fn offset_showing(&self, col: usize, view: f64) -> f64 {
+        if col < self.frozen || col >= self.widths.len() {
+            return self.scroll;
+        }
+        let (start, width) = (self.widths[..].start(col), self.widths[col]);
+        let to_start = (start - self.frozen_w).floor();
+        let to_end = (start + width - view).ceil().min(to_start);
+        let max = settle_scroll_offset(f64::INFINITY, self.total() - view);
+        self.scroll.min(to_start).max(to_end).clamp(0.0, max)
+    }
+
     /// The edges between columns that are in the open: all but the last
     /// column's and those under the frozen columns.
     pub(super) fn edges(&self) -> impl Iterator<Item = ColumnEdge> + '_ {
@@ -244,6 +278,14 @@ impl Columns {
         let shift = if frozen { self.offset } else { 0.0 };
         let span = self.widths[..].span_at(x - shift)?;
         Some((span.line, x - shift - span.start))
+    }
+
+    /// The column in the middle of what a view `view` wide shows of a row; the
+    /// first when nothing shows.
+    pub(super) fn in_the_middle(&self, view: f64) -> usize {
+        let shown = (self.total() - self.offset).clamp(0.0, view);
+        self.hit(self.scroll + shown / 2.0)
+            .map_or(0, |(col, _)| col)
     }
 
     /// The column whose edge the pointer can grab at its content x, among

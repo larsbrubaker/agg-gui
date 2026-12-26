@@ -156,7 +156,8 @@
 //! `ListBox` holds `ListBoxOption`s, of which the user selects some; `List`
 //! holds `ListItem`s, which are only read, with their own controls inside.
 //! `MenuBar` needs nothing from you, and `TreeView`, `ReorderList` and
-//! `ComboBox` nothing but a name. For yours:
+//! `ComboBox` nothing but a name. A `Table` also needs the text of its cells:
+//! see [`TableBuilder::cell_text`](crate::TableBuilder::cell_text). For yours:
 //! - say [`selected`](AccessNode::selected) and
 //!   [`expanded`](AccessNode::expanded) wherever they apply, and offer `Click`
 //!   beside `Expand` and `Collapse`: macOS and Linux ask only for a click;
@@ -315,12 +316,11 @@
 //!   places may be wrong.
 //! - Replacing a text while an input method composes in it: the platform's
 //!   input method is not told, and may still add what was being composed.
-//! - Tables: labels and buttons that are widgets inside them are reported, but
-//!   not rows, columns, or which one is selected.
 //! - A widget hosted in a menu's row is reported itself, not what is inside it.
 //! - What AccessKit does not pass on: macOS and Linux are not told whether
 //!   something is expanded or how deep a tree row is, and macOS not a row's
-//!   position either.
+//!   position either. Windows and macOS are not told whether a table's row is
+//!   selected.
 //! - The browser: only the native shell passes this on.
 //!
 //! # How it works

@@ -438,3 +438,83 @@ fn tabs_replaced_as_the_focus_left_their_page_are_not_pressed() {
     assert!(!tree.perform(&mut app, b, &AccessAction::Click));
     assert!(log.borrow().is_empty(), "{log:?}");
 }
+
+/// A list of rows 7 (the active one) and 8 that takes no focus itself, and
+/// holds a hidden widget and `inside`, which do.
+fn folding_list(inside: Probe, log: &Log) -> Probe {
+    let row = |key| {
+        let node = AccessNode::new(AccessRole::ListBoxOption)
+            .with_name(format!("row {key}"))
+            .with_action(AccessActionKind::Focus);
+        AccessVirtualChild::new(key, Rect::new(0.0, 0.0, 5.0, 5.0), node)
+    };
+    let node = AccessNode::new(AccessRole::ListBox)
+        .with_name("list")
+        .with_children_folded()
+        .with_virtual_child(row(7))
+        .with_virtual_child(row(8))
+        .with_active_child(Some(7));
+    let hidden = button("hidden");
+    hidden.visible.set(false);
+    logging(
+        probe(Some(node)).holding(vec![hidden, plain(vec![inside])]),
+        log,
+    )
+}
+
+#[test]
+fn a_widget_folded_into_another_takes_the_focus_asked_for_that_one() {
+    for asked in ["list", "row 7", "row 8"] {
+        let log = Log::default();
+        let list = folding_list(logging(button("inside"), &log), &log);
+        let mut app = app_of(vec![button("first"), list]);
+        let (mut tree, id) = tree_and_id(&app, asked);
+        let before = tree.full().unwrap();
+        let focusable = |name: &str| named(&before, name).focusable;
+        assert!(focusable("list") && focusable("row 7") && focusable("row 8"));
+        assert!(tree.perform(&mut app, id, &AccessAction::Focus), "{asked}");
+        assert_eq!(app.focused_path(), Some(&[1, 1, 0][..]), "{asked}");
+        // The parts are the folding widget's to move to, and it hears that it
+        // is wanted itself.
+        let moved: &[&str] = match asked {
+            "list" => &["list Focus"],
+            "row 8" => &["list/8 Focus"],
+            _ => &[],
+        };
+        assert_eq!(*log.borrow(), moved, "{asked}");
+        // Told on the active part, as for a widget with the focus itself.
+        let focus = tree.update(&app, "Test").focus;
+        let told = tree.node(focus).and_then(|n| n.node.name.as_deref());
+        assert_eq!(told, Some("row 7"), "{asked}");
+    }
+}
+
+/// With several inside, the one that has the focus keeps it.
+#[test]
+fn a_folded_widget_with_the_focus_keeps_it() {
+    let log = Log::default();
+    let mut list = folding_list(button("inside"), &log);
+    list.children.push(Box::new(button("second")));
+    let mut app = app_of(vec![list]);
+    tab(&mut app, 2);
+    assert_eq!(app.focused_path(), Some(&[0, 2][..]));
+    let (mut tree, id) = tree_and_id(&app, "row 8");
+    assert!(tree.perform(&mut app, id, &AccessAction::Focus));
+    assert_eq!(app.focused_path(), Some(&[0, 2][..]));
+}
+
+#[test]
+fn a_folded_widget_that_cannot_be_reached_gives_no_focus() {
+    let log = Log::default();
+    let blocked = |inside: Probe| Probe {
+        blocks: true,
+        ..plain(vec![inside])
+    };
+    let inside_only = folding_list(blocked(button("inside")), &log);
+    for list in [inside_only, blocked(folding_list(button("inside"), &log))] {
+        let app = app_of(vec![list]);
+        let update = full(&app);
+        assert!(!named(&update, "list").focusable);
+        assert!(!named(&update, "row 8").focusable);
+    }
+}

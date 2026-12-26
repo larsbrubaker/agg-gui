@@ -13,7 +13,7 @@
 //! shared offset but nothing else; and in the next layout, when the app has
 //! put its rows in their new order and the room the scroll bars take is known.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::config::TableRows;
@@ -75,16 +75,21 @@ pub struct RowMove {
 /// ```
 pub struct TableKeyboard {
     current: Rc<dyn Fn() -> Option<usize>>,
-    on_move: Box<dyn FnMut(RowMove)>,
+    on_move: MoveHandler,
     on_activate: Option<Box<dyn FnMut(usize)>>,
     focus_id: Option<FocusId>,
     reveal: Rc<Cell<bool>>,
 }
 
+/// The app's answer to a move, shared by the body and the table: a screen
+/// reader asks the latter.
+type MoveHandler = Rc<RefCell<dyn FnMut(RowMove)>>;
+
 impl TableKeyboard {
     /// `current` returns the current row, if there is one. `on_move` is
-    /// called when a key moves it to another row; from the next layout on,
-    /// `current` should return that one, at whatever index it then is.
+    /// called when a key or a screen reader moves it to another row; from the
+    /// next layout on, `current` should return that one, at whatever index it
+    /// then is.
     ///
     /// Both may change the table's rows, selection and scroll cells, and
     /// request focus.
@@ -94,7 +99,7 @@ impl TableKeyboard {
     ) -> Self {
         Self {
             current: Rc::new(current),
-            on_move: Box::new(on_move),
+            on_move: Rc::new(RefCell::new(on_move)),
             on_activate: None,
             focus_id: None,
             reveal: Rc::default(),
@@ -134,6 +139,7 @@ impl TableBuilder {
     pub fn keyboard(mut self, keyboard: TableKeyboard) -> Self {
         self.state.keyboard = Some(KeyboardState {
             current: Rc::clone(&keyboard.current),
+            on_move: Rc::clone(&keyboard.on_move),
             focused: Rc::default(),
             reveal: Rc::clone(&keyboard.reveal),
         });
@@ -149,6 +155,7 @@ impl TableBuilder {
 #[derive(Clone)]
 pub(crate) struct KeyboardState {
     current: Rc<dyn Fn() -> Option<usize>>,
+    on_move: MoveHandler,
     pub(super) focused: Rc<Cell<bool>>,
     /// The next layout scrolls to the current row.
     reveal: Rc<Cell<bool>>,
@@ -217,17 +224,7 @@ impl BodyKeyboard {
         // At either end, or without rows, the key is still the table's: it
         // would be a surprise if holding Down went on to move something else.
         if let Some(row) = to {
-            shared.reveal.set(true);
-            crate::animation::request_layout();
-            if current != Some(row) {
-                (self.keyboard.on_move)(RowMove {
-                    row,
-                    extend: modifiers.shift,
-                });
-            }
-            // At once as well: an app may build the table anew for the row it
-            // now has, and only the offset outlives this one.
-            scroll_to_current(state, shared);
+            shared.go_to(state, current, row, modifiers.shift);
         }
         EventResult::Consumed
     }
@@ -267,6 +264,34 @@ impl KeyboardState {
     pub(super) fn outlined(&self) -> Option<usize> {
         self.focused.get().then(|| (self.current)()).flatten()
     }
+
+    /// Make `row` the current one instead of `current`, and scroll to it.
+    fn go_to(&self, state: &TableState, current: Option<usize>, row: usize, extend: bool) {
+        self.reveal.set(true);
+        crate::animation::request_layout();
+        if current != Some(row) {
+            (self.on_move.borrow_mut())(RowMove { row, extend });
+        }
+        // At once as well: an app may build the table anew for the row it now
+        // has, and only the offset outlives this one.
+        scroll_to_current(state, self);
+    }
+}
+
+/// The current row, when the table has one.
+pub(super) fn current_row(state: &TableState) -> Option<usize> {
+    let keyboard = state.keyboard.as_ref()?;
+    (keyboard.current)().filter(|row| *row < state.rows.borrow().count())
+}
+
+/// Move the current row to `row` as a key does; whether the table has one to
+/// move.
+pub(super) fn move_to_row(state: &TableState, row: usize) -> bool {
+    let Some(keyboard) = &state.keyboard else {
+        return false;
+    };
+    keyboard.go_to(state, (keyboard.current)(), row, false);
+    true
 }
 
 impl Table {
@@ -288,23 +313,28 @@ impl Table {
 /// known now; whether that moved it. Nothing is borrowed while the app is
 /// asked for the row.
 fn scroll_to_current(state: &TableState, keyboard: &KeyboardState) -> bool {
-    let Some(row) = (keyboard.current)() else {
-        return false;
-    };
-    let view = state.viewport_cell.get().height;
-    let before = state.scroll_offset.get();
-    let after = {
-        let rows = state.rows.borrow();
-        // Not laid out yet, or the rows are to change at the next layout.
-        if view <= 0.0 || row >= rows.count() {
-            return false;
-        }
-        let top = rows.start(row);
-        let content = rows.total_height().max(1.0);
-        least_scroll(top, top + rows.size(row), content, view, before.round())
-    };
-    state.scroll_offset.set(after);
-    after != before
+    (keyboard.current)().is_some_and(|row| state.show_row(row))
+}
+
+impl TableState {
+    /// Set the scroll offset that shows `row`, by the rows and the view known
+    /// now; whether that moved it.
+    pub(super) fn show_row(&self, row: usize) -> bool {
+        let view = self.viewport_cell.get().height;
+        let before = self.scroll_offset.get();
+        let after = {
+            let rows = self.rows.borrow();
+            // Not laid out yet, or the rows are to change at the next layout.
+            if view <= 0.0 || row >= rows.count() {
+                return false;
+            }
+            let top = rows.start(row);
+            let content = rows.total_height().max(1.0);
+            least_scroll(top, top + rows.size(row), content, view, before.round())
+        };
+        self.scroll_offset.set(after);
+        after != before
+    }
 }
 
 /// The offset nearest to `offset` at which all of `top..end` is in a view of

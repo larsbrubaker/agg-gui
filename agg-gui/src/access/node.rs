@@ -103,6 +103,16 @@ pub enum AccessRole {
     /// A field for a number, which can also be stepped: give it its
     /// [`range`](AccessNode::range) besides its text.
     SpinButton,
+    /// Rows of cells under column headers; it holds [`Row`](Self::Row)s.
+    Table,
+    /// A row of a table, holding its [`Cell`](Self::Cell)s, or the row of its
+    /// [`ColumnHeader`](Self::ColumnHeader)s. Where rows are selected say so
+    /// with [`AccessNode::selected`].
+    Row,
+    /// A cell of a table's row. What its column is called is its description.
+    Cell,
+    /// The title of a table's column.
+    ColumnHeader,
     /// Something that takes the keyboard but does not say what it is.
     Unknown,
 }
@@ -331,7 +341,8 @@ pub struct AccessNode {
     /// whole widget: a dialog's panel, not all of what it dims.
     pub bounds: Option<Rect>,
     /// The child widgets are part of this node (a button's label) and are not
-    /// reported.
+    /// reported. If the widget takes no focus itself, asking for the focus here
+    /// gives it to the first one among them that does.
     pub children_folded: bool,
     /// With no name of its own, it is called by the labels below it.
     pub name_from_descendants: bool,

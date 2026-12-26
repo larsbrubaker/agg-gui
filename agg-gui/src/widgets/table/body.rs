@@ -252,15 +252,7 @@ impl Widget for TableBody {
         } = event
         {
             if let Some((row, col)) = self.cell_at(*pos) {
-                if let Some(cb) = self.state.on_row_click.borrow_mut().as_mut() {
-                    cb(row, col);
-                }
-                // Selection / "checked" toggles drive visual changes
-                // a layer above us; we cannot tell from here whether
-                // anything changed, so always schedule a frame.  This
-                // mirrors the `request_draw` policy other interactive
-                // widgets in the project follow.
-                crate::animation::request_draw();
+                self.state.click_row(row, col);
                 return EventResult::Consumed;
             }
         }

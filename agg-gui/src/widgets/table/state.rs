@@ -71,6 +71,16 @@ impl TableState {
         }
     }
 
+    /// Tell the app that `row` was clicked in column `col`. Whether that
+    /// changed anything cannot be told from here (a selection, a tick drawn by
+    /// the painter), so a frame is always asked for.
+    pub(super) fn click_row(&self, row: usize, col: usize) {
+        if let Some(clicked) = self.on_row_click.borrow_mut().as_mut() {
+            clicked(row, col);
+        }
+        crate::animation::request_draw();
+    }
+
     pub(crate) fn defaults() -> Self {
         Self {
             rows: Rc::new(RefCell::new(TableRows::Homogeneous {

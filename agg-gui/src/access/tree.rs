@@ -225,8 +225,11 @@ impl AccessTree {
     /// and be known to be the same thing. A widget rebuilt since the last
     /// update is that only by its `Widget::id`: the "Delete" button standing
     /// there now may delete something else, so the client has to hear of what
-    /// is around it first. Refused too is anything behind an active modal, and
-    /// a new text for one the client was told only a part of.
+    /// is around it first. For a part drawn by a widget what is around it are
+    /// the parts it is in: those must bear the names told as well, since a
+    /// table's cell can be the same in every row. Refused too is anything
+    /// behind an active modal, and a new text for one the client was told only
+    /// a part of.
     ///
     /// The offsets of a [`SetTextSelection`](AccessAction::SetTextSelection)
     /// are those of the text as it is now. A client names runs:
@@ -292,12 +295,16 @@ impl AccessTree {
         };
         app.begin_access_action();
         self.sync(app);
-        let Some(live) = self.live.iter().find(|live| live.node.id == id) else {
+        let Some(place) = self.live.iter().position(|live| live.node.id == id) else {
             return false;
         };
+        let live = &self.live[place];
         let now = &live.node.node;
         let told_in_part = told.text.as_ref().is_some_and(|text| text.partial);
-        if live.doubt != Doubt::Sure || now.name != told.node.name {
+        if live.doubt != Doubt::Sure
+            || now.name != told.node.name
+            || !self.is_in_the_parts_told(place)
+        {
             return false;
         }
         let Some(action) = action(live.text.as_deref()) else {
@@ -315,6 +322,25 @@ impl AccessTree {
             Source::Widget { path, .. } => app.run_access_action(path, None, &action),
             Source::Virtual { path, key } => app.run_access_action(path, Some(*key), &action),
         }
+    }
+
+    /// Whether the parts around the node at `place` in the last walk, when it is
+    /// a widget's part, bear the names the client was told.
+    fn is_in_the_parts_told(&self, mut place: usize) -> bool {
+        let is_part = |place: usize| matches!(self.live[place].source, Source::Virtual { .. });
+        while is_part(place) {
+            let parent = self.live.iter().position(|l| l.children.contains(&place));
+            let Some(parent) = parent.filter(|&parent| is_part(parent)) else {
+                break;
+            };
+            let now = &self.live[parent].node;
+            let told = self.told.get(&now.id);
+            if told.is_none_or(|told| told.node.name != now.node.name) {
+                return false;
+            }
+            place = parent;
+        }
+        true
     }
 
     /// Walk `app` and number the result, carrying ids over from the last walk.

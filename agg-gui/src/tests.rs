@@ -211,6 +211,7 @@ mod stock_icons;
 mod stroke_defaults;
 mod svg_icon_lcd_tests;
 mod table;
+mod table_access;
 mod table_fixtures;
 mod table_frozen;
 mod table_frozen_views;

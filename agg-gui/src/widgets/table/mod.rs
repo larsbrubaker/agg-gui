@@ -34,7 +34,11 @@
 //!
 //! The table takes no focus and ignores keys unless it is given a
 //! [`TableKeyboard`] (`keyboard.rs`), which moves the app's current row.
+//!
+//! Screen readers read the rows once the app says what the cells hold, with
+//! [`TableBuilder::cell_text`] and [`TableBuilder::header_text`] (`access.rs`).
 
+mod access;
 mod body;
 
 #[derive(Clone, Copy)]
@@ -73,6 +77,7 @@ use crate::text::Font;
 use crate::widget::Widget;
 use crate::widgets::scroll_view::ScrollView;
 
+use access::TableText;
 use body::TableBody;
 use keyboard::BodyKeyboard;
 use state::TableState;
@@ -92,6 +97,7 @@ pub struct TableBuilder {
     /// panel fill colour here.
     fade_color: Option<Color>,
     keyboard: Option<BodyKeyboard>,
+    text: TableText,
 }
 
 impl Default for TableBuilder {
@@ -110,6 +116,7 @@ impl TableBuilder {
             header_click: None,
             fade_color: None,
             keyboard: None,
+            text: TableText::default(),
         }
     }
 
@@ -183,10 +190,11 @@ impl TableBuilder {
         }
     }
     /// Install a closure that produces the current row spec.  The widget
-    /// invokes it during each layout pass, and before a key moves the current
-    /// row, and writes the result into the internal `rows` cell, so external
-    /// state changes flow in without the caller having to manage an observer
-    /// widget.
+    /// invokes it during each layout pass, before a key moves the current row,
+    /// and while a screen reader reads the table or acts on it (then several
+    /// times a frame, so keep it cheap), and writes the result into the
+    /// internal `rows` cell, so external state changes flow in without the
+    /// caller having to manage an observer widget.
     pub fn rows_provider(self, p: RowsProvider) -> Self {
         *self.state.rows_provider.borrow_mut() = Some(Rc::from(p));
         self
@@ -281,6 +289,10 @@ impl TableBuilder {
         self
     }
 
+    /// Call `f` with the row and column of a click on a row, while
+    /// [`sense_click`](Self::sense_click) is on. When a screen reader clicks a
+    /// whole row rather than a cell, the column is the one in the middle of
+    /// what shows of the row.
     pub fn on_row_click(self, f: Box<dyn FnMut(usize, usize)>) -> Self {
         *self.state.on_row_click.borrow_mut() = Some(f);
         self
@@ -322,6 +334,7 @@ impl TableBuilder {
             header_painter: RefCell::new(self.header_painter),
             header_click: RefCell::new(self.header_click),
             thawed_by_drag: false,
+            text: self.text,
         }
     }
 }
@@ -340,6 +353,7 @@ pub struct Table {
     header_click: RefCell<Option<HeaderClick>>,
     /// A drag of a table with columns frozen has ended since the last layout.
     thawed_by_drag: bool,
+    text: TableText,
 }
 
 impl Table {
@@ -398,6 +412,23 @@ impl Widget for Table {
 
     fn margin(&self) -> crate::layout_props::Insets {
         self.base.margin
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
     }
 
     /// Sorting by a header or resizing a column leaves the rows' focus alone.

@@ -48,6 +48,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   what is seen, and existing cell and header painters work unchanged: their `rect` says where the
   cell is painted. While the frozen columns would leave less than 48 pixels of the view for the
   others, all columns scroll, so that every one can be reached.
+- Screen readers can read and operate a `Table`. Say what its cells hold with
+  `TableBuilder::cell_text` and `TableBuilder::header_text`, and name it with `with_access_name`;
+  without `cell_text` only the table itself is reported. A click on a row, cell or header does what
+  the mouse does, and with a `TableKeyboard` moving to a row makes it the current one. Only the rows
+  near the view are asked for their text, however many there are. An app that sorts or filters its
+  rows gives them ids with `TableBuilder::row_id`, so that the user stays on the same row. One whose
+  rows change uses `rows_provider`, which is now also asked while a screen reader reads or acts.
+- `AccessRole::Table`, `Row`, `Cell` and `ColumnHeader`, for tables of your own.
+- A widget that folds its children into its `AccessNode` and takes no focus itself can be focused by
+  a screen reader when a widget inside it can: that one gets the focus, and it is reported as the
+  outer widget's, or its active part's.
+- `Table` has a `WidgetBase`, so `with_access_name`, `with_tooltip` and `with_origin` work on it.
+  Directly in an `AbsoluteLayout` or `GroupBox` it is now placed by `with_origin`, as other widgets
+  are, and no longer where `set_bounds` put it.
 
 ### Changed
 

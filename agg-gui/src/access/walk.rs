@@ -17,7 +17,10 @@
 //!   describes itself as modal is reported: a combo box open in a dialog
 //!   leaves the dialog, and nothing behind it.
 //!
-//! The focus is the app's, on the widget's active part where it names one. A
+//! The focus is the app's, on the widget's active part where it names one.
+//! What has the focus inside a widget that folds its children is told as that
+//! widget; and one that takes no focus itself can be focused if a widget folded
+//! into it can, which then gets it (`App::run_access_action`). A
 //! popup takes the keys while the app's focus stays elsewhere, though: a menu
 //! bar leaves it on the field being edited. So the active part of the widget
 //! `active_modal_path` leads to goes first. `App::run_access_action` moves such
@@ -35,6 +38,7 @@ use super::text::AccessText;
 use super::tree::AccessSnapshotNode;
 use crate::geometry::Rect;
 use crate::widget::active_modal_path;
+use crate::widget::first_focusable_below;
 use crate::widget::paint_geometry::{
     children_transform, entered, offset_child, root_transform, screen_aabb,
 };
@@ -249,8 +253,10 @@ impl Walker<'_> {
         let b = widget.bounds();
         node.disabled |= scope.blocked || !widget.is_enabled();
         // As `App` collects the widgets Tab reaches.
-        let focusable =
-            !node.disabled && widget.is_focusable() && !widget.blocks_child_interaction();
+        let stand_in = node.children_folded && !widget.is_focusable();
+        let focusable = !node.disabled
+            && !widget.blocks_child_interaction()
+            && (widget.is_focusable() || stand_in && first_focusable_below(widget).is_some());
         node.actions.retain(|a| *a != AccessActionKind::Focus);
         if focusable {
             node.actions.push(AccessActionKind::Focus);
@@ -260,7 +266,7 @@ impl Walker<'_> {
             disabled: node.disabled,
             focusable,
             active: node.active_child,
-            has_focus: scope.focus.is_some_and(|rest| rest.is_empty()),
+            has_focus: scope.focus.is_some_and(|rest| rest.is_empty() || stand_in),
             in_popup: node.active_child.is_some()
                 && self.modal.as_deref() == Some(self.path.as_slice()),
         };
@@ -382,7 +388,7 @@ struct Parts {
     disabled: bool,
     focusable: bool,
     active: Option<u64>,
-    /// The widget itself has the focus.
+    /// The widget has the focus, or one folded into it for which it stands.
     has_focus: bool,
     /// The widget is the active modal and names an active part.
     in_popup: bool,

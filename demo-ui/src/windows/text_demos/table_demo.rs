@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use agg_gui::{
-    Button, CellInfo, Checkbox, Color, Conditional, EventResult, FlexColumn, FlexRow, Font,
-    HeaderInfo, Label, RadioGroup, Separator, Size, SizedBox, Slider, Table, TableBuilder,
+    AccessExt, Button, CellInfo, Checkbox, Color, Conditional, EventResult, FlexColumn, FlexRow,
+    Font, HeaderInfo, Label, RadioGroup, Separator, Size, SizedBox, Slider, Table, TableBuilder,
     TableColumn, TableRows, Widget,
 };
 
@@ -28,6 +28,28 @@ fn long_text(i: usize) -> String {
     format!(
         "Row {i} has some long text that you may want to clip, or it will take up too much horizontal space!"
     )
+}
+
+const HEADERS: [&str; 5] = [
+    "Row",
+    "Clipped text",
+    "Expanding content",
+    "Interaction",
+    "Content",
+];
+
+/// Whether row `idx` says it is extra thick.
+fn says_thick(demo: DemoType, idx: usize) -> bool {
+    !matches!(demo, DemoType::ManyHomogeneous) && thick_row(idx)
+}
+
+/// What the last column of row `idx` says.
+fn content_text(demo: DemoType, idx: usize) -> &'static str {
+    if says_thick(demo, idx) {
+        "Extra thick row"
+    } else {
+        "Normal row"
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,13 +361,12 @@ fn make_cell_painter(state: Rc<DemoState>) -> agg_gui::widgets::CellPainter {
                 ctx.fill_text(&lbl, label_x, baseline);
             }
             4 => {
-                let is_thick = !matches!(demo, DemoType::ManyHomogeneous) && thick_row(display_idx);
-                let txt = if is_thick {
-                    "Extra thick row"
+                let txt = content_text(demo, display_idx);
+                let size = if says_thick(demo, display_idx) {
+                    14.0
                 } else {
-                    "Normal row"
+                    12.0
                 };
-                let size = if is_thick { 14.0 } else { 12.0 };
                 ctx.set_font_size(size);
                 let bl = row_y + (row_h - size) * 0.5;
                 ctx.fill_text(txt, info.rect.x + CELL_PAD_X, bl);
@@ -357,24 +378,13 @@ fn make_cell_painter(state: Rc<DemoState>) -> agg_gui::widgets::CellPainter {
 }
 
 fn make_header_painter(state: Rc<DemoState>) -> agg_gui::widgets::HeaderPainter {
-    let labels = [
-        "Row",
-        "Clipped text",
-        "Expanding content",
-        "Interaction",
-        "Content",
-    ];
     Box::new(move |info: &HeaderInfo, ctx: &mut dyn agg_gui::DrawCtx| {
         let v = info.visuals;
         ctx.set_font(Arc::clone(info.font));
         ctx.set_font_size(12.5);
         ctx.set_fill_color(v.text_color);
         let baseline = info.rect.y + (info.rect.height - 12.0) * 0.5;
-        let lbl = if info.col < labels.len() {
-            labels[info.col]
-        } else {
-            ""
-        };
+        let lbl = HEADERS.get(info.col).copied().unwrap_or_default();
 
         if info.col == 0 {
             let arrow_w = 22.0;
@@ -535,7 +545,26 @@ pub fn table_demo(font: Arc<Font>) -> Box<dyn Widget> {
         .header_painter(header_painter)
         .header_click(header_click)
         .cell_painter(cell_painter)
-        .build(Arc::clone(&font));
+        // For screen readers: what the painters draw.
+        .header_text(|col| HEADERS[col].to_owned())
+        .cell_text({
+            let state = Rc::clone(&state);
+            let display_idx_of = display_idx_of.clone();
+            move |row, col| {
+                let idx = display_idx_of(row);
+                match col {
+                    0 => idx.to_string(),
+                    1 => long_text(idx),
+                    3 if state.checked.get() => "Click me, checked".to_owned(),
+                    3 => "Click me, not checked".to_owned(),
+                    4 => content_text(state.current_demo(), idx).to_owned(),
+                    _ => String::new(),
+                }
+            }
+        })
+        .row_id(move |row| display_idx_of(row) as u64)
+        .build(Arc::clone(&font))
+        .with_access_name("Example rows");
 
     let controls = build_controls(Arc::clone(&font), Rc::clone(&state));
 
