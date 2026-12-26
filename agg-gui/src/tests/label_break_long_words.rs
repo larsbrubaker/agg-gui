@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::paint_recorder::PaintRecorder;
 use crate::font_settings::set_interval;
-use crate::text::{measure_advance, record_pen_hints, Font};
+use crate::text::{clear_break_cache, measure_advance, record_pen_hints, shaping_count, Font};
 use crate::widget::{paint_subtree, Widget};
 use crate::widgets::{Label, LabelAlign};
 use crate::{Color, Framebuffer, GfxCtx, Rect, Size};
@@ -456,5 +456,28 @@ fn text_set_while_the_label_has_no_room_shows_when_it_has_again() {
         label.set_text("another");
         label.layout(Size::new(0.0, 1.0e6));
         assert_eq!(lines(&mut label, 400.0), ["another"], "breaking {breaking}");
+    }
+}
+
+#[test]
+fn only_a_changed_paragraph_is_cut_again() {
+    for font in [mono(), kerned()] {
+        let path = |n: usize| format!("open /srv/data/{n}/AVA.To/some-long-directory/{n}.gz\n");
+        let mut text: String = (0..40).map(path).collect();
+        let mut label = breaking(&text, &font);
+        label.layout(Size::new(120.0, 1.0e6));
+        let cost = |label: &mut Label, text: &str| {
+            label.set_text(text);
+            let before = shaping_count();
+            label.layout(Size::new(120.0, 1.0e6));
+            shaping_count() - before
+        };
+        let one = cost(&mut breaking("", &font), &path(40));
+        text.push_str(&path(41));
+        assert!(cost(&mut label, &text) <= one, "{one}");
+        // The lines are those of a label that is cut whole.
+        let got = drawn(&mut label, 120.0);
+        clear_break_cache();
+        assert_eq!(got, drawn(&mut breaking(&text, &font), 120.0));
     }
 }

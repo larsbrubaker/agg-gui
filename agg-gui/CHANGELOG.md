@@ -67,6 +67,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - `TextArea::selection()`, `TextArea::selected_text()` and its `Widget::text_selection` give ends
   between two characters, also when the app put the caret inside one.
+- A word broken by `MarkdownView::with_break_long_words`, and a paragraph cut by
+  `Label::with_break_long_words`, is remembered, so a layout measures only the text that is new to
+  it, and text added to a long view or label costs only what it adds.
 
 ### Fixed
 

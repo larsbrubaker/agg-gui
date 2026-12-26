@@ -4,9 +4,10 @@
 //!
 //! For text that has to be readable in full in a narrow box: a command, a
 //! path, an address. A line still breaks at whitespace whenever the next word
-//! fits a line of its own. `Label` uses it for
-//! [`with_break_long_words`](crate::widgets::Label::with_break_long_words)
-//! (`widgets/label/wrap.rs`).
+//! fits a line of its own. It is behind `with_break_long_words` of
+//! [`Label`](crate::widgets::Label::with_break_long_words) and
+//! [`MarkdownView`](crate::widgets::MarkdownView::with_break_long_words), which
+//! call it through a cache ([`broken_lines`](super::broken_lines)).
 //!
 //! The paragraph is shaped once and its lines are first cut from the pens of
 //! that one shaping ([`PenShaper::pen_positions_with`]), so the cost grows with the
@@ -31,56 +32,63 @@ use super::{PenRun, PenShaper, TextShapeHints};
 /// own measure decides.
 const PEN_NOISE: f64 = 1e-6;
 
+/// One line of a broken text.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BrokenLine {
+    /// The bytes of the text it holds.
+    pub(crate) range: Range<usize>,
+    /// Its advance, the number [`measure_advance_with`](super::measure_advance_with)
+    /// gives for it.
+    pub(crate) width: f64,
+}
+
+/// Which lines of a text to break off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BreakOff {
+    /// All of them.
+    EveryLine,
+    /// The first one only, for a caller that has more room for the rest. So a
+    /// cluster wider than this line stays whole, wider than it.
+    FirstLine,
+}
+
 /// Break `para` (text without a newline) into lines no wider than
-/// `max_width`, as byte ranges of `para` in order.
+/// `max_width`, in order.
 ///
 /// Whitespace at a break, and at the end of `para`, is in no range; every
 /// other character is in exactly one. A break falls inside a grapheme cluster,
 /// or inside what the font shapes as one thing (a ligature), only where that
-/// alone is wider than `max_width`. So the one line that can be wider is a
+/// alone is wider than `max_width` ([`BreakOff::EveryLine`]). So the one line that can be wider is a
 /// single character's, with what follows it at no width of its own (an
-/// accent). There is always at least one range, empty for blank text.
+/// accent). There is always at least one line, empty for blank text.
 ///
 /// `hints_of` gives the hints a line, or all of `para`, is drawn with.
 pub(crate) fn break_paragraph(
     para: &str,
     max_width: f64,
+    break_off: BreakOff,
     shaper: &mut PenShaper,
     hints_of: impl Fn(&str) -> TextShapeHints,
-) -> Vec<Range<usize>> {
-    break_paragraph_with(para, max_width, WideCluster::Break, shaper, hints_of)
-}
-
-/// What becomes of a cluster that is wider than a line by itself.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WideCluster {
-    /// It goes on over several lines.
-    Break,
-    /// It stays whole, wider than its line: for a caller that has more room
-    /// for it elsewhere.
-    Keep,
-}
-
-/// [`break_paragraph`] that does as `wide` says with a cluster wider than a
-/// line.
-pub(crate) fn break_paragraph_with(
-    para: &str,
-    max_width: f64,
-    wide: WideCluster,
-    shaper: &mut PenShaper,
-    hints_of: impl Fn(&str) -> TextShapeHints,
-) -> Vec<Range<usize>> {
+) -> Vec<BrokenLine> {
     let para = para.trim_end();
-    let whole = || std::iter::once(0..para.len()).collect();
+    let hints = hints_of(para);
+    let whole = |width| {
+        vec![BrokenLine {
+            range: 0..para.len(),
+            width,
+        }]
+    };
     if shaper.surely_fits(para, max_width) {
-        return whole();
+        return whole(shaper.advance_with(para, &hints));
     }
     let room = max_width + PEN_NOISE;
-    let hints = hints_of(para);
     let mut pens = PenRun::default();
     shaper.pen_positions_with(para, &hints, &mut pens);
-    if pens.x[para.len()] <= room && shaper.advance_with(para, &hints) <= max_width {
-        return whole();
+    if pens.x[para.len()] <= room {
+        let width = shaper.advance_with(para, &hints);
+        if width <= max_width {
+            return whole(width);
+        }
     }
     let stops: Vec<usize> = stops_of(para)
         .into_iter()
@@ -93,7 +101,7 @@ pub(crate) fn break_paragraph_with(
 
     let mut lines = Vec::new();
     let mut at = 0;
-    while at < last {
+    while at < last && !(break_off == BreakOff::FirstLine && lines.len() == 1) {
         let mut fit = at + 1;
         while fit < last && width(at, fit + 1) <= room {
             fit += 1;
@@ -119,10 +127,16 @@ pub(crate) fn break_paragraph_with(
                 .find(|&i| blank(i - 1))
                 .unwrap_or(fit)
         };
-        let mut fits = |end: usize| {
-            let line = para[stops[at]..stops[end]].trim_end();
-            shaper.advance_with(line, &hints_of(line)) <= max_width
+        // The line measured last, mostly the one that is taken.
+        let mut measured = (at, 0.0);
+        let mut width_up_to = |end: usize| {
+            if measured.0 != end {
+                let line = para[stops[at]..stops[end]].trim_end();
+                measured = (end, shaper.advance_with(line, &hints_of(line)));
+            }
+            measured.1
         };
+        let mut fits = |end: usize| width_up_to(end) <= max_width;
         let mut end = break_for(fit);
         if end > at + 1 && !fits(end) {
             // The most clusters whose line fits. The line is mostly too wide
@@ -130,15 +144,22 @@ pub(crate) fn break_paragraph_with(
             end = break_for(search_near(at + 1, fit, fit - 1, |n| fits(break_for(n))));
         }
         let (from, to) = (stops[at], stops[end]);
-        let breakable = wide == WideCluster::Break && end == at + 1;
+        let breakable = break_off == BreakOff::EveryLine && end == at + 1;
         if breakable && para[from..to].chars().nth(1).is_some() && !fits(end) {
-            let pieces = break_cluster(&para[from..to], max_width, shaper, &hints_of);
-            lines.extend(pieces.into_iter().map(|p| from + p.start..from + p.end));
+            for piece in break_cluster(&para[from..to], max_width, shaper, &hints_of) {
+                let range = from + piece.start..from + piece.end;
+                let line = &para[range.clone()];
+                let width = shaper.advance_with(line, &hints_of(line));
+                lines.push(BrokenLine { range, width });
+            }
         } else {
             let line = para[from..to].trim_end();
             // Nothing is left of an indentation whose word moved on.
             if !line.is_empty() {
-                lines.push(from..from + line.len());
+                lines.push(BrokenLine {
+                    range: from..from + line.len(),
+                    width: width_up_to(end),
+                });
             }
         }
         at = (end..last).find(|&i| !blank(i)).unwrap_or(last);

@@ -23,6 +23,9 @@
 //! which is correct for Y-up rendering.
 
 mod bezier_flat;
+mod break_cache;
+#[cfg(test)]
+pub(crate) mod break_cache_tests;
 mod break_lines;
 mod elide;
 #[cfg(test)]
@@ -44,7 +47,10 @@ mod shape_hints;
 mod shape_hints_tests;
 mod vertical_metrics;
 pub use bezier_flat::{shape_and_flatten_text, shape_and_flatten_text_via_agg};
-pub(crate) use break_lines::{break_paragraph, break_paragraph_with, WideCluster};
+#[cfg(test)]
+pub(crate) use break_cache::clear_break_cache;
+pub(crate) use break_cache::{broken_lines, broken_lines_with, BreakLook};
+pub(crate) use break_lines::{BreakOff, BrokenLine};
 pub use elide::{elide_text, elide_to_width, EllipsisMode, ELLIPSIS};
 // The rich Markdown editor steps its caret over the same grapheme clusters.
 pub(crate) use elide::cluster_bounds;

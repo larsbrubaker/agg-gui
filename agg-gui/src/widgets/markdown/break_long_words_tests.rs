@@ -11,7 +11,8 @@ use std::sync::Arc;
 use crate::event::{Event, Modifiers, MouseButton};
 use crate::geometry::{Point, Rect, Size};
 use crate::tests::paint_recorder::PaintRecorder;
-use crate::text::{measure_advance, Font};
+use crate::text::break_cache_tests::random_text;
+use crate::text::{measure_advance, shaping_count, Font};
 use crate::widget::Widget;
 
 use super::{LayoutItem, LineRun, MarkdownAlign, MarkdownView};
@@ -431,4 +432,75 @@ fn an_emoji_is_not_broken_where_a_row_of_its_own_has_room_for_it() {
             }
         }
     }
+}
+
+/// A document of long words in every place a row can have one.
+fn document(state: &mut u64) -> String {
+    let mut text = || {
+        let text = random_text(state);
+        text.trim().replace('`', "")
+    };
+    format!(
+        "# {} {PATH}\n\n{} [{}{PATH}](u) `{PATH}{}` {}\n\n- {PATH}{} **{}{PATH}**\n\n> {}\n",
+        text(),
+        text(),
+        text(),
+        text(),
+        text(),
+        text(),
+        text(),
+        text(),
+    )
+}
+
+#[test]
+fn remembered_words_lay_out_as_new_ones() {
+    let mut state = 11;
+    let mut v = MarkdownView::new("", font())
+        .with_break_long_words(true)
+        .with_left_to_right_code(true);
+    let mut text = String::new();
+    for round in 0..60 {
+        match round % 5 {
+            0 => text = document(&mut state),
+            1 => text.push_str(&document(&mut state)),
+            2 => v = v.with_font_size([12.0, 14.0][round / 5 % 2]),
+            3 => crate::font_settings::set_interval([0.0, 0.05][round / 5 % 2]),
+            _ => v.set_matching_text([None, Some("data")][round / 5 % 2]),
+        }
+        v.set_markdown(&text);
+        let width = [140.0, 180.0, 180.5][round % 3];
+        let remembered = laid_out_again(&mut v, width);
+        crate::text::clear_break_cache();
+        assert_eq!(remembered, laid_out_again(&mut v, width), "round {round}");
+    }
+    crate::font_settings::set_interval(0.0);
+}
+
+/// The rows of `view` laid out in `width`, and its height.
+fn laid_out_again(view: &mut MarkdownView, width: f64) -> String {
+    let height = view.layout(Size::new(width, 4000.0)).height;
+    format!("{height:?} {:?}", rows(view))
+}
+
+#[test]
+fn only_new_words_are_shaped() {
+    let path = |n: usize| format!("see /srv/data/{n}/some-quite-long-directory/{n}/file.txt\n\n");
+    let text: String = (0..50).map(path).collect();
+    let shaped = |v: &mut MarkdownView| {
+        let before = shaping_count();
+        v.layout(Size::new(WIDTH, 4000.0));
+        shaping_count() - before
+    };
+    let mut v = view(&text);
+    assert_eq!(shaped(&mut v), 0, "nothing changed");
+    // A view made anew knows them too.
+    let mut v = MarkdownView::new(&text, v.active_font()).with_break_long_words(true);
+    assert_eq!(shaped(&mut v), 0);
+    let one = {
+        let mut v = MarkdownView::new(path(50), v.active_font()).with_break_long_words(true);
+        shaped(&mut v)
+    };
+    v.set_markdown(&(text + &path(51)));
+    assert!(shaped(&mut v) <= one, "{one}");
 }
