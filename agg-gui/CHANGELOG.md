@@ -63,6 +63,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `RemoteImageDone::deliver_loaded` answers a later load with that picture, so several views, or one
   built again, share one request.
 
+- `Window::with_keeps_focus_on_press(true)` makes a press on the window's title bar, on the buttons
+  there, on a resize edge or on a bare place in its content leave keyboard focus where it was, for
+  a tool window the user moves while typing somewhere else. Off by default: such a press clears
+  focus, as before.
+
 - `TableBuilder::row_bands` paints alternating rounded rows and can
   extend that pattern through unused space without adding interactive rows.
 

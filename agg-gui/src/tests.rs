@@ -256,6 +256,7 @@ mod widget_names;
 mod widget_visible_rect;
 mod widgets;
 mod window_fade_tests;
+mod window_keeps_keyboard;
 mod window_layout;
 mod window_maximize;
 mod window_snap_coords;

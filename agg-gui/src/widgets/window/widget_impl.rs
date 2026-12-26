@@ -25,6 +25,12 @@ impl Widget for Window {
         true
     }
 
+    /// The window is the widget a press on its frame lands on: its title bar is
+    /// not among its children, nor are its resize edges.
+    fn keeps_focus_on_press(&self) -> bool {
+        self.keeps_focus_on_press
+    }
+
     /// Collapsed or closed windows should not keep the host loop awake.
     fn needs_draw(&self) -> bool {
         if !self.is_visible() || self.collapsed {

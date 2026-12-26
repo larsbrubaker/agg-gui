@@ -318,6 +318,9 @@ pub struct Window {
     /// Whether the maximize button (and double-click-to-maximize) is
     /// offered (agg-sharp `WindowWidget.Maximizable`). Default `true`.
     maximizable: bool,
+    /// Whether a press on the title bar or a resize edge leaves keyboard focus
+    /// alone. Default `false`.
+    keeps_focus_on_press: bool,
     /// Corner radius, shadow, colours, border and panel layer (`window/style.rs`).
     panel_style: style::PanelStyle,
 }
@@ -408,6 +411,7 @@ impl Window {
             title_bar_capture: None,
             title_button_hover: None,
             maximizable: true,
+            keeps_focus_on_press: false,
             panel_style: style::PanelStyle::default(),
         }
     }

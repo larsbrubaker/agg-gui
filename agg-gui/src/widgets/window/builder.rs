@@ -128,6 +128,22 @@ impl Window {
         self
     }
 
+    /// Leave keyboard focus where it is when the window's own frame is pressed:
+    /// its title bar and the buttons there, and its resize edges.  For a tool
+    /// window used beside other content, which the user moves out of the way
+    /// and goes on typing.  A bare place in the content, where no widget takes
+    /// the press, counts as the frame; a press on a widget there follows the
+    /// usual rule
+    /// ([`Widget::keeps_focus_on_press`](crate::Widget::keeps_focus_on_press)).
+    /// Collapsing the window leaves focus alone too, so a field in it goes on
+    /// getting the keys while it is out of sight.
+    /// Off by default: a press on the frame clears focus, as one on anything
+    /// else that takes none.
+    pub fn with_keeps_focus_on_press(mut self, keeps: bool) -> Self {
+        self.keeps_focus_on_press = keeps;
+        self
+    }
+
     /// Toggle the window frame (chrome).  `true` (default) keeps the full
     /// title bar + close/maximize buttons + drop shadow + border.  `false`
     /// makes the window *frameless*: no bar, no buttons, no shadow, no border,
