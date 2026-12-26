@@ -16,6 +16,22 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `TableBuilder::keyboard` gives a `Table` keyboard control, with a `TableKeyboard`: Up, Down, Page
+  Up, Page Down, Home and End move the current row, Shift asks to extend the selection to it, and
+  Enter activates it. The app keeps the current row and hears of a move as a `RowMove`. The table
+  then takes focus from Tab, a press on a row or `request_focus`, scrolls as little as shows the
+  row, and outlines it while it has focus. A press on its header or scroll bars does not take that
+  focus away. An app that builds the table anew for each current row must share its
+  `scroll_offset_cell`. Without `keyboard` a table takes no focus and ignores keys, as before.
+
+- `agg_gui::grid`: where rows and columns are, for `Table` and for grids an app paints itself. It
+  is arithmetic only, with no widget, data or drawing. `LineSizes` describes the rows or columns
+  (`UniformLines` and `[f64]` are ready-made; implement it for a sparse index), and `lines_in`
+  walks the ones in view. `GridView` places cells for one frame with headers, frozen rows and
+  columns, scroll, zoom and edges on whole device pixels, says what is under a point, and gives
+  the least scroll that shows a range. `move_cell` moves a cell cursor for the arrows, Page
+  Up/Down, Home and End. Zero-size (hidden) lines are passed over throughout.
+
 - `agg_gui::access` describes the widget tree to screen readers in agg-gui's own types, for a shell
   to map to the platform. A widget describes itself with `Widget::access_node` and does what it is
   asked in `Widget::perform_access_action`; both have defaults, so existing widgets compile
@@ -168,6 +184,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the line copy only while it is the same text.
 
 ### Fixed
+
+- `Table` reports clicks and hover for the row and column painted under the pointer. The line
+  between two rows belongs to the row below it (it went to the row above), and the bottom edge of
+  the last row and the right edge of the last column are outside (the right edge reported column
+  0). A table with no columns reports no clicks. Rows of zero height are never painted; uniform
+  ones all were, however many.
+- Moving the pointer over or clicking in a `Table` of uniform rows takes the same time however many
+  rows it has.
 
 - Enter follows a focused `Hyperlink`, which Tab could reach but no key could activate. Space does
   not, as in browsers.

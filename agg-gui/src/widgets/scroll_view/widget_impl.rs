@@ -133,13 +133,13 @@ impl Widget for ScrollView {
             return true;
         }
         let (vw, vh) = self.viewport();
-        if self.v.can_scroll(vh) && self.pos_in_v_hover(local_pos) {
-            return true;
-        }
-        if self.h.can_scroll(vw) && self.pos_in_h_hover(local_pos) {
-            return true;
-        }
-        false
+        let on_bar = (self.v.can_scroll(vh) && self.pos_in_v_hover(local_pos))
+            || (self.h.can_scroll(vw) && self.pos_in_h_hover(local_pos));
+        self.bar_focus.note_hit(on_bar)
+    }
+
+    fn keeps_focus_on_press(&self) -> bool {
+        self.bar_focus.keeps_focus()
     }
 
     fn layout(&mut self, available: Size) -> Size {

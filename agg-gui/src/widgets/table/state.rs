@@ -10,6 +10,7 @@ use std::rc::Rc;
 use crate::geometry::Rect;
 
 use super::config::{CellPainter, RowPredicate, RowsProvider, TableRows};
+use super::keyboard::KeyboardState;
 
 // ── Live state shared between Table and its body ────────────────────────────
 
@@ -43,6 +44,8 @@ pub(crate) struct TableState {
     /// `None` when the cursor is outside the body.  Tracked here rather
     /// than in the body widget so external code can observe it.
     pub(crate) hovered_row: Rc<Cell<Option<usize>>>,
+    /// `None` for a table without keyboard control.
+    pub(crate) keyboard: Option<KeyboardState>,
 }
 
 impl TableState {
@@ -69,6 +72,7 @@ impl TableState {
             cell_painter: Rc::new(RefCell::new(None)),
             on_row_click: Rc::new(RefCell::new(None)),
             hovered_row: Rc::new(Cell::new(None)),
+            keyboard: None,
         }
     }
 }

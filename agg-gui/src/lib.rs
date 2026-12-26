@@ -30,6 +30,8 @@
 //!   widget set (buttons, text editing, windows, flex layout, menus, …).
 //! - [`access`] — the widget tree described for screen readers, which a shell
 //!   maps to the platform's accessibility API ([`AccessTree`]).
+//! - [`grid`] — where rows and columns are on screen, and where a key moves a
+//!   cell cursor; the arithmetic under [`widgets::table`] and grids of your own.
 //! - [`draw_ctx`] — the [`DrawCtx`] drawing trait every widget paints
 //!   through; [`gfx_ctx`] is the software AGG implementation.
 //! - [`clock`] — the UI clock (real, or virtual for tests) behind every
@@ -134,6 +136,7 @@ pub mod gamepad;
 pub mod geometry;
 pub mod gfx_ctx;
 pub mod gl_renderer;
+pub mod grid;
 pub mod grid_pixels;
 mod http_fetch;
 pub mod icon_font;
@@ -324,16 +327,16 @@ pub use widgets::{
     PerformanceView, Popup, PopupClickOutcome, PopupCloseBehavior, PopupMenu, ProgressBar, QrView,
     RadioButton, RadioGroup, Rebuilder, RectAlign, RemoteImageDone, RemoteImageLoader, ReorderList,
     Resize, ResponsiveImageWidget, RichCommand, RichDoc, RichEditHandle, RichTextEdit,
-    RichTextToolbar, RichTextView, RunMode, RunModeDesc, RunModeRow, Scene, SceneTransform,
-    ScrollAlign, ScrollBarColor, ScrollBarKind, ScrollBarStyle, ScrollBarVisibility,
-    ScrollThumbRest, ScrollView, SegmentedControl, Separator, SharedFrameHistory, SharedResolver,
-    ShortcutKey, SizedBox, SkipIfFirstSpace, Slider, SliderClamping, SliderOrientation,
-    SliderStyle, Spacer, Spinner, SpinnerSize, Splitter, SplitterCollapsed, SplitterRatio, Stack,
-    StatefulHighlighter, TabView, Table, TableBuilder, TableColumn, TableRows, TextArea,
-    TextAreaHistory, TextAreaScrollInfo, TextEditState, TextField, TextHAlign, TextVAlign, Toast,
-    ToastHost, ToastId, ToastKind, Toasts, ToggleSwitch, ToggleSwitchStyle, Tooltip,
-    TooltipTimings, TopMenu, TreeView, TreeViewEvent, TumbleCube, TumbleCubeCamera, Window,
-    WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
+    RichTextToolbar, RichTextView, RowMove, RunMode, RunModeDesc, RunModeRow, Scene,
+    SceneTransform, ScrollAlign, ScrollBarColor, ScrollBarKind, ScrollBarStyle,
+    ScrollBarVisibility, ScrollThumbRest, ScrollView, SegmentedControl, Separator,
+    SharedFrameHistory, SharedResolver, ShortcutKey, SizedBox, SkipIfFirstSpace, Slider,
+    SliderClamping, SliderOrientation, SliderStyle, Spacer, Spinner, SpinnerSize, Splitter,
+    SplitterCollapsed, SplitterRatio, Stack, StatefulHighlighter, TabView, Table, TableBuilder,
+    TableColumn, TableKeyboard, TableRows, TextArea, TextAreaHistory, TextAreaScrollInfo,
+    TextEditState, TextField, TextHAlign, TextVAlign, Toast, ToastHost, ToastId, ToastKind, Toasts,
+    ToggleSwitch, ToggleSwitchStyle, Tooltip, TooltipTimings, TopMenu, TreeView, TreeViewEvent,
+    TumbleCube, TumbleCubeCamera, Window, WrapRow, DEFAULT_COLUMN_GAP, DEFAULT_ROW_GAP,
 };
 
 // The read-only scroll bar query (`ScrollView::scroll_bar_properties`) and
