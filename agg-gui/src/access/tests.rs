@@ -1,10 +1,15 @@
 //! Tests of the accessibility core, driven through a real [`App`] with small
 //! widgets that describe themselves: what is reported and how it is named
-//! (`tests/walk.rs`), ids and incremental updates (`tests/updates.rs`), and
-//! actions (`tests/perform.rs`), and open popups (`tests/popup.rs`). This file holds what they share.
+//! (`tests/walk.rs`), ids and incremental updates (`tests/updates.rs`),
+//! actions (`tests/perform.rs`), open popups (`tests/popup.rs`), and texts
+//! (`tests/text.rs`, `tests/text_requests.rs`, with the widget of
+//! `tests/page.rs`). This file holds what they share.
 
+mod page;
 mod perform;
 mod popup;
+mod text;
+mod text_requests;
 mod updates;
 mod walk;
 

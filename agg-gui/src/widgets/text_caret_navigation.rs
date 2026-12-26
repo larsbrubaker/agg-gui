@@ -37,6 +37,12 @@ fn is_space_or_tab(c: char) -> bool {
 /// `cursor` (a character index).
 pub fn index_of_next_token(text: &str, cursor: usize) -> usize {
     let text: Vec<char> = text.chars().collect();
+    next_token(&text, cursor)
+}
+
+/// [`index_of_next_token`] of a text already in characters, for a caller that
+/// goes from token to token (`access_word_starts`).
+pub(crate) fn next_token(text: &[char], cursor: usize) -> usize {
     let length = text.len();
     let mut insert = cursor;
     if insert >= length {

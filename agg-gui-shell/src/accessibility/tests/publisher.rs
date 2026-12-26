@@ -28,7 +28,7 @@ struct Platform {
     taken: Vec<TreeUpdate>,
 }
 
-struct NoChanges;
+pub(super) struct NoChanges;
 
 impl TreeChangeHandler for NoChanges {
     fn node_added(&mut self, _node: &NodeRef) {}

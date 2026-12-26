@@ -10,12 +10,16 @@
 //! that can be operated gets no id by a mere guess: the client may see no
 //! difference between one "Delete" button and the next, and would go on
 //! asking for the old one.
+//! A text's runs are numbered with the nodes, but matched by what they say
+//! (`access/runs.rs`), and are sent apart from them.
+//!
 //! What matches nothing gets a new id, and an id that is gone is never used
 //! again.
 
 use super::matching::{carry_over, Candidate, Strength, What};
-use super::node::{AccessAction, AccessActionKind, AccessNode, AccessNodeId};
-use super::walk::{walk, Source};
+use super::node::{AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessRole};
+use super::runs::{runs_of, AccessSnapshotText, AccessTextPosition, AccessTextRun, TextRuns};
+use super::walk::{walk, Reported, Source};
 use crate::geometry::Rect;
 use crate::App;
 use std::collections::HashMap;
@@ -42,6 +46,8 @@ pub struct AccessSnapshotNode {
     /// down (`y` is the top edge). Not clipped: something scrolled out of view
     /// lies outside its scroll area.
     pub bounds: Rect,
+    /// The text it holds ([`AccessNode::text`]).
+    pub text: Option<AccessSnapshotText>,
 }
 
 /// What changed since the last update, or everything ([`AccessTree::full`]).
@@ -52,6 +58,11 @@ pub struct AccessUpdate {
     /// children changed is among them; one that is gone is only missing from
     /// its parent's children.
     pub nodes: Vec<AccessSnapshotNode>,
+    /// The new and changed runs of the texts, those of one text together and in
+    /// reading order. Whose they are is said by its node's
+    /// [`text`](AccessSnapshotNode::text), which is only among `nodes` if it
+    /// changed too. A run that is gone is only missing there.
+    pub runs: Vec<AccessTextRun>,
     /// The window's node.
     pub root: AccessNodeId,
     /// The focused node; the root when nothing has the focus.
@@ -63,7 +74,7 @@ pub struct AccessUpdate {
 impl AccessUpdate {
     /// There is nothing to tell a client.
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty() && !self.focus_changed
+        self.nodes.is_empty() && self.runs.is_empty() && !self.focus_changed
     }
 }
 
@@ -79,6 +90,8 @@ pub struct AccessTree {
     focus: AccessNodeId,
     /// What the client was told.
     told: HashMap<AccessNodeId, Rc<AccessSnapshotNode>>,
+    /// The runs the client was told of, by the node whose text they are.
+    told_texts: HashMap<AccessNodeId, Rc<TextRuns>>,
     /// The focus the client was told; `None` before the first update.
     told_focus: Option<AccessNodeId>,
 }
@@ -89,6 +102,7 @@ struct Live {
     /// Its children's places in [`AccessTree::live`].
     children: Vec<usize>,
     source: Source,
+    text: Option<Rc<TextRuns>>,
     /// Whether it is what the client was told of under its id.
     doubt: Doubt,
 }
@@ -118,6 +132,7 @@ impl AccessTree {
             live: Vec::new(),
             focus: ROOT,
             told: HashMap::new(),
+            told_texts: HashMap::new(),
             told_focus: None,
         }
     }
@@ -131,6 +146,8 @@ impl AccessTree {
         }
         self.sync(app);
         let mut nodes = Vec::new();
+        let mut runs = Vec::new();
+        let mut told_texts = HashMap::new();
         let mut told = HashMap::with_capacity(self.live.len());
         for live in &mut self.live {
             live.doubt = Doubt::Sure;
@@ -139,11 +156,17 @@ impl AccessTree {
                 nodes.push(AccessSnapshotNode::clone(&live.node));
             }
             told.insert(id, Rc::clone(&live.node));
+            if let Some(text) = &live.text {
+                text.changes(self.told_texts.get(&id), &mut runs);
+                told_texts.insert(id, Rc::clone(text));
+            }
         }
         self.told = told;
+        self.told_texts = told_texts;
         let focus_changed = self.told_focus.replace(self.focus) != Some(self.focus);
         AccessUpdate {
             nodes,
+            runs,
             root: ROOT,
             focus: self.focus,
             focus_changed,
@@ -156,15 +179,20 @@ impl AccessTree {
     pub fn full(&self) -> Option<AccessUpdate> {
         let focus = self.told_focus?;
         let mut nodes = Vec::with_capacity(self.told.len());
+        let mut runs = Vec::new();
         let mut next = vec![ROOT];
         while let Some(id) = next.pop() {
             if let Some(node) = self.told.get(&id) {
                 next.extend(node.children.iter().rev());
                 nodes.push(AccessSnapshotNode::clone(node));
+                if let Some(text) = self.told_texts.get(&id) {
+                    text.changes(None, &mut runs);
+                }
             }
         }
         Some(AccessUpdate {
             nodes,
+            runs,
             root: ROOT,
             focus,
             focus_changed: true,
@@ -174,6 +202,18 @@ impl AccessTree {
     /// The node `id` as of the last [`update`](Self::update).
     pub fn node(&self, id: AccessNodeId) -> Option<&AccessSnapshotNode> {
         self.told.get(&id).map(Rc::as_ref)
+    }
+
+    /// The text of the node `id` as of the last [`update`](Self::update), as
+    /// far as it was reported; `None` for a node without one.
+    pub fn text(&self, id: AccessNodeId) -> Option<String> {
+        self.told_texts.get(&id).map(|text| text.text())
+    }
+
+    /// The run `run` of the text of the node `id` as of the last
+    /// [`update`](Self::update).
+    pub fn text_run(&self, id: AccessNodeId, run: AccessNodeId) -> Option<&AccessTextRun> {
+        self.told_texts.get(&id)?.run(run)
     }
 
     /// Do `action` on the node `id` for the user of a client. Returns whether
@@ -186,29 +226,88 @@ impl AccessTree {
     /// update is that only by its `Widget::id`: the "Delete" button standing
     /// there now may delete something else, so the client has to hear of what
     /// is around it first. Refused too is anything behind an active modal.
+    ///
+    /// The offsets of a [`SetTextSelection`](AccessAction::SetTextSelection)
+    /// are those of the text as it is now. A client names runs:
+    /// [`select_text`](Self::select_text).
     pub fn perform(&mut self, app: &mut App, id: AccessNodeId, action: &AccessAction) -> bool {
-        let Some(told) = self.told.get(&id).cloned() else {
-            return false;
-        };
         if matches!(action, AccessAction::SetValue(value) if !value.is_finite()) {
             return false;
         }
+        self.perform_with(app, id, |text| {
+            if let AccessAction::SetTextSelection { anchor, caret } = action {
+                let text = text?;
+                text.position(*anchor)?;
+                text.position(*caret)?;
+            }
+            Some(action.clone())
+        })
+    }
+
+    /// Select from `anchor` to `caret` in the text of the node `id` for the
+    /// user of a client, which names the places by the runs it was told of.
+    /// Returns whether it was done.
+    ///
+    /// Refused where [`perform`](Self::perform) refuses, when a place is not in
+    /// that text, and when its run no longer says what the client was told. An
+    /// edit elsewhere in the text does not matter.
+    pub fn select_text(
+        &mut self,
+        app: &mut App,
+        id: AccessNodeId,
+        anchor: AccessTextPosition,
+        caret: AccessTextPosition,
+    ) -> bool {
+        let Some(told) = self.told_texts.get(&id).cloned() else {
+            return false;
+        };
+        if told.offset(anchor).is_none() || told.offset(caret).is_none() {
+            return false;
+        }
+        self.perform_with(app, id, |text| {
+            let text = text?;
+            let offset = |place: AccessTextPosition| {
+                let (was, now) = (told.run(place.run)?, text.run(place.run)?);
+                (was.text.value == now.text.value).then_some(())?;
+                text.offset(place)
+            };
+            Some(AccessAction::SetTextSelection {
+                anchor: offset(anchor)?,
+                caret: offset(caret)?,
+            })
+        })
+    }
+
+    /// Do what `action` makes of the text of the node `id` as it is now; see
+    /// [`perform`](Self::perform).
+    fn perform_with(
+        &mut self,
+        app: &mut App,
+        id: AccessNodeId,
+        action: impl FnOnce(Option<&TextRuns>) -> Option<AccessAction>,
+    ) -> bool {
+        let Some(told) = self.told.get(&id).cloned() else {
+            return false;
+        };
         app.begin_access_action();
         self.sync(app);
         let Some(live) = self.live.iter().find(|live| live.node.id == id) else {
             return false;
         };
         let now = &live.node.node;
-        if live.doubt != Doubt::Sure
-            || now.name != told.node.name
-            || !now.actions.contains(&action.kind())
-        {
+        if live.doubt != Doubt::Sure || now.name != told.node.name {
+            return false;
+        }
+        let Some(action) = action(live.text.as_deref()) else {
+            return false;
+        };
+        if !now.actions.contains(&action.kind()) {
             return false;
         }
         match &live.source {
             Source::Window => false,
-            Source::Widget { path, .. } => app.run_access_action(path, None, action),
-            Source::Virtual { path, key } => app.run_access_action(path, Some(*key), action),
+            Source::Widget { path, .. } => app.run_access_action(path, None, &action),
+            Source::Virtual { path, key } => app.run_access_action(path, Some(*key), &action),
         }
     }
 
@@ -269,17 +368,63 @@ impl AccessTree {
             nodes[place].node.children = ids;
         }
         self.focus = nodes[walked.focus].node.id;
-        self.live = nodes
-            .into_iter()
-            .zip(doubts)
-            .map(|(reported, doubt)| Live {
+        let live = nodes.into_iter().zip(doubts).map(|(mut reported, doubt)| {
+            let was = old_places
+                .get(&reported.node.id)
+                .and_then(|&at| self.live[at].text.as_ref());
+            let text = settle_text(app, &mut reported, was, &mut self.next_id);
+            Live {
                 node: Rc::new(reported.node),
                 children: reported.children,
                 source: reported.source,
+                text,
                 doubt,
-            })
-            .collect();
+            }
+        });
+        self.live = live.collect();
     }
+}
+
+/// Make the runs of the text `reported` holds, which had the runs `was`, and
+/// say in its node which they are. A text that breaks the rules is left out,
+/// with what can be asked of it: a client could not take it.
+fn settle_text(
+    app: &App,
+    reported: &mut Reported,
+    was: Option<&Rc<TextRuns>>,
+    next_id: &mut u64,
+) -> Option<Rc<TextRuns>> {
+    let node = &mut reported.node;
+    let secret = node.node.role == AccessRole::PasswordInput;
+    let runs = reported.text.as_ref().and_then(|text| {
+        let runs = runs_of(app, text, secret, was, next_id);
+        debug_assert!(
+            runs.is_ok(),
+            "a widget's text can't be told: {:?}",
+            runs.err()
+        );
+        let runs = runs.ok()?;
+        let partial = text.text.partial;
+        let selection = text.text.selection.and_then(|selection| {
+            let placed = runs.selection(selection, partial);
+            debug_assert!(placed.is_some(), "a selection lies outside its text");
+            placed
+        });
+        node.text = Some(AccessSnapshotText {
+            runs: Rc::clone(&runs.ids),
+            selection,
+            partial,
+        });
+        Some(runs)
+    });
+    if runs.is_none() {
+        let on_text = [
+            AccessActionKind::SetText,
+            AccessActionKind::SetTextSelection,
+        ];
+        node.node.actions.retain(|a| !on_text.contains(a));
+    }
+    runs
 }
 
 /// It offers an action that does something: taking the focus and coming into

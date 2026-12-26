@@ -166,6 +166,102 @@
 //! - a widget that wraps another and forwards its events by hand forwards
 //!   both hooks too.
 //!
+//! # Text the user reads and edits
+//!
+//! A widget that holds a text tells of its visual lines and its selection, in
+//! byte offsets ([`AccessText`]); reading by character, word and line comes of
+//! that. The lines are asked for after every painted frame, so make them when
+//! the text or its layout changes, and hand out the same `Rc` until then.
+//!
+//! ```
+//! use agg_gui::{
+//!     access_word_starts, AccessAction, AccessActionKind, AccessNode, AccessRole, AccessText,
+//!     AccessTextLine, Rect, Widget,
+//! };
+//! # use agg_gui::{AccessTree, App, DrawCtx, Event, EventResult, Size, WidgetBase};
+//! use std::rc::Rc;
+//!
+//! /// A field of one line, in a font whose characters are all 8 wide.
+//! struct Field {
+//!     text: String,
+//!     anchor: usize,
+//!     caret: usize,
+//!     scrolled: f64,
+//!     /// Made whenever `text` changes.
+//!     lines: Rc<[AccessTextLine]>,
+//! #   bounds: Rect, children: Vec<Box<dyn Widget>>, base: WidgetBase,
+//! }
+//!
+//! impl Field {
+//!     fn set_text(&mut self, text: &str) {
+//!         self.text = text.replace('\n', " ");
+//!         (self.anchor, self.caret) = (self.text.len(), self.text.len());
+//!         let all = 0..self.text.len();
+//!         let words = access_word_starts(&self.text, all.clone());
+//!         // Where each character starts, and where the last one ends.
+//!         let count = self.text.chars().count();
+//!         let xs: Vec<f64> = (0..=count).map(|i| i as f64 * 8.0).collect();
+//!         let bounds = Rect::new(4.0, 2.0, xs[count], 16.0);
+//!         self.lines = Rc::new([AccessTextLine::new(&self.text, all, bounds, xs, &words)]);
+//!     }
+//! }
+//!
+//! impl Widget for Field {
+//!     fn access_node(&self) -> Option<AccessNode> {
+//!         let text = AccessText::new(Rc::clone(&self.lines))
+//!             .with_selection(self.anchor, self.caret)
+//!             .with_offset(-self.scrolled, 0.0);
+//!         Some(
+//!             AccessNode::new(AccessRole::TextInput)
+//!                 .with_placeholder("Search")
+//!                 .with_text(text)
+//!                 .with_action(AccessActionKind::SetText)
+//!                 .with_action(AccessActionKind::SetTextSelection),
+//!         )
+//!     }
+//!
+//!     fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+//!         match action {
+//!             AccessAction::SetText(text) => self.set_text(text),
+//!             AccessAction::SetTextSelection { anchor, caret } => {
+//!                 (self.anchor, self.caret) = (*anchor, *caret);
+//!             }
+//!             _ => return false,
+//!         }
+//!         true
+//!     }
+//!     // bounds, layout, paint, on_event ...
+//! # fn bounds(&self) -> Rect { self.bounds }
+//! # fn set_bounds(&mut self, b: Rect) { self.bounds = b; }
+//! # fn children(&self) -> &[Box<dyn Widget>] { &self.children }
+//! # fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> { &mut self.children }
+//! # fn layout(&mut self, available: Size) -> Size { available }
+//! # fn paint(&mut self, _: &mut dyn DrawCtx) {}
+//! # fn on_event(&mut self, _: &Event) -> EventResult { EventResult::Ignored }
+//! # fn widget_base(&self) -> Option<&WidgetBase> { Some(&self.base) }
+//! # fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> { Some(&mut self.base) }
+//! }
+//! # let mut field = Field {
+//! #     text: String::new(), anchor: 0, caret: 0, scrolled: 0.0, lines: Rc::new([]),
+//! #     bounds: Rect::default(), children: Vec::new(), base: WidgetBase::new(),
+//! # };
+//! # field.set_text("one two");
+//! # let mut app = App::new(Box::new(field));
+//! # app.layout(Size::new(200.0, 100.0));
+//! # let mut tree = AccessTree::new();
+//! # let id = tree.update(&app, "Test").nodes[1].id;
+//! # assert_eq!(tree.text(id).as_deref(), Some("one two"));
+//! # assert!(tree.perform(&mut app, id, &AccessAction::SetText("three".into())));
+//! # tree.update(&app, "Test");
+//! # assert_eq!(tree.text(id).as_deref(), Some("three"));
+//! ```
+//!
+//! - A text that breaks the rules of [`AccessText`] is not reported, and fails
+//!   a debug assertion;
+//! - a password goes through [`AccessMask`], its offsets both ways. One that is
+//!   not masked is not reported;
+//! - of a text longer than [`ACCESS_TEXT_LIMIT`], report a part.
+//!
 //! # Testing it
 //!
 //! An [`AccessTree`] needs no window and no screen reader:
@@ -190,7 +286,7 @@
 //!
 //! # Not covered yet
 //!
-//! - Editing text. A text field is reported as an unknown control with its
+//! - Editing text in the built-in fields. A text field is reported as an unknown control with its
 //!   given name; its text is not read and can't be set.
 //! - Tables, tabs and segmented controls: labels and buttons that are widgets
 //!   inside them are reported, but not rows, columns, or which one is selected.
@@ -218,6 +314,8 @@
 //!
 //! - `access/node.rs`: the vocabulary. The hooks are in
 //!   `widget/widget_trait/access_hooks.rs`.
+//! - `access/text.rs`: what a widget says of its text, and `access/runs.rs`: the
+//!   numbered runs made of it, which are sent beside the nodes.
 //! - `access/walk.rs`: one walk over the widgets, deciding which are reported,
 //!   under which parent, named how and where.
 //! - `access/stamp.rs` and `access/matching.rs`: which widget is which from one
@@ -228,7 +326,9 @@
 
 mod matching;
 mod node;
+mod runs;
 mod stamp;
+mod text;
 mod tree;
 mod walk;
 
@@ -236,8 +336,13 @@ pub use node::{
     AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessPopup,
     AccessPosition, AccessRange, AccessRole, AccessToggled, AccessVirtualChild,
 };
+pub use runs::{AccessRunText, AccessSnapshotText, AccessTextPosition, AccessTextRun};
 pub use stamp::AccessStamp;
 pub(crate) use stamp::Identity;
+pub use text::{
+    access_word_starts, AccessMask, AccessText, AccessTextLine, AccessTextSelection,
+    ACCESS_TEXT_LIMIT,
+};
 pub use tree::{AccessSnapshotNode, AccessTree, AccessUpdate};
 pub(crate) use walk::describe;
 

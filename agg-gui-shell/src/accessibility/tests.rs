@@ -1,11 +1,14 @@
 //! Tests of the accessibility module without a window: the vocabulary both
-//! ways (`tests/mapping.rs`), and what the publisher sends and does
-//! (`tests/publisher.rs`), against a real [`App`] and the tree AccessKit's
+//! ways (`tests/mapping.rs`), what the publisher sends and does
+//! (`tests/publisher.rs`), and texts as AccessKit reads them (`tests/text.rs`,
+//! with the widget of `tests/page.rs`), against a real [`App`] and the tree AccessKit's
 //! platform adapters keep, which panics on a malformed update. This file holds
 //! the widget they share.
 
 mod mapping;
+mod page;
 mod publisher;
+mod text;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

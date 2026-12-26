@@ -24,7 +24,7 @@ use accesskit::{ActionRequest, TreeUpdate};
 use agg_gui::access::AccessTree;
 use agg_gui::{App, Size};
 
-use super::mapping::{asked_action, tree_update};
+use super::mapping::{asked_action, tree_update, Asked};
 
 /// What the platform asks of the shell.
 pub(super) enum Request {
@@ -187,14 +187,22 @@ impl Publisher {
         done
     }
 
+    /// Do what `request` asks. The log says which action it was and of which
+    /// node, never what it carries: that may be a password.
     fn perform(&mut self, app: &mut App, request: &ActionRequest) -> bool {
-        let Some((id, action)) = asked_action(request) else {
-            log::debug!("agg-gui-shell: ignoring the accessibility request {request:?}");
+        let (action, node) = (request.action, request.target_node.0);
+        let Some((id, asked)) = asked_action(request) else {
+            log::debug!("agg-gui-shell: ignoring the accessibility request {action:?} of {node}");
             return false;
         };
-        let done = self.tree.perform(app, id, &action);
+        let done = match asked {
+            Asked::Action(action) => self.tree.perform(app, id, &action),
+            Asked::Selection { anchor, caret } => self.tree.select_text(app, id, anchor, caret),
+        };
         if !done {
-            log::debug!("agg-gui-shell: the accessibility request {request:?} was refused");
+            log::debug!(
+                "agg-gui-shell: the accessibility request {action:?} of {node} was refused"
+            );
         }
         done
     }

@@ -2,16 +2,16 @@
 
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, NodeId, Orientation, Rect, Role, ScrollHint,
-    Toggled, TreeId,
+    TextPosition, TextSelection, Toggled, TreeId,
 };
 use accesskit_consumer::{common_filter, Tree};
 use agg_gui::access::{
     AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessPopup, AccessPosition,
-    AccessRange, AccessRole, AccessToggled, AccessTree, AccessVirtualChild,
+    AccessRange, AccessRole, AccessTextPosition, AccessToggled, AccessTree, AccessVirtualChild,
 };
 use agg_gui::App;
 
-use super::super::mapping::{asked_action, described_node, tree_update};
+use super::super::mapping::{asked_action, described_node, tree_update, Asked};
 use super::{scene, Probe, VIEW};
 
 #[test]
@@ -41,6 +41,10 @@ fn every_role_has_its_accesskit_role() {
         (AccessRole::ListItem, Role::ListItem),
         (AccessRole::Tree, Role::Tree),
         (AccessRole::TreeItem, Role::TreeItem),
+        (AccessRole::TextInput, Role::TextInput),
+        (AccessRole::MultilineTextInput, Role::MultilineTextInput),
+        (AccessRole::PasswordInput, Role::PasswordInput),
+        (AccessRole::SpinButton, Role::SpinButton),
         (AccessRole::Unknown, Role::Unknown),
     ] {
         assert_eq!(described_node(&AccessNode::new(ours)).role(), theirs);
@@ -100,6 +104,12 @@ fn states_carry_over() {
     }
     assert!(described_node(&AccessNode::new(AccessRole::Button).with_disabled(true)).is_disabled());
     assert!(described_node(&AccessNode::new(AccessRole::Dialog).with_modal(true)).is_modal());
+    let field = AccessNode::new(AccessRole::TextInput);
+    let plain = described_node(&field);
+    assert!(!plain.is_read_only() && plain.placeholder().is_none());
+    let field = described_node(&field.with_read_only(true).with_placeholder("Search"));
+    assert!(field.is_read_only());
+    assert_eq!(field.placeholder(), Some("Search"));
     let slider = |vertical| {
         described_node(&AccessNode::new(AccessRole::Slider).with_vertical(vertical)).orientation()
     };
@@ -243,6 +253,12 @@ fn every_action_goes_there_and_back() {
             AccessAction::SetValue(2.5),
         ),
         (
+            AccessActionKind::SetText,
+            Action::SetValue,
+            Some(ActionData::Value("2.5".into())),
+            AccessAction::SetText("2.5".into()),
+        ),
+        (
             AccessActionKind::Expand,
             Action::Expand,
             None,
@@ -279,20 +295,58 @@ fn request(action: Action, data: Option<ActionData>) -> ActionRequest {
 
 /// What a request on node 7 asks for.
 fn asked(action: Action, data: Option<ActionData>) -> Option<AccessAction> {
-    let (id, action) = asked_action(&request(action, data))?;
+    let (id, asked) = asked_action(&request(action, data))?;
     assert_eq!(Some(id), AccessNodeId::from_raw(7));
-    Some(action)
+    match asked {
+        Asked::Action(action) => Some(action),
+        Asked::Selection { .. } => panic!("not a selection"),
+    }
+}
+
+/// The number is for a slider, the string for a text: neither is taken for the
+/// other, so the node asked refuses the wrong one.
+#[test]
+fn a_value_is_a_number_or_a_text() {
+    let set = |data| asked(Action::SetValue, data);
+    let number = |value| set(Some(ActionData::NumericValue(value)));
+    let text = |text: &str| set(Some(ActionData::Value(text.into())));
+    assert_eq!(number(12.5), Some(AccessAction::SetValue(12.5)));
+    assert_eq!(text(" 12.5 "), Some(AccessAction::SetText(" 12.5 ".into())));
+    assert_eq!(text(""), Some(AccessAction::SetText(String::new())));
+    assert_eq!(number(f64::NAN), None);
+    assert_eq!(set(None), None);
 }
 
 #[test]
-fn a_value_is_taken_as_a_number_or_as_its_text() {
-    let set = |data| asked(Action::SetValue, data);
-    let text = |text: &str| set(Some(ActionData::Value(text.into())));
-    assert_eq!(text(" 12.5 "), Some(AccessAction::SetValue(12.5)));
-    assert_eq!(text("loud"), None);
-    assert_eq!(text("inf"), None);
-    assert_eq!(set(Some(ActionData::NumericValue(f64::NAN))), None);
-    assert_eq!(set(None), None);
+fn a_selection_is_asked_for_in_runs() {
+    let node = described_node(
+        &AccessNode::new(AccessRole::TextInput).with_action(AccessActionKind::SetTextSelection),
+    );
+    assert!(node.supports_action(Action::SetTextSelection));
+    let ask = |anchor, focus| {
+        let place = |(node, character_index)| TextPosition {
+            node: NodeId(node),
+            character_index,
+        };
+        let selection = TextSelection {
+            anchor: place(anchor),
+            focus: place(focus),
+        };
+        let data = ActionData::SetTextSelection(selection);
+        asked_action(&request(Action::SetTextSelection, Some(data)))
+    };
+    let place = |run, character| AccessTextPosition {
+        run: AccessNodeId::from_raw(run).expect("not 0"),
+        character,
+    };
+    let asked = Asked::Selection {
+        anchor: place(8, 3),
+        caret: place(9, usize::MAX),
+    };
+    let node = AccessNodeId::from_raw(7).expect("not 0");
+    assert_eq!(ask((8, 3), (9, usize::MAX)), Some((node, asked)));
+    assert_eq!(ask((0, 3), (9, 0)), None);
+    assert_eq!(asked_action(&request(Action::SetTextSelection, None)), None);
 }
 
 #[test]

@@ -31,6 +31,7 @@
 
 use super::node::{AccessActionKind, AccessNode, AccessNodeId, AccessRole};
 use super::stamp::Identity;
+use super::text::AccessText;
 use super::tree::AccessSnapshotNode;
 use crate::geometry::Rect;
 use crate::widget::active_modal_path;
@@ -47,6 +48,14 @@ pub(super) struct Reported {
     /// Its children's places in [`Walked::nodes`].
     pub children: Vec<usize>,
     pub source: Source,
+    pub text: Option<PlacedText>,
+}
+
+/// The text a widget told of, not yet made into runs.
+pub(super) struct PlacedText {
+    pub text: AccessText,
+    /// From the widget's space to the root's.
+    pub to_screen: TransAffine,
 }
 
 /// What a node stands for, by which the next walk's nodes are matched to it.
@@ -94,9 +103,11 @@ pub(super) fn walk(app: &App, window_title: &str) -> Walked {
                     item_count: None,
                     focusable: false,
                     bounds: app.access_window_bounds(),
+                    text: None,
                 },
                 children: Vec::new(),
                 source: Source::Window,
+                text: None,
             }],
             focus: 0,
         },
@@ -327,6 +338,15 @@ impl Walker<'_> {
         let local = node.bounds.take().unwrap_or(local);
         node.description = node.description.as_deref().and_then(clean);
         node.value = node.value.as_deref().and_then(clean);
+        node.placeholder = node.placeholder.as_deref().and_then(clean);
+        let text = node.text.take();
+        // The text is the value, and a password's is nobody's.
+        if text.is_some() || node.role == AccessRole::PasswordInput {
+            node.value = None;
+        }
+        if node.read_only || !text.as_ref().is_some_and(|text| !text.partial) {
+            node.actions.retain(|a| *a != AccessActionKind::SetText);
+        }
         node.children_folded = false;
         node.name_from_descendants = false;
         node.active_child = None;
@@ -342,9 +362,14 @@ impl Walker<'_> {
                 item_count: None,
                 focusable,
                 bounds: self.app.access_window_rect(screen_aabb(to_screen, local)),
+                text: None,
             },
             children: Vec::new(),
             source,
+            text: text.map(|text| PlacedText {
+                text,
+                to_screen: *to_screen,
+            }),
         });
         self.out.nodes[parent].children.push(place);
         place

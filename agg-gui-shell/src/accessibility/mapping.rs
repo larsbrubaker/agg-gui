@@ -12,26 +12,40 @@
 //!   all of them pass on;
 //! - `selected`: all of them, for list and tree items. Windows clicks such an
 //!   item only while it is not selected, and a radio menu item only while it is
-//!   off.
+//!   off;
+//! - a text, by its runs: all of them, with its selection and the requests to
+//!   select. A field of one line also has them as its value; one of many lines
+//!   has no value at all, so Windows offers no way to set its text, while macOS
+//!   and Linux do. No adapter asks whether `SetValue` is offered before it sends
+//!   a text: that a field can't be edited they know from `read_only`, and the
+//!   rest agg-gui refuses;
+//! - the placeholder: all of them, while the text is empty: as the placeholder
+//!   on macOS and Linux, as the help text on Windows;
+//! - a password: AccessKit masks one itself, but only when its characters
+//!   differ, so agg-gui's bullets go through as they are.
+//!
+//! AccessKit has one `SetValue` for numbers and texts. What it carries decides:
+//! a number is agg-gui's `SetValue`, for a slider, and a string its `SetText`,
+//! so a slider refuses a string and a text a number.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Orientation, Rect, Role, Toggled,
-    TreeId, TreeInfo, TreeUpdate,
+    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Orientation, Rect, Role,
+    TextDirection, TextPosition, TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use agg_gui::access::{
     AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessPopup, AccessRole,
-    AccessSnapshotNode, AccessToggled, AccessUpdate,
+    AccessSnapshotNode, AccessTextPosition, AccessTextRun, AccessToggled, AccessUpdate,
 };
 
 /// `update` for the platform. `whole` says it holds every node, for a client
 /// that has none.
 pub(super) fn tree_update(update: &AccessUpdate, whole: bool) -> TreeUpdate {
+    let nodes = update.nodes.iter();
+    let nodes = nodes.map(|node| (node_id(node.id), placed_node(node)));
+    let runs = update.runs.iter();
+    let runs = runs.map(|run| (node_id(run.id), run_node(run)));
     TreeUpdate {
-        nodes: update
-            .nodes
-            .iter()
-            .map(|node| (node_id(node.id), placed_node(node)))
-            .collect(),
+        nodes: nodes.chain(runs).collect(),
         tree: whole.then(|| TreeInfo {
             toolkit_name: Some("agg-gui".to_owned()),
             ..TreeInfo::new(node_id(update.root))
@@ -49,19 +63,26 @@ fn node_id(id: AccessNodeId) -> NodeId {
 /// measure in physical pixels from the window's top-left corner, y down.
 fn placed_node(snapshot: &AccessSnapshotNode) -> Node {
     let mut node = described_node(&snapshot.node);
-    node.set_children(
-        snapshot
-            .children
-            .iter()
-            .map(|&id| node_id(id))
-            .collect::<Vec<_>>(),
-    );
+    // AccessKit finds a text's runs among the children of its node.
+    let runs = snapshot.text.iter().flat_map(|text| text.runs.iter());
+    let children = runs.chain(&snapshot.children);
+    node.set_children(children.map(|&id| node_id(id)).collect::<Vec<_>>());
+    if let Some((anchor, caret)) = snapshot.text.as_ref().and_then(|text| text.selection) {
+        node.set_text_selection(TextSelection {
+            anchor: text_position(anchor),
+            focus: text_position(caret),
+        });
+    }
     // AccessKit's items give their place, and their container how many there
     // are: its adapters look for the count above the item, not on it.
     if let Some(count) = snapshot.item_count {
         node.set_size_of_set(count);
     }
-    let b = snapshot.bounds;
+    set_bounds(&mut node, snapshot.bounds);
+    node
+}
+
+fn set_bounds(node: &mut Node, b: agg_gui::Rect) {
     if [b.x, b.y, b.width, b.height].iter().all(|v| v.is_finite()) {
         node.set_bounds(Rect {
             x0: b.x,
@@ -70,7 +91,33 @@ fn placed_node(snapshot: &AccessSnapshotNode) -> Node {
             y1: b.y + b.height,
         });
     }
+}
+
+/// A piece of a line of text. agg-gui lays all text out from left to right.
+fn run_node(run: &AccessTextRun) -> Node {
+    let mut node = Node::new(Role::TextRun);
+    let text = &run.text;
+    node.set_value(text.value.as_str());
+    node.set_character_lengths(text.character_lengths.as_slice());
+    node.set_character_positions(text.character_positions.as_slice());
+    node.set_character_widths(text.character_widths.as_slice());
+    node.set_word_starts(text.word_starts.as_slice());
+    node.set_text_direction(TextDirection::LeftToRight);
+    if let Some(previous) = run.previous_on_line {
+        node.set_previous_on_line(node_id(previous));
+    }
+    if let Some(next) = run.next_on_line {
+        node.set_next_on_line(node_id(next));
+    }
+    set_bounds(&mut node, run.bounds);
     node
+}
+
+fn text_position(position: AccessTextPosition) -> TextPosition {
+    TextPosition {
+        node: node_id(position.run),
+        character_index: position.character,
+    }
 }
 
 /// What a node says of itself.
@@ -87,6 +134,9 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     }
     if let Some(value) = value {
         node.set_value(value.as_str());
+    }
+    if let Some(placeholder) = &from.placeholder {
+        node.set_placeholder(placeholder.as_str());
     }
     match (&from.description, &from.shortcut) {
         (Some(description), Some(shortcut)) => {
@@ -141,6 +191,9 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     if from.disabled {
         node.set_disabled();
     }
+    if from.read_only {
+        node.set_read_only();
+    }
     if from.modal {
         node.set_modal();
     }
@@ -181,6 +234,10 @@ fn role(role: AccessRole) -> Role {
         AccessRole::ListItem => Role::ListItem,
         AccessRole::Tree => Role::Tree,
         AccessRole::TreeItem => Role::TreeItem,
+        AccessRole::TextInput => Role::TextInput,
+        AccessRole::MultilineTextInput => Role::MultilineTextInput,
+        AccessRole::PasswordInput => Role::PasswordInput,
+        AccessRole::SpinButton => Role::SpinButton,
         // Not `GenericContainer`, which AccessKit hides from clients: an
         // unknown control takes the keyboard, so they must find it.
         _ => Role::Unknown,
@@ -201,7 +258,8 @@ fn offered_action(kind: AccessActionKind) -> Option<Action> {
         AccessActionKind::Focus => Action::Focus,
         AccessActionKind::Increment => Action::Increment,
         AccessActionKind::Decrement => Action::Decrement,
-        AccessActionKind::SetValue => Action::SetValue,
+        AccessActionKind::SetValue | AccessActionKind::SetText => Action::SetValue,
+        AccessActionKind::SetTextSelection => Action::SetTextSelection,
         AccessActionKind::Expand => Action::Expand,
         AccessActionKind::Collapse => Action::Collapse,
         AccessActionKind::ScrollIntoView => Action::ScrollIntoView,
@@ -209,9 +267,21 @@ fn offered_action(kind: AccessActionKind) -> Option<Action> {
     })
 }
 
+/// What a client asks for.
+#[derive(Debug, PartialEq)]
+pub(super) enum Asked {
+    Action(AccessAction),
+    /// Select in the node's text, between places in the runs the client was
+    /// told of.
+    Selection {
+        anchor: AccessTextPosition,
+        caret: AccessTextPosition,
+    },
+}
+
 /// What `request` asks of which node; `None` for a request agg-gui has no
 /// action for, or one about another tree than the window's.
-pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, AccessAction)> {
+pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Asked)> {
     if request.target_tree != TreeId::ROOT {
         return None;
     }
@@ -224,15 +294,30 @@ pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Acc
         Action::Collapse => AccessAction::Collapse,
         // Where it should come to lie is only a hint.
         Action::ScrollIntoView => AccessAction::ScrollIntoView,
-        Action::SetValue => AccessAction::SetValue(
-            match request.data.as_ref()? {
-                ActionData::NumericValue(value) => Some(*value),
-                ActionData::Value(text) => text.trim().parse().ok(),
-                _ => None,
-            }
-            .filter(|value: &f64| value.is_finite())?,
-        ),
+        Action::SetValue => match request.data.as_ref()? {
+            ActionData::NumericValue(value) if value.is_finite() => AccessAction::SetValue(*value),
+            ActionData::Value(text) => AccessAction::SetText(text.to_string()),
+            _ => return None,
+        },
+        Action::SetTextSelection => {
+            let Some(ActionData::SetTextSelection(selection)) = &request.data else {
+                return None;
+            };
+            let asked = Asked::Selection {
+                anchor: asked_position(selection.anchor)?,
+                caret: asked_position(selection.focus)?,
+            };
+            return Some((AccessNodeId::from_raw(request.target_node.0)?, asked));
+        }
         _ => return None,
     };
-    Some((AccessNodeId::from_raw(request.target_node.0)?, action))
+    let node = AccessNodeId::from_raw(request.target_node.0)?;
+    Some((node, Asked::Action(action)))
+}
+
+fn asked_position(position: TextPosition) -> Option<AccessTextPosition> {
+    Some(AccessTextPosition {
+        run: AccessNodeId::from_raw(position.node.0)?,
+        character: position.character_index,
+    })
 }

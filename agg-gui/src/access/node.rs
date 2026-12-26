@@ -2,11 +2,15 @@
 //! the small types in it, the actions it can be asked for, and [`AccessExt`],
 //! with which an app names a widget.
 //!
+//! What it says of its text is in `access/text.rs`.
+//!
 //! These are plain values. Which widgets are asked, and what becomes of the
 //! answers (names cleaned, disabled scopes applied), is `access/walk.rs`.
 
+use super::text::AccessText;
 use crate::geometry::Rect;
 use crate::Widget;
+use std::fmt;
 use std::sync::Arc;
 
 /// Names one reported node for as long as it is reported; never 0, and never
@@ -78,6 +82,19 @@ pub enum AccessRole {
     /// One item of a tree. Give it [`AccessNode::selected`] when a click
     /// selects it: Windows offers no other way to click it.
     TreeItem,
+    /// A field of one line of text. Its text is its [`text`](AccessNode::text),
+    /// not its `value`.
+    TextInput,
+    /// A field of many lines of text.
+    MultilineTextInput,
+    /// A field whose text is a secret. Every character reported must be a
+    /// bullet ([`AccessMask`](super::AccessMask)), or none of the text is
+    /// reported, and a `value` never is. While it shows its text it is a
+    /// [`TextInput`](Self::TextInput).
+    PasswordInput,
+    /// A field for a number, which can also be stepped: give it its
+    /// [`range`](AccessNode::range) besides its text.
+    SpinButton,
     /// Something that takes the keyboard but does not say what it is.
     Unknown,
 }
@@ -145,7 +162,10 @@ impl AccessPosition {
 }
 
 /// Something an assistive technology asks a node to do.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Its `Debug` leaves out the text of [`SetText`](Self::SetText), which may be
+/// a password.
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum AccessAction {
     /// What a click or Space does.
@@ -162,6 +182,34 @@ pub enum AccessAction {
     Collapse,
     /// Scroll until it can be seen.
     ScrollIntoView,
+    /// Replace all the text by this, as selecting all and pasting does: through
+    /// the same filters and limits, as one step to undo. Asked only of a node
+    /// that reports its whole [`text`](AccessNode::text) and is not
+    /// [`read_only`](AccessNode::read_only).
+    SetText(String),
+    /// Select from `anchor` to `caret`, the end the caret goes to, and scroll
+    /// the caret into view. Both are byte offsets in the text the node reports,
+    /// inside it and between two characters; for a masked text, offsets in the
+    /// masked one ([`AccessMask::own_offset`](super::AccessMask::own_offset)).
+    SetTextSelection {
+        anchor: usize,
+        caret: usize,
+    },
+}
+
+impl fmt::Debug for AccessAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SetValue(value) => f.debug_tuple("SetValue").field(value).finish(),
+            Self::SetText(_) => f.write_str("SetText(..)"),
+            Self::SetTextSelection { anchor, caret } => f
+                .debug_struct("SetTextSelection")
+                .field("anchor", anchor)
+                .field("caret", caret)
+                .finish(),
+            _ => self.kind().fmt(f),
+        }
+    }
 }
 
 impl AccessAction {
@@ -176,6 +224,8 @@ impl AccessAction {
             Self::Expand => AccessActionKind::Expand,
             Self::Collapse => AccessActionKind::Collapse,
             Self::ScrollIntoView => AccessActionKind::ScrollIntoView,
+            Self::SetText(_) => AccessActionKind::SetText,
+            Self::SetTextSelection { .. } => AccessActionKind::SetTextSelection,
         }
     }
 }
@@ -192,6 +242,11 @@ pub enum AccessActionKind {
     Expand,
     Collapse,
     ScrollIntoView,
+    /// List it whenever the text can be edited; it is left out for a node that
+    /// is read only or reports no text, or only a part.
+    SetText,
+    /// Works on a read-only text too. Left out for a node without a text.
+    SetTextSelection,
 }
 
 /// What a widget says of itself. Build one with [`new`](Self::new) and the
@@ -201,8 +256,8 @@ pub enum AccessActionKind {
 /// [`AccessSnapshotNode`](super::AccessSnapshotNode): there the name is final,
 /// `disabled` and `actions` account for the scopes around the widget, and the
 /// fields that only steer the walk (`bounds`, `children_folded`,
-/// `name_from_descendants`, `virtual_children`, `active_child`) are at their
-/// defaults.
+/// `name_from_descendants`, `virtual_children`, `active_child`, `text`) are at
+/// their defaults.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AccessNode {
@@ -214,6 +269,13 @@ pub struct AccessNode {
     /// Its value as text, when the text is not the name (a slider's "50 %").
     /// Never the contents of a password field.
     pub value: Option<String>,
+    /// The text it holds and lets the user read by character, word and line. A
+    /// node with one has no `value`. In a snapshot it is
+    /// [`AccessSnapshotNode::text`](super::AccessSnapshotNode::text).
+    pub text: Option<AccessText>,
+    /// What an empty field shows in place of its text. Not its name: a client
+    /// is told of it only while the text is empty.
+    pub placeholder: Option<String>,
     /// Its value as a number.
     pub range: Option<AccessRange>,
     pub toggled: Option<AccessToggled>,
@@ -240,6 +302,8 @@ pub struct AccessNode {
     /// It can't be used now. A widget whose `is_enabled` is false, or that
     /// sits in a blocked scope, need not say so.
     pub disabled: bool,
+    /// It can be read and used, but its text or value can't be changed.
+    pub read_only: bool,
     /// Nothing outside it can be used while it is the active modal: only it is
     /// reported then.
     pub modal: bool,
@@ -274,6 +338,8 @@ impl AccessNode {
             name: None,
             description: None,
             value: None,
+            text: None,
+            placeholder: None,
             range: None,
             toggled: None,
             expanded: None,
@@ -283,6 +349,7 @@ impl AccessNode {
             position: None,
             level: None,
             disabled: false,
+            read_only: false,
             modal: false,
             vertical: false,
             actions: Vec::new(),
@@ -306,6 +373,18 @@ impl AccessNode {
 
     pub fn with_value(mut self, value: impl Into<String>) -> Self {
         self.value = Some(value.into());
+        self
+    }
+
+    /// See [`text`](Self::text).
+    pub fn with_text(mut self, text: AccessText) -> Self {
+        self.text = Some(text);
+        self
+    }
+
+    /// See [`placeholder`](Self::placeholder).
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
         self
     }
 
@@ -357,6 +436,12 @@ impl AccessNode {
 
     pub fn with_disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// See [`read_only`](Self::read_only).
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
