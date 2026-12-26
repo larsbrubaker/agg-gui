@@ -517,6 +517,59 @@ fn keys_between_layouts_add_up() {
 
 // ── What the callbacks may do ───────────────────────────────────────────────
 
+/// A key may change the rows and the next one come before a layout.
+#[test]
+fn a_key_moves_over_the_rows_there_are_now() {
+    let count = Rc::new(Cell::new(5));
+    let source = Rc::clone(&count);
+    let mut k = Keyed::with(
+        uniform(5, 20.0),
+        fitted_columns(),
+        Some(4),
+        |k| k,
+        |b| b.rows_provider(Box::new(move || uniform(source.get(), 20.0))),
+    );
+    count.set(50);
+    k.t.app.on_key_down(Key::ArrowDown, Modifiers::default());
+    assert_eq!(k.current.get(), Some(5), "past the old last row");
+    count.set(3);
+    k.t.app.on_key_down(Key::End, Modifiers::default());
+    assert_eq!(k.current.get(), Some(2), "the new last row");
+}
+
+#[test]
+fn the_app_can_ask_for_the_current_row_to_be_shown() {
+    let reveal = Rc::new(Cell::new(false));
+    let (asked, offset) = (Rc::clone(&reveal), Rc::new(Cell::new(0.0)));
+    let shared = Rc::clone(&offset);
+    let mut k = Keyed::with(
+        uniform(100, 20.0),
+        fitted_columns(),
+        Some(50),
+        |k| k.reveal_cell(asked),
+        |b| b.scroll_offset_cell(shared),
+    );
+    k.t.layout();
+    assert_eq!(offset.get(), 0.0, "not until it is asked");
+    reveal.set(true);
+    k.t.layout();
+    assert!(!reveal.get(), "asked once");
+    assert_eq!(offset.get(), 51.0 * 20.0 - BODY_H, "at the bottom");
+    k.current.set(Some(49));
+    reveal.set(true);
+    k.t.layout();
+    assert_eq!(offset.get(), 51.0 * 20.0 - BODY_H, "it is in view already");
+    k.current.set(Some(10));
+    reveal.set(true);
+    k.t.layout();
+    assert_eq!(offset.get(), 200.0, "at the top");
+    k.current.set(None);
+    reveal.set(true);
+    k.t.layout();
+    assert!(!reveal.get(), "without a current row too");
+    assert_eq!(offset.get(), 200.0);
+}
+
 /// `on_move` changes everything the table shares with the app.
 #[test]
 fn on_move_may_change_the_table() {

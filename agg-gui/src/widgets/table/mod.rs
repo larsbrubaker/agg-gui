@@ -176,11 +176,12 @@ impl TableBuilder {
         }
     }
     /// Install a closure that produces the current row spec.  The widget
-    /// invokes it during each layout pass and writes the result into the
-    /// internal `rows` cell, so external state changes flow in without
-    /// the caller having to manage an observer widget.
+    /// invokes it during each layout pass, and before a key moves the current
+    /// row, and writes the result into the internal `rows` cell, so external
+    /// state changes flow in without the caller having to manage an observer
+    /// widget.
     pub fn rows_provider(self, p: RowsProvider) -> Self {
-        *self.state.rows_provider.borrow_mut() = Some(p);
+        *self.state.rows_provider.borrow_mut() = Some(Rc::from(p));
         self
     }
 
@@ -404,10 +405,7 @@ impl Widget for Table {
 
         // Pull live row spec from the provider closure (if any) before any
         // measurement that depends on row count or heights.
-        if let Some(p) = self.state.rows_provider.borrow().as_ref() {
-            let new_rows = p();
-            *self.state.rows.borrow_mut() = new_rows;
-        }
+        self.state.update_rows();
 
         // Apply any pending scroll-to-row before laying out the scroll view.
         if let Some(target) = self.state.scroll_to_row.get() {

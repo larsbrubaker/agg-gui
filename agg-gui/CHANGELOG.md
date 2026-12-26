@@ -22,7 +22,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   then takes focus from Tab, a press on a row or `request_focus`, scrolls as little as shows the
   row, and outlines it while it has focus. A press on its header or scroll bars does not take that
   focus away. An app that builds the table anew for each current row must share its
-  `scroll_offset_cell`. Without `keyboard` a table takes no focus and ignores keys, as before.
+  `scroll_offset_cell`. `TableKeyboard::reveal_cell` lets the app ask for the current row to be
+  scrolled into view after it moved the row itself. A `rows_provider` is also asked for the rows
+  before a key moves over them, so keys pressed between two layouts see what the last one changed.
+  Without `keyboard` a table takes no focus and ignores keys, as before.
 
 - `agg_gui::grid`: where rows and columns are, for `Table` and for grids an app paints itself. It
   is arithmetic only, with no widget, data or drawing. `LineSizes` describes the rows or columns

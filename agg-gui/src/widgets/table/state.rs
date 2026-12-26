@@ -9,18 +9,21 @@ use std::rc::Rc;
 
 use crate::geometry::Rect;
 
-use super::config::{CellPainter, RowPredicate, RowsProvider, TableRows};
+use super::config::{CellPainter, RowPredicate, TableRows};
 use super::keyboard::KeyboardState;
 
 // ── Live state shared between Table and its body ────────────────────────────
 
 /// Row-click callback `(row, column)`.
 pub(crate) type RowClickHandler = Box<dyn FnMut(usize, usize)>;
+/// A [`RowsProvider`](super::RowsProvider) that can be called while its cell
+/// is not borrowed.
+pub(crate) type SharedRowsProvider = Rc<dyn Fn() -> TableRows>;
 
 #[derive(Clone)]
 pub(crate) struct TableState {
     pub(crate) rows: Rc<RefCell<TableRows>>,
-    pub(crate) rows_provider: Rc<RefCell<Option<RowsProvider>>>,
+    pub(crate) rows_provider: Rc<RefCell<Option<SharedRowsProvider>>>,
     /// Total natural content width — sum of column widths after each layout.
     /// Used by the header paint path to clip and translate horizontally.
     pub(crate) content_w: Rc<Cell<f64>>,
@@ -49,6 +52,16 @@ pub(crate) struct TableState {
 }
 
 impl TableState {
+    /// Bring the rows up to date from the app's provider, if it gave one.
+    /// Nothing is borrowed while that runs.
+    pub(super) fn update_rows(&self) {
+        let provider = self.rows_provider.borrow().clone();
+        if let Some(provider) = provider {
+            let rows = provider();
+            *self.rows.borrow_mut() = rows;
+        }
+    }
+
     pub(crate) fn defaults() -> Self {
         Self {
             rows: Rc::new(RefCell::new(TableRows::Homogeneous {

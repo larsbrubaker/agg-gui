@@ -230,7 +230,8 @@ pub type HeaderPainter = Box<dyn FnMut(&HeaderInfo, &mut dyn DrawCtx)>;
 pub type HeaderClick = Box<dyn FnMut(usize, f64, f64) -> crate::event::EventResult>;
 /// Per-row predicate (e.g. for overlines).
 pub type RowPredicate = Box<dyn Fn(usize) -> bool>;
-/// Callback returning the live row spec.  Called on every layout pass when
-/// set, so external state changes (e.g. switching demo modes or
-/// resizing the dataset) flow into the table without an observer widget.
+/// Callback returning the live row spec.  Called on every layout pass, and
+/// before a key moves the current row, when set, so external state changes
+/// (e.g. switching demo modes or resizing the dataset) flow into the table
+/// without an observer widget.
 pub type RowsProvider = Box<dyn Fn() -> TableRows>;

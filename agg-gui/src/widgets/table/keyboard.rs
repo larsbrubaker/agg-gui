@@ -78,6 +78,7 @@ pub struct TableKeyboard {
     on_move: Box<dyn FnMut(RowMove)>,
     on_activate: Option<Box<dyn FnMut(usize)>>,
     focus_id: Option<FocusId>,
+    reveal: Rc<Cell<bool>>,
 }
 
 impl TableKeyboard {
@@ -96,6 +97,7 @@ impl TableKeyboard {
             on_move: Box::new(on_move),
             on_activate: None,
             focus_id: None,
+            reveal: Rc::default(),
         }
     }
 
@@ -112,6 +114,17 @@ impl TableKeyboard {
         self.focus_id = Some(id);
         self
     }
+
+    /// Let the app ask for the current row to be scrolled into view, as after
+    /// a key: for a row it moves itself, say when Left goes to a parent. Set
+    /// `reveal` to true and call
+    /// [`request_layout`](crate::animation::request_layout). The next layout
+    /// scrolls no further than it must to show the row, and sets it to false.
+    /// The table sets it too, for its own keys.
+    pub fn reveal_cell(mut self, reveal: Rc<Cell<bool>>) -> Self {
+        self.reveal = reveal;
+        self
+    }
 }
 
 impl TableBuilder {
@@ -122,7 +135,7 @@ impl TableBuilder {
         self.state.keyboard = Some(KeyboardState {
             current: Rc::clone(&keyboard.current),
             focused: Rc::default(),
-            reveal: Rc::default(),
+            reveal: Rc::clone(&keyboard.reveal),
         });
         self.keyboard = Some(BodyKeyboard {
             base: WidgetBase::new(),
@@ -178,6 +191,13 @@ impl BodyKeyboard {
         if modifiers.ctrl || modifiers.alt || modifiers.meta {
             return EventResult::Ignored;
         }
+        let motion = motion_for(key);
+        if motion.is_none() && *key != Key::Enter {
+            return EventResult::Ignored;
+        }
+        // The app may have changed its rows since the last layout, for the
+        // key before this one.
+        state.update_rows();
         if *key == Key::Enter {
             let current = (shared.current)().filter(|row| *row < state.rows.borrow().count());
             return match (&mut self.keyboard.on_activate, current) {
@@ -188,7 +208,7 @@ impl BodyKeyboard {
                 _ => EventResult::Ignored,
             };
         }
-        let Some(motion) = motion_for(key) else {
+        let Some(motion) = motion else {
             return EventResult::Ignored;
         };
         let current = (shared.current)();
