@@ -242,6 +242,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - Moving the pointer over or clicking in a `Table` of uniform rows takes the same time however many
   rows it has.
 
+- A mark the font lacks (an enclosing keycap, a Cyrillic number sign) is drawn from the fallback
+  font, or as the missing glyph, where the letter before it was drawn a second time. So is every
+  person of an emoji sequence and the skin tone after a hand, where the first was repeated, and a
+  Thai or Lao AM is drawn once.
+
 - A wrapped `Label` whose text was set while it was laid out with no width drew its old text when it
   had its width back.
 

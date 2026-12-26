@@ -182,7 +182,7 @@ fn uniform_path_matches_shaping_to_the_bit() {
                 let mut buffer = rustybuzz::UnicodeBuffer::new();
                 buffer.push_str(&text);
                 let out = rustybuzz::shape(face, shaping_features(&font), buffer);
-                clustered_glyphs(&font, &text, size, &out)
+                clustered_glyphs(&font, &text, size, &out, out.glyph_infos())
                     .into_iter()
                     .map(|(c, g)| (c, g.x_advance))
                     .collect()

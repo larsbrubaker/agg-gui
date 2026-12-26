@@ -18,6 +18,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use rustybuzz::BufferClusterLevel;
+
 use super::{Font, ShapedGlyph, TextMetrics, TextShapeHints};
 
 // ---------------------------------------------------------------------------
@@ -261,19 +263,50 @@ fn shape_clustered(
     font.with_rb_face(|face| shape_clustered_on(font, face, text, size, hints))
 }
 
-/// [`shape_clustered`] on a face the caller already parsed.
-fn shape_clustered_on(
+/// [`shape_clustered`] on a face the caller already parsed (`pen_shaper.rs`
+/// shapes many texts on one).
+pub(super) fn shape_clustered_on(
     font: &Font,
     face: &rustybuzz::Face<'_>,
     text: &str,
     size: f64,
     hints: &TextShapeHints,
 ) -> Vec<(usize, ShapedGlyph)> {
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
-    buffer.push_str(text);
-    hints.apply(&mut buffer);
-    let output = rustybuzz::shape(face, shaping_features(font), buffer);
-    clustered_glyphs(font, text, size, &output)
+    let shape = |level| {
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        buffer.set_cluster_level(level);
+        hints.apply(&mut buffer);
+        rustybuzz::shape(face, shaping_features(font), buffer)
+    };
+    let output = shape(BufferClusterLevel::MonotoneGraphemes);
+    let infos = output.glyph_infos();
+    // A glyph's cluster starts at the character it draws, but for one shaped
+    // as one thing with the characters before it: a mark on a letter is in
+    // the letter's cluster. For one the font lacks, shaping again with a
+    // cluster for each character tells which it is.
+    let exact = lacks_in_a_shared_cluster(text, infos)
+        .then(|| shape(BufferClusterLevel::Characters))
+        .filter(|exact| exact.len() == infos.len());
+    let sources = exact.as_ref().map_or(infos, |exact| exact.glyph_infos());
+    clustered_glyphs(font, text, size, &output, sources)
+}
+
+/// Whether the font lacks a glyph of `infos`, a shaping of `text`, that is in
+/// a cluster of several characters.
+fn lacks_in_a_shared_cluster(text: &str, infos: &[rustybuzz::GlyphInfo]) -> bool {
+    if infos.iter().all(|info| info.glyph_id != 0) {
+        return false;
+    }
+    let mut starts: Vec<usize> = infos.iter().map(|info| info.cluster as usize).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    infos.iter().filter(|info| info.glyph_id == 0).any(|info| {
+        let start = info.cluster as usize;
+        let next = starts.partition_point(|&s| s <= start);
+        let end = starts.get(next).copied().unwrap_or(text.len());
+        text[start..end].chars().nth(1).is_some()
+    })
 }
 
 /// The OpenType features every shaping of `font` turns on.
@@ -296,13 +329,14 @@ pub(super) fn shaping_features(font: &Font) -> &'static [rustybuzz::Feature] {
 
 /// The glyphs of a shaping `output` of `text`, each with its cluster (its
 /// first source byte), scaled to `size` px, with glyphs the font lacks
-/// resolved through its fallback chain. Shared by [`shape_clustered`] and
-/// the wrap's planned shaping (`pen_shaper.rs`).
+/// resolved through its fallback chain: the glyph at an index draws the
+/// character at the cluster `sources` has there.
 pub(super) fn clustered_glyphs(
     font: &Font,
     text: &str,
     size: f64,
     output: &rustybuzz::GlyphBuffer,
+    sources: &[rustybuzz::GlyphInfo],
 ) -> Vec<(usize, ShapedGlyph)> {
     #[cfg(test)]
     SHAPINGS.with(|c| c.set(c.get() + 1));
@@ -312,7 +346,8 @@ pub(super) fn clustered_glyphs(
             .glyph_infos()
             .iter()
             .zip(output.glyph_positions().iter())
-            .map(|(info, pos)| {
+            .enumerate()
+            .map(|(i, (info, pos))| {
                 let glyph_id = info.glyph_id as u16;
                 let x_advance = pos.x_advance as f64 * scale;
                 let x_offset = pos.x_offset as f64 * scale;
@@ -322,8 +357,7 @@ pub(super) fn clustered_glyphs(
                 // this code point.  Walk the fallback chain until a font
                 // with a matching glyph is found.
                 if glyph_id == 0 {
-                    let byte_off = info.cluster as usize;
-                    if let Some(ch) = text.get(byte_off..).and_then(|s| s.chars().next()) {
+                    if let Some(ch) = drawn_char(text, sources, i) {
                         let mut cur_fb = font.fallback.as_ref();
                         while let Some(fb) = cur_fb {
                             let fb_id =
@@ -363,6 +397,30 @@ pub(super) fn clustered_glyphs(
                 )
             })
             .collect::<Vec<_>>()
+    }
+}
+
+/// The character of `text` that glyph `index` draws, from the clusters
+/// `sources` of the glyphs. The Thai and Lao vowel sign AM is shaped as two
+/// glyphs, a circle above the letter and the vowel after it, each with a
+/// character of its own.
+fn drawn_char(text: &str, sources: &[rustybuzz::GlyphInfo], index: usize) -> Option<char> {
+    /// The halves have only the letter's other marks between them.
+    const NEAR: usize = 8;
+    let source = sources.get(index)?.cluster;
+    let c = text.get(source as usize..)?.chars().next()?;
+    let (circle, vowel) = match c {
+        '\u{E33}' => ('\u{E4D}', '\u{E32}'),
+        '\u{EB3}' => ('\u{ECD}', '\u{EB2}'),
+        _ => return Some(c),
+    };
+    let half = |other: &rustybuzz::GlyphInfo| other.cluster == source;
+    if sources[..index].iter().rev().take(NEAR).any(half) {
+        Some(vowel)
+    } else if sources[index + 1..].iter().take(NEAR).any(half) {
+        Some(circle)
+    } else {
+        Some(c)
     }
 }
 

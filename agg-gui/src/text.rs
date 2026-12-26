@@ -28,6 +28,8 @@ mod elide;
 #[cfg(test)]
 mod elide_tests;
 mod ellipsis;
+#[cfg(test)]
+mod fallback_glyph_tests;
 mod faux_style;
 mod font_id;
 mod line_box;

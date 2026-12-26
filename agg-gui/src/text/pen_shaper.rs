@@ -50,7 +50,7 @@ use ttf_parser::gpos::PositioningSubtable;
 use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};
 use ttf_parser::GlyphId;
 
-use super::shape_cache::{clustered_glyphs, shaping_features};
+use super::shape_cache::shape_clustered_on;
 use super::{Font, TextShapeHints};
 
 /// Measures texts from one parsed face; made by [`with_pen_shaper`].
@@ -489,7 +489,7 @@ impl PenShaper<'_> {
         let mapped = text
             .bytes()
             .all(|b| bound.mapped.get(b as usize).copied().unwrap_or(false));
-        // The scale and the product are those of `clustered_glyphs`.
+        // The scale and the product are those of `shape_clustered_on`.
         let scale = self.size / self.font.units_per_em() as f64;
         mapped.then_some(units as f64 * scale + self.interval_px)
     }
@@ -524,11 +524,7 @@ impl PenShaper<'_> {
         if let Some(step) = self.uniform_step_with(text, hints) {
             return std::iter::repeat_n(step, text.len()).sum();
         }
-        let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
-        hints.apply(&mut buffer);
-        let output = rustybuzz::shape(self.face, shaping_features(self.font), buffer);
-        clustered_glyphs(self.font, text, self.size, &output)
+        shape_clustered_on(self.font, self.face, text, self.size, hints)
             .iter()
             .map(|(_, g)| g.x_advance + self.interval_px)
             .sum()
@@ -578,11 +574,7 @@ impl PenShaper<'_> {
         }
         cluster_start.resize(text.len() + 1, false);
         cluster_start[text.len()] = true;
-        let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
-        hints.apply(&mut buffer);
-        let output = rustybuzz::shape(self.face, shaping_features(self.font), buffer);
-        let glyphs = clustered_glyphs(self.font, text, self.size, &output);
+        let glyphs = shape_clustered_on(self.font, self.face, text, self.size, hints);
         for (cluster, glyph) in glyphs {
             // Advances land on the cluster's start byte, summed below.
             if let Some(slot) = x.get_mut(cluster + 1) {
