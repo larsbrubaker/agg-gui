@@ -9,8 +9,8 @@
 //!
 //! An entry is found by everything its lines depend on (its look,
 //! the width and the text itself), so no change has to clear it: another width, font,
-//! size or letter spacing asks for another entry. The cache is bounded by what
-//! its entries hold, [`BUDGET`], and drops the ones not used for longest.
+//! size or letter spacing asks for another entry. The cache is bounded by the
+//! memory it takes, [`BUDGET`], and drops the entries not used for longest.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -104,9 +104,9 @@ fn remembered(
     lines
 }
 
-/// What the entries may hold together, in bytes. A word of 75 characters
-/// takes about 500, so this is a few thousand long paths: several documents
-/// full of them.
+/// The memory the cache may take, in bytes. A path of 75 characters over three
+/// lines counts as about 410 and a word of a few letters as about 300, so this
+/// is some ten thousand of them: several documents full of long paths.
 const BUDGET: usize = 4 << 20;
 
 /// Everything but the text that its lines depend on.
@@ -129,10 +129,25 @@ struct Entry {
     last_used: Cell<u64>,
 }
 
+/// What an entry counts for its place in the table, most of what a tiny text
+/// takes: the free places count too. A table doubles when more than seven of
+/// each eight places are taken, so it has at most 16 for every 7 entries, each
+/// with a byte of the table's own. ([`BreakCache::evict`] gives back the places
+/// that are no longer needed.)
+const PLACE: usize = ((size_of::<(u64, Entry)>() + 1) * 16).div_ceil(7);
+
+/// The memory an allocation of `bytes` takes, with what the allocator keeps
+/// beside it and rounds it up to.
+const fn allocated(bytes: usize) -> usize {
+    (bytes + 16).next_multiple_of(16)
+}
+
 impl Entry {
-    /// About the bytes it takes, its place in the map included.
+    /// The most memory it takes.
     fn cost(&self) -> usize {
-        size_of::<(u64, Entry)>() + self.text.len() + self.lines.len() * size_of::<BrokenLine>()
+        // An `Rc` keeps its two counts with what it holds.
+        let lines = 2 * size_of::<usize>() + size_of_val(&*self.lines);
+        PLACE + allocated(self.text.len()) + allocated(lines)
     }
 }
 
@@ -141,7 +156,8 @@ pub(super) struct BreakCache {
     /// later is kept; a lookup compares both, so neither is taken for the
     /// other.
     entries: HashMap<u64, Entry, foldhash::fast::FixedState>,
-    /// The cost of all `entries`.
+    /// The cost of all `entries`: no less than the memory they and the table
+    /// take, but for the few places a table starts with.
     pub(super) cost: usize,
     budget: usize,
     clock: Cell<u64>,
@@ -219,6 +235,7 @@ impl BreakCache {
         }
         self.entries
             .retain(|_, entry| entry.last_used.get() >= oldest_kept);
+        self.entries.shrink_to_fit();
         self.cost = kept;
     }
 }
@@ -228,6 +245,14 @@ impl BreakCache {
     /// What its entries hold, counted afresh.
     pub(super) fn counted_cost(&self) -> usize {
         self.entries.values().map(Entry::cost).sum()
+    }
+
+    /// The memory it takes: the table as large as it is, whose capacity is
+    /// seven of each eight places, and what each entry has on the heap.
+    pub(super) fn memory(&self) -> usize {
+        let places = self.entries.capacity().div_ceil(7) * 8;
+        let heap: usize = self.entries.values().map(|e| e.cost() - PLACE).sum();
+        places * (size_of::<(u64, Entry)>() + 1) + heap
     }
 
     pub(super) fn len(&self) -> usize {

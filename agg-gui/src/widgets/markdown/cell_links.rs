@@ -87,14 +87,17 @@ impl MarkdownView {
         None
     }
 
-    /// Where the linked text of `line` that is under `pos` starts in it.
+    /// Where the linked text of `line` that is under `pos` starts in it. Only a
+    /// link is measured: where a span is takes the width of all before it, too
+    /// much to ask for every span of a long cell at each move of the pointer.
     fn linked_text_at(&self, line: &CellLine<'_>, pos: Point) -> Option<usize> {
         let (text, spans, images) = line.content();
-        let hit = spans.iter().find(|span| {
+        let mut links = spans.iter().filter(|span| span.link.is_some());
+        let hit = links.find(|span| {
             let x0 = line.x + self.cell_text_x(text, spans, images, span.start);
             let w = self.cell_prefix_width(text, spans, span.end)
                 - self.cell_prefix_width(text, spans, span.start);
-            span.link.is_some() && point_in_rect(pos, x0, line.y, w, line.height)
+            point_in_rect(pos, x0, line.y, w, line.height)
         });
         hit.map(|span| span.start)
     }

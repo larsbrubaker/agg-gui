@@ -69,7 +69,7 @@ pub use shape_hints::{TextDirection, TextScript, TextShapeHints};
 pub(crate) use pen_shaper::record_pen_hints;
 pub(crate) use pen_shaper::{with_pen_shaper, PenRun, PenShaper};
 #[cfg(test)]
-pub(crate) use shape_cache::shaping_count;
+pub(crate) use shape_cache::{measuring_count, shaping_count};
 pub use vertical_metrics::VerticalMetrics;
 
 use std::collections::BTreeSet;

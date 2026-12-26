@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::event::{Event, Modifiers, MouseButton};
 use crate::geometry::{Point, Rect, Size};
 use crate::tests::paint_recorder::PaintRecorder;
-use crate::text::{measure_advance, Font};
+use crate::text::{measure_advance, measuring_count, Font};
 use crate::widget::Widget;
 
 use super::cell_images::{CELL_IMAGE_GAP, CELL_IMAGE_PAD_Y};
@@ -161,6 +161,8 @@ fn breaks_in_a_row_leave_empty_rows_but_no_more_than_a_few() {
         // Characters that draw nothing do not start a new run.
         format!("one{}two", "<br>&nbsp;&#8203;&#x202e;".repeat(500)),
         format!("**one{run}**{run}[{run}two](u)"),
+        // Nor does a braille cell with no dots, though it takes room in a row.
+        format!("one{}two", "<br>&#x2800;".repeat(20)),
         // Nor do blocks with nothing in them.
         format!("one\n\n{}two", "<br>\n\n".repeat(500)),
         format!("one\n\n{}two", format!("{run}\n\n").repeat(20)),
@@ -283,6 +285,30 @@ fn a_link_over_a_break_is_one_link_reported_once() {
         let (_, x, y) = drawn.iter().find(|t| t.0 == text).expect("drawn");
         assert_eq!(v.link_at_point(Point::new(x + 4.0, y + 3.0)), Some(url));
     }
+    // The spaces a link ends in go with its line, so it ends there too.
+    let mut v = view("| a |\n|---|\n| [one&nbsp;&nbsp;](u)<br>x two |");
+    let drawn = painted(&mut v);
+    for (text, url) in [("one", Some("u")), ("x two", None)] {
+        let (_, x, y) = drawn.iter().find(|t| t.0 == text).expect("drawn");
+        assert_eq!(v.link_at_point(Point::new(x + 2.0, y + 3.0)), url, "{text}");
+    }
+}
+
+#[test]
+fn finding_the_link_in_a_cell_measures_each_piece_a_few_times() {
+    let pieces = 300;
+    let cell = "**b** ".repeat(pieces);
+    let v = view(&format!("| a |\n|---|\n| {cell}[one](u) |"));
+    let bounds = v.table_cells()[0][1].bounds;
+    let start = Point::new(bounds.x + 4.0, bounds.y + bounds.height * 0.5);
+    let before = measuring_count();
+    assert_eq!(v.link_at_point(start), None);
+    let measured = measuring_count() - before;
+    assert!(measured > 0);
+    // Pieces and the spaces between them; one link's place is measured, not
+    // that of each piece, which would take every piece before it again.
+    let most = 10 * pieces as u64;
+    assert!(measured < most, "{measured} for {pieces} pieces");
 }
 
 #[test]
@@ -364,6 +390,19 @@ fn a_cell_keeps_its_pictures_on_their_lines() {
     assert_eq!(p.1, r.1, "each starts its line");
     let shift = v.table_cells()[0][1].image_widths[0] + CELL_IMAGE_GAP;
     assert!((q.1 - p.1 - width_of("two ")).abs() < shift, "{drawn:?}");
+    // Between the words it is written between, as in a cell of one line.
+    let gaps = [
+        "| a |\n|---|\n| one<br>x ![q](2) yz |",
+        "| a |\n|---|\n| x ![q](2) yz |",
+    ];
+    let [second, only] = gaps.map(|markdown| {
+        let drawn = painted(&mut view(markdown));
+        let x = |text: &str| drawn.iter().find(|t| t.0.trim() == text).expect("drawn").1;
+        (x("q") - x("x"), x("yz") - x("x"))
+    });
+    assert!((second.0 - only.0).abs() < 1e-6, "{second:?} {only:?}");
+    assert!((second.1 - only.1).abs() < 1e-6, "{second:?} {only:?}");
+    assert!(only.0 > 0.0 && only.1 > only.0, "{only:?}");
     let images: f64 = 3.0 * (FONT_SIZE * 1.45 + CELL_IMAGE_PAD_Y * 2.0);
     assert!(v.table_cells()[0][1].bounds.height >= images);
     // A break before nothing is none, one before text is.
@@ -400,6 +439,14 @@ fn a_copy_has_the_break() {
         assert!(html.contains(part), "{part} in {html}");
     }
     assert_eq!(html.matches("<br").count(), 4, "{html}");
+
+    // The breaks of a cell are counted on their own, as they are drawn.
+    let cells = view("| t | u |\n|---|---|\n| e<br><br><br> | <br>f |");
+    let plain = cells.plain_text();
+    assert!(plain.ends_with("\nf"), "{plain:?}");
+    let (_, html) = copied(&cells, 0, plain.len());
+    let last = &html[html.rfind("<td").expect("a cell")..];
+    assert!(last.contains("<br"), "{html}");
 
     let blank = view("one<br><br>two");
     let (part, html) = copied(&blank, 1, 7);

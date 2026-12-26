@@ -148,6 +148,25 @@ fn it_holds_no_more_than_its_budget() {
 }
 
 #[test]
+fn tiny_texts_take_no_more_memory_than_its_budget() {
+    const TEST_BUDGET: usize = 1 << 20;
+    let mut cache = BreakCache::new(TEST_BUDGET);
+    let (mut dropped, mut held) = (0, 0);
+    for i in 0..20_000 {
+        cache.insert(Key::of_width(1), &i.to_string(), lines(1));
+        dropped += usize::from(cache.len() < held);
+        held = cache.len();
+        let memory = cache.memory();
+        assert!(memory <= TEST_BUDGET, "{memory} for {held} texts");
+        // Its table starts with a few places, more than its first texts need.
+        if held > 8 {
+            assert!(memory <= cache.cost, "{memory} counted as {}", cache.cost);
+        }
+    }
+    assert!(dropped > 2, "{dropped}");
+}
+
+#[test]
 fn two_texts_with_one_hash_are_not_taken_for_each_other() {
     let mut cache = BreakCache::new(1 << 16);
     let key = Key::of_width(1);

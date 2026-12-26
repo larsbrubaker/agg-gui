@@ -189,6 +189,8 @@ pub fn with_shaped_glyphs_with<R>(
     hints: &TextShapeHints,
     f: impl FnOnce(&[ShapedGlyph]) -> R,
 ) -> R {
+    #[cfg(test)]
+    LOOKUPS.with(|count| count.set(count.get() + 1));
     let face_key = (font.shape_id(), size.to_bits(), font.tabular_digits, *hints);
     SHAPE_CACHE.with(|cell| {
         {
@@ -245,12 +247,21 @@ thread_local! {
     /// Shapings run on this thread (test introspection: the text-area wrap
     /// tests count them per keystroke).
     static SHAPINGS: Cell<u64> = const { Cell::new(0) };
+    /// Texts asked for on this thread, whether the cache held them or not.
+    static LOOKUPS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Number of rustybuzz shapings this thread has run (tests only).
 #[cfg(test)]
 pub(crate) fn shaping_count() -> u64 {
     SHAPINGS.with(Cell::get)
+}
+
+/// Number of texts this thread has measured or drawn, cached ones included
+/// (tests only): what a loop costs that measures the same pieces again.
+#[cfg(test)]
+pub(crate) fn measuring_count() -> u64 {
+    LOOKUPS.with(Cell::get)
 }
 
 /// [`shape_uncached`] with each glyph's cluster (its first source byte).
