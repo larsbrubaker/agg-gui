@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::access::{describe, AccessAction, AccessNode, AccessRole, Identity};
+use crate::access::{describe, AccessAction, AccessActionKind, AccessNode, AccessRole, Identity};
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::{Point, Rect, Size};
@@ -114,11 +114,32 @@ impl RowWidgets {
             .or_else(|| takes_keys.then(|| AccessNode::new(AccessRole::Unknown)))?;
         // The name an app gave the wrapper, until its field has it.
         node.name = node.name.or_else(|| describe(host)?.name);
+        // Its click opens an edit, but a row is not sent the digits typed.
+        if node.role == AccessRole::SpinButton {
+            node.actions.retain(|a| *a != AccessActionKind::Click);
+        }
         node.disabled |= !host.is_enabled() || !widget.is_enabled();
         node.virtual_children.clear();
         node.active_child = None;
         node.bounds = None;
         Some(node)
+    }
+
+    /// Where the widget that speaks for the row `id` ([`spoken_for`]) has its
+    /// origin when the row is at `rect`, in whose space the answer is.
+    pub(super) fn origin_in(&self, id: usize, rect: Rect) -> Option<Point> {
+        let rows = self.rows.borrow();
+        let host = rows.iter().find(|r| r.id == id)?.widget.as_ref();
+        let size = host.bounds();
+        let placed = placed(Size::new(size.width, size.height), rect);
+        let mut at = Point::new(placed.x, placed.y);
+        let mut widget = host;
+        for index in spoken_for(host).0 {
+            widget = widget.children().get(index)?.as_ref();
+            let bounds = widget.bounds();
+            at = Point::new(at.x + bounds.x, at.y + bounds.y);
+        }
+        Some(at)
     }
 
     /// Which widget is under `id`, to tell it from one put there later.
@@ -481,9 +502,14 @@ fn find<'a>(
 /// vertically centred (a stretching widget fills the row).
 fn place(widget: &mut dyn Widget, rect: Rect) {
     let size = widget.layout(Size::new(rect.width, rect.height));
+    widget.set_bounds(placed(size, rect));
+}
+
+/// Where a widget of `size` goes in the row at `rect`.
+fn placed(size: Size, rect: Rect) -> Rect {
     let w = size.width.min(rect.width);
     let h = size.height.min(rect.height);
-    widget.set_bounds(Rect::new(rect.x, rect.y + (rect.height - h) * 0.5, w, h));
+    Rect::new(rect.x, rect.y + (rect.height - h) * 0.5, w, h)
 }
 
 /// `pos` (menu space) in the local coordinates of a placed row widget.

@@ -52,6 +52,19 @@ fn a_text_that_cannot_be_edited_is_not_replaced() {
     }
 }
 
+/// The client would replace what it was not told of.
+#[test]
+fn a_text_told_in_part_is_not_replaced_until_all_of_it_is_told() {
+    let mut reader = area("one\ntwo");
+    reader.state.borrow_mut().part = Some(1..2);
+    reader.update();
+    reader.state.borrow_mut().part = None;
+    assert!(!reader.ask(set_text("gone")));
+    assert!(asked(&reader).is_empty());
+    reader.update();
+    assert!(reader.ask(set_text("new")));
+}
+
 #[test]
 fn a_node_without_a_text_takes_no_text() {
     let node = AccessNode::new(AccessRole::TextInput)

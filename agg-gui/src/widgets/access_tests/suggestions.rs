@@ -75,13 +75,10 @@ fn an_open_list_is_a_part_of_the_field_and_hides_nothing() {
     assert_eq!(screen.focused(), "Fruit", "it is being typed in");
     let first = screen.named("apple").node;
     assert_eq!(first.description.as_deref(), Some("20"));
-    assert_eq!(first.selected, Some(true));
+    assert_eq!(first.selected, None, "a highlight is no choice");
     assert_eq!(first.position, Some(AccessPosition::new(0, 3)));
     let third = screen.named("avocado");
-    assert_eq!(
-        (third.node.description, third.node.selected),
-        (None, Some(false))
-    );
+    assert_eq!(third.node.description, None);
     // Where it is painted; the window's Y goes down.
     let row = list.row_bounds(2).expect("in view");
     assert_eq!(third.bounds.x, row.x);
@@ -111,6 +108,27 @@ fn the_focus_is_on_a_row_only_once_the_user_went_there() {
     key(&mut screen, Key::Escape);
     assert_eq!(screen.focused(), "Fruit");
     assert!(screen.find("apple").is_none());
+}
+
+#[test]
+fn a_request_on_the_text_takes_the_focus_back_to_it() {
+    let list = fruit();
+    let (mut screen, id, changes) = field(&list);
+    screen.type_text("a");
+    let caret = AccessAction::SetTextSelection {
+        anchor: 1,
+        caret: 1,
+    };
+    let same = AccessAction::SetText("a".to_owned());
+    // The last two leave the text and the caret as they are.
+    for action in [AccessAction::Focus, caret, same] {
+        key(&mut screen, Key::ArrowDown);
+        assert_ne!(screen.focused(), "Fruit");
+        assert!(screen.act(id, action.clone()));
+        assert_eq!(screen.focused(), "Fruit", "{action:?}");
+        assert!(list.is_open(), "{action:?}");
+    }
+    assert_eq!(*changes.borrow().first().expect("typed"), "a");
 }
 
 #[test]

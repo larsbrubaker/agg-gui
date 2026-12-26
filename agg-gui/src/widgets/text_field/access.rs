@@ -160,6 +160,7 @@ impl TextField {
         self.touch_selection.hide();
         self.restart_blink();
         self.suggest_after_edit();
+        self.suggest_back_to_text();
         if !self.focused && self.text() != was {
             self.notify_edit_complete();
             self.mark_text_committed();
@@ -186,6 +187,7 @@ impl TextField {
         self.touch_selection.hide();
         self.restart_blink();
         self.suggest_after_edit();
+        self.suggest_back_to_text();
         true
     }
 }

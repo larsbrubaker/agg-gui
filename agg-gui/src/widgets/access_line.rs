@@ -42,8 +42,9 @@ struct Kept {
     lines: Rc<[AccessTextLine]>,
 }
 
-/// What the lines depend on. The text is the one shown, so a password's
-/// characters are never kept here.
+/// What the lines depend on. The text is the one shown: a masked password's is
+/// bullets, but the characters of one that was revealed are kept until its
+/// field is described again.
 #[derive(PartialEq)]
 struct Key {
     text: String,

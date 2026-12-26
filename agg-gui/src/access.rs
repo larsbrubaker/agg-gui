@@ -260,7 +260,9 @@
 //!   a debug assertion;
 //! - a password goes through [`AccessMask`], its offsets both ways. One that is
 //!   not masked is not reported;
-//! - of a text longer than [`ACCESS_TEXT_LIMIT`], report a part.
+//! - of a text longer than [`ACCESS_TEXT_LIMIT`], report a part;
+//! - a client names a place by its line. Among lines that say the same, a
+//!   request it makes before it hears of an edit may land one line off.
 //!
 //! # Testing it
 //!

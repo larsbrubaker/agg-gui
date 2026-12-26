@@ -34,9 +34,14 @@ macro_rules! widget_access_hooks {
         ///
         /// A widget taking the focus is the [`App`](crate::App)'s work;
         /// [`Focus`](crate::access::AccessAction::Focus) comes here only to
-        /// move on to a part that lists it: once the widget has the focus, or,
-        /// while it is the active modal and names an active part, to move that
-        /// highlight with the app's focus left where it is.
+        /// move between it and its parts:
+        /// - to a part that lists it, once the widget has the focus, or, while
+        ///   it is the active modal and names an active part, to move that
+        ///   highlight with the app's focus left where it is;
+        /// - without a part, when the widget itself is asked for while it names
+        ///   an active part. Go back from the part if the keys can be on the
+        ///   widget (a field with a list of suggestions), else return `false`.
+        ///
         /// A redraw is requested when this returns `true`.
         fn perform_access_action(
             &mut self,

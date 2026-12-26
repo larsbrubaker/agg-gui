@@ -176,6 +176,14 @@ impl PopupMenu {
             let Some(mut row) = self.describe_row(&path) else {
                 continue;
             };
+            // The widget says where its text is in its own space.
+            let origin = item
+                .widget_row
+                .and_then(|hosted| self.row_widgets.origin_in(hosted.id, rect));
+            if let (Some(text), Some(origin)) = (&mut row.text, origin) {
+                text.offset.x += origin.x;
+                text.offset.y += origin.y;
+            }
             if deeper.first().is_some_and(|sub| sub.path_prefix == path) {
                 row.virtual_children
                     .extend(self.describe_level(deeper, Some(&item.label)));

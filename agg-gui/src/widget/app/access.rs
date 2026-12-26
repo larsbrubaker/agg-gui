@@ -46,8 +46,11 @@ impl App {
     /// one is named. Returns whether it was done. Refused outside an active
     /// modal, which takes all input.
     ///
-    /// Focus is moved here, shown as when the keyboard moves it; the widget is
-    /// asked only to go on to a part that is not its active one. A part of an
+    /// Focus is moved here, shown as when the keyboard moves it. The widget is
+    /// asked only to go on to a part that is not its active one, or told, asked
+    /// for itself, that the user wants it and not the active part it has: a
+    /// field goes from a suggestion back to its text. One whose keys are always
+    /// on a part (a list, a tree) ignores that, and the answer. A part of an
     /// open popup is only highlighted by its widget: the focus stays on the
     /// field a menu left it on, unless the widget has it already.
     ///
@@ -76,6 +79,9 @@ impl App {
                 },
             };
             if done {
+                if virtual_child.is_none() && self.active_part(path).is_some() {
+                    deliver_action_from(self.root.as_mut(), path, action, None);
+                }
                 return true;
             }
         }

@@ -10,7 +10,12 @@
 //! screen reader is told of, or it would stop reading what is typed. Only once
 //! the user has gone to a row (`State::on_row`: an arrow key, or the client's
 //! own request) is that row the editor's active part. The next edit or caret
-//! move asks the provider again, and that gives the focus back to the text.
+//! move asks the provider again, and that gives the focus back to the text; so
+//! does a client's request on the text itself.
+//!
+//! No row is told as selected: the highlight is where the keys are, and not a
+//! choice. Windows would neither select nor invoke a row that is selected
+//! already, so the first one could not be picked.
 //!
 //! A row is known by what it shows and inserts, and by which it is of how many
 //! alike, so a list replaced behind the reader's back is not taken for the old
@@ -45,7 +50,6 @@ impl TextSuggestionController {
             };
             let mut option = AccessNode::new(AccessRole::ListBoxOption)
                 .with_name(row.label.as_str())
-                .with_selected(i == st.highlight)
                 .with_position(AccessPosition::new(i, count))
                 .with_action(AccessActionKind::Click)
                 .with_action(AccessActionKind::Focus)
@@ -62,6 +66,12 @@ impl TextSuggestionController {
             .with_virtual_child(AccessVirtualChild::new(LIST, st.rect, list))
     }
 
+    /// A client did something to the text, so the focus it is told of is there
+    /// again, even where nothing changed and the provider is not asked.
+    pub(crate) fn back_to_text(&self) {
+        self.state.borrow_mut().on_row = false;
+    }
+
     /// Do `action`, asked of the editor or of its part `part`, as far as it is
     /// the list's, and answer as for a key: the editor accepts the row or
     /// places the list again. [`SuggestKey::Pass`] is not the list's to do,
@@ -72,11 +82,17 @@ impl TextSuggestionController {
             return SuggestKey::Pass;
         }
         let Some(part) = part else {
-            if *action != AccessAction::Collapse {
-                return SuggestKey::Pass;
-            }
-            st.close();
-            return SuggestKey::Closed;
+            return match action {
+                AccessAction::Collapse => {
+                    st.close();
+                    SuggestKey::Closed
+                }
+                AccessAction::Focus => {
+                    st.on_row = false;
+                    SuggestKey::Moved
+                }
+                _ => SuggestKey::Pass,
+            };
         };
         let row = st.rows_in_view().into_iter().find(|(_, key)| *key == part);
         let Some((row, _)) = row else {

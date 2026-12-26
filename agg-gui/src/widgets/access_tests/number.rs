@@ -95,9 +95,11 @@ fn a_number_box_steps_as_its_arrow_keys_do() {
     assert!(screen.act(id, AccessAction::Decrement));
     assert!(screen.act(id, AccessAction::SetValue(3.7)));
     assert_eq!(screen.text(id), "4", "it holds whole numbers");
+    assert!(screen.act(id, AccessAction::SetValue(-0.4)));
+    assert_eq!(screen.text(id), "0", "without a sign");
     assert!(screen.act(id, AccessAction::SetValue(99.0)));
     let values: Vec<f64> = commits.borrow().iter().map(|c| c.value).collect();
-    assert_eq!(values, [7.0, 5.0, 4.0, 20.0]);
+    assert_eq!(values, [7.0, 5.0, 4.0, 0.0, 20.0]);
 }
 
 #[test]

@@ -386,6 +386,75 @@ fn a_row_with_a_wrapped_field_is_that_field() {
     assert_eq!(*told.borrow(), [6.0]);
 }
 
+/// The first run of the text of the row `name` is inside that row.
+#[track_caller]
+fn assert_text_in_row(screen: &Screen, name: &str) {
+    let row = screen.named(name);
+    let first = row.text.expect("a text").runs[0];
+    let run = screen.tree.text_run(row.id, first).expect("told").bounds;
+    let row = row.bounds;
+    assert!(run.x >= row.x && run.right() <= row.right(), "{run:?}");
+    // Centred, as painted.
+    let middle = |r: Rect| r.y + r.height / 2.0;
+    assert!((middle(run) - middle(row)).abs() < 4.0, "{run:?} {row:?}");
+}
+
+#[test]
+fn the_text_of_a_hosted_field_is_where_its_row_is() {
+    let _desktop = desktop();
+    let number = || {
+        let edit = NumberEdit::new(font(), NumberEditOptions::default());
+        edit.expect("valid options").with_access_name("Width")
+    };
+    let field = || {
+        let field = TextField::new(font()).with_text("ap");
+        field.with_access_name("Search")
+    };
+    // Below a search entry, and in a submenu.
+    let mut items: Vec<MenuEntry> = vec![MenuItem::widget_row(0, 40.0).takes_text().into()];
+    items.extend(actions(&["Apple"]));
+    let sub = vec![
+        MenuItem::action("First", "first").into(),
+        MenuItem::widget_row(1, 40.0).keyboard_focusable().into(),
+    ];
+    items.push(MenuItem::submenu("More", sub).into());
+    let mut menu = PopupMenu::new(items);
+    menu.set_row_widget(0, Box::new(field()));
+    menu.set_row_widget(1, Box::new(number()));
+    let (mut screen, ..) = open(menu);
+    assert_text_in_row(&screen, "Search");
+    assert!(ask(&mut screen, "More", AccessAction::Expand));
+    assert_text_in_row(&screen, "Width");
+
+    // In a menu that scrolls.
+    let mut items = actions(&["Row"; 60]);
+    items.push(MenuItem::widget_row(0, 40.0).keyboard_focusable().into());
+    let mut menu = PopupMenu::new(items);
+    menu.set_row_widget(0, Box::new(number()));
+    let (mut screen, ..) = open(menu);
+    let before = screen.named("Width").bounds.y;
+    assert!(ask(&mut screen, "Width", AccessAction::ScrollIntoView));
+    assert_ne!(screen.named("Width").bounds.y, before);
+    assert_text_in_row(&screen, "Width");
+}
+
+/// A menu's row is not sent the digits typed, so there is no edit to open.
+#[test]
+fn a_drag_value_in_a_row_is_stepped_and_set() {
+    let _desktop = desktop();
+    let mut menu = PopupMenu::new(vec![MenuItem::widget_row(0, 30.0)
+        .keyboard_focusable()
+        .into()]);
+    let value = DragValue::new(3.0, 0.0, 9.0, font()).with_decimals(0);
+    menu.set_row_widget(0, Box::new(value.with_access_name("Angle")));
+    let (mut screen, ..) = open(menu);
+    assert!(!ask(&mut screen, "Angle", AccessAction::Click));
+    assert!(ask(&mut screen, "Angle", AccessAction::Increment));
+    assert!(ask(&mut screen, "Angle", AccessAction::SetValue(7.0)));
+    let node = screen.named("Angle").node;
+    assert_eq!(node.value.as_deref(), Some("7"));
+}
+
 /// The field at the top of a searching menu has the focus until a row takes
 /// it, and is read and set as a field anywhere is.
 #[test]

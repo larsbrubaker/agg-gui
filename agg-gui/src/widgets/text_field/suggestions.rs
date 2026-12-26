@@ -229,6 +229,13 @@ impl TextField {
         self.text_suggestions().filter(|_| !self.masking_active())
     }
 
+    /// See [`TextSuggestionController::back_to_text`].
+    pub(super) fn suggest_back_to_text(&self) {
+        if let Some(ctrl) = self.text_suggestions() {
+            ctrl.back_to_text();
+        }
+    }
+
     /// Do a screen reader's `action` if it is the list's; whether it was done.
     pub(super) fn suggest_access(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
         let Some(ctrl) = self.suggest_told().cloned() else {

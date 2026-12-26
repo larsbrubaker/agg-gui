@@ -47,7 +47,9 @@ impl AccessOwner for NumberEditor {
             AccessAction::Decrement if self.steps_on_arrows(field) => self.step(field, false),
             AccessAction::SetValue(value) if !field.read_only => {
                 let whole = !self.state.borrow().allow_decimals;
-                self.commit_value(field, if whole { value.round() } else { *value });
+                let value = if whole { value.round() } else { *value };
+                // Adding 0 takes the sign off a -0.
+                self.commit_value(field, value + 0.0);
                 true
             }
             _ => false,

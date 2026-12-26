@@ -225,7 +225,8 @@ impl AccessTree {
     /// and be known to be the same thing. A widget rebuilt since the last
     /// update is that only by its `Widget::id`: the "Delete" button standing
     /// there now may delete something else, so the client has to hear of what
-    /// is around it first. Refused too is anything behind an active modal.
+    /// is around it first. Refused too is anything behind an active modal, and
+    /// a new text for one the client was told only a part of.
     ///
     /// The offsets of a [`SetTextSelection`](AccessAction::SetTextSelection)
     /// are those of the text as it is now. A client names runs:
@@ -295,6 +296,7 @@ impl AccessTree {
             return false;
         };
         let now = &live.node.node;
+        let told_in_part = told.text.as_ref().is_some_and(|text| text.partial);
         if live.doubt != Doubt::Sure || now.name != told.node.name {
             return false;
         }
@@ -302,6 +304,10 @@ impl AccessTree {
             return false;
         };
         if !now.actions.contains(&action.kind()) {
+            return false;
+        }
+        // The client would replace what it was not told of.
+        if told_in_part && matches!(action, AccessAction::SetText(_)) {
             return false;
         }
         match &live.source {
