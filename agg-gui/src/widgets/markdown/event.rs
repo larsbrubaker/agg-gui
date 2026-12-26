@@ -5,7 +5,7 @@
 //! project file-length limit.
 
 use crate::cursor::{set_cursor_icon, CursorIcon};
-use crate::event::{Event, EventResult, Key, MouseButton};
+use crate::event::{current_click_count, Event, EventResult, Key, MouseButton};
 
 use super::MarkdownView;
 
@@ -31,6 +31,8 @@ impl MarkdownView {
                         let dy = pos.y - start.y;
                         if dx * dx + dy * dy > 9.0 {
                             self.selection_dragged = true;
+                            // A drag selects; it does not click.
+                            self.pressed_link = None;
                         }
                     }
                     if let Some(text_pos) = self.text_pos_at(*pos) {
@@ -118,6 +120,7 @@ impl MarkdownView {
                 self.selecting_drag = false;
                 self.selection_drag_start = None;
                 self.selection_dragged = false;
+                self.pressed_link = None;
                 if was {
                     crate::animation::request_draw();
                     EventResult::Consumed
@@ -196,6 +199,14 @@ impl MarkdownView {
     }
 
     fn handle_left_mouse_down(&mut self, pos: crate::geometry::Point) -> EventResult {
+        self.pressed_link = None;
+        // A press in between that this view did not get went to another
+        // widget: the series of clicks began there, not with the last one here.
+        let epoch = crate::animation::pointer_press_epoch();
+        if current_click_count() <= 1 || epoch.wrapping_sub(self.press_epoch) > 1 {
+            self.reported_link = None;
+        }
+        self.press_epoch = epoch;
         if self.context_menu.is_some() && self.handle_context_menu_mouse_down(pos) {
             return EventResult::Consumed;
         }
@@ -221,6 +232,15 @@ impl MarkdownView {
         }
 
         self.context_menu = None;
+        // A double click reports a link once. Fast clicks on several links, or
+        // on one that each click changes, are clicks of their own.
+        self.pressed_link = self
+            .placed_link_at(pos)
+            .filter(|link| {
+                let reported = self.reported_link.as_ref();
+                reported.is_none_or(|reported| *reported != self.shown(link))
+            })
+            .cloned();
         if let Some(text_pos) = self.text_pos_at(pos) {
             self.selection_anchor = Some(text_pos);
             self.selection_cursor = Some(text_pos);
@@ -238,6 +258,7 @@ impl MarkdownView {
     }
 
     fn handle_left_mouse_up(&mut self, pos: crate::geometry::Point) -> EventResult {
+        let pressed = self.pressed_link.take();
         if self.suppress_next_left_mouse_up {
             self.suppress_next_left_mouse_up = false;
             return EventResult::Consumed;
@@ -257,28 +278,16 @@ impl MarkdownView {
             self.selection_dragged = false;
             if !was_drag {
                 self.clear_selection();
-                self.activate_link_at(pos);
+                self.click_link(pressed, pos);
             }
             crate::animation::request_draw();
             return EventResult::Consumed;
         }
 
-        if self.activate_link_at(pos) {
+        if self.click_link(pressed, pos) {
             EventResult::Consumed
         } else {
             EventResult::Ignored
-        }
-    }
-
-    fn activate_link_at(&mut self, pos: crate::geometry::Point) -> bool {
-        let url = self.link_at(pos).map(str::to_string);
-        if let Some(url) = url {
-            if let Some(cb) = self.on_link_click.as_mut() {
-                cb(&url);
-            }
-            true
-        } else {
-            false
         }
     }
 }

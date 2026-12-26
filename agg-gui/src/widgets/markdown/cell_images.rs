@@ -15,6 +15,7 @@
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 
+use super::links::Link;
 use super::{emphasis, image_loader, is_rect_visible_in_root, ImageState, MarkdownView};
 
 /// Space after each image in a cell, as after an image in a row.
@@ -30,7 +31,7 @@ pub(super) struct CellImage {
     pub(super) at: usize,
     pub(super) url: String,
     pub(super) alt: String,
-    pub(super) link: Option<String>,
+    pub(super) link: Option<Link>,
 }
 
 /// Every cell's images, row by row and cell by cell (like `CellStyles`).

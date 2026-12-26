@@ -130,6 +130,9 @@ mod layout;
 mod left_to_right_code_tests;
 #[cfg(test)]
 mod line_width_tests;
+#[cfg(test)]
+mod link_click_tests;
+mod links;
 mod matching;
 mod paint;
 mod parse;
@@ -182,6 +185,7 @@ pub use image_loader::{
     RemoteImageDone, RemoteImageLoader,
 };
 pub use introspect::{MarkdownBlockKind, MarkdownTableCell, MarkdownTextBlock, MarkdownWord};
+use links::Link;
 pub use styled_html::{css_color, style_html_fragment, to_styled_html, HtmlStyleTheme};
 
 // ── Styled line representation ─────────────────────────────────────────────────
@@ -274,7 +278,7 @@ enum LayoutItem {
 enum LineRun {
     Text {
         text: String,
-        link: Option<String>,
+        link: Option<Link>,
         code: bool,
         /// Bold / italic / strikethrough (see `emphasis.rs`).
         style: MarkdownRunStyle,
@@ -290,7 +294,7 @@ enum LineRun {
     Image {
         url: String,
         alt: String,
-        link: Option<String>,
+        link: Option<Link>,
         cache_idx: usize,
         x: f64,
         y_offset: f64,
@@ -305,7 +309,7 @@ enum LineRun {
 enum InlineItem {
     Text {
         text: String,
-        link: Option<String>,
+        link: Option<Link>,
         code: bool,
         style: MarkdownRunStyle,
         /// The text follows the previous item with no whitespace between
@@ -315,7 +319,7 @@ enum InlineItem {
     Image {
         url: String,
         alt: String,
-        link: Option<String>,
+        link: Option<Link>,
     },
 }
 
@@ -468,6 +472,13 @@ pub struct MarkdownView {
     selectable_fragments: Vec<selection::SelectableFragment>,
     context_menu: Option<image_context::MarkdownContextMenuState>,
     suppress_next_left_mouse_up: bool,
+    /// The link the left button is held down on (`links.rs`).
+    pressed_link: Option<Link>,
+    /// The link the running series of clicks (a double click) reported last.
+    reported_link: Option<links::ShownLink>,
+    /// The [`pointer_press_epoch`](crate::animation::pointer_press_epoch) of
+    /// the last left press on this view.
+    press_epoch: u64,
     /// Text whose occurrences are highlighted (`MarkdownWidget.MatchingText`).
     matching_text: Option<String>,
     /// The look copied HTML carries (C#'s `MarkdownWidget.Theme`).
@@ -525,6 +536,9 @@ impl MarkdownView {
             selectable_fragments: Vec::new(),
             context_menu: None,
             suppress_next_left_mouse_up: false,
+            pressed_link: None,
+            reported_link: None,
+            press_epoch: 0,
             matching_text: None,
             html_theme: HtmlStyleTheme::default(),
             colors: None,
@@ -555,49 +569,6 @@ impl MarkdownView {
     /// clicked one here and asks for it with [`Self::reload_image`].
     pub fn image_at_point(&self, pos: Point) -> Option<String> {
         self.hit_image(pos).map(|(url, _, _)| url)
-    }
-
-    fn link_at(&self, pos: Point) -> Option<&str> {
-        let pad = self.padding;
-        for item in &self.items {
-            if let LayoutItem::Line {
-                runs,
-                indent,
-                y,
-                height,
-                ..
-            } = item
-            {
-                let tx = pad + indent;
-                for run in runs {
-                    match run {
-                        LineRun::Text {
-                            link: Some(url),
-                            x,
-                            width,
-                            ..
-                        } => {
-                            if point_in_rect(pos, tx + x, *y, *width, *height) {
-                                return Some(url);
-                            }
-                        }
-                        LineRun::Image {
-                            url: _,
-                            link: Some(url),
-                            x,
-                            y_offset,
-                            width,
-                            height,
-                            ..
-                        } if point_in_rect(pos, tx + x, y + y_offset, *width, *height) => {
-                            return Some(url);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        self.table_link_at(pos)
     }
 }
 

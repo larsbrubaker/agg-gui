@@ -22,6 +22,7 @@ use crate::text::{measure_advance, measure_advance_with, Font, TextShapeHints};
 
 use super::cell_images::{images_of, LaidCellImage};
 use super::html_form::{image_label, HtmlForm};
+use super::links::Link;
 use super::styled_html::{style_html_fragment, to_styled_html_as};
 use super::table_style::cell_content_x;
 use super::{
@@ -74,7 +75,7 @@ pub(super) struct FragmentPlace {
 pub(super) enum SelectableKind {
     Text {
         style: LineStyle,
-        link: Option<String>,
+        link: Option<Link>,
         code: bool,
     },
     CodeBlock,

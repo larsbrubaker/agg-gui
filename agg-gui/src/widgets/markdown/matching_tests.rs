@@ -40,7 +40,8 @@ fn runs(view: &MarkdownView) -> Vec<(String, bool, LineStyle, Option<String>)> {
                     ..
                 } = run
                 {
-                    out.push((text.clone(), *highlight, *style, link.clone()));
+                    let url = link.as_ref().map(|link| link.url.clone());
+                    out.push((text.clone(), *highlight, *style, url));
                 }
             }
         }

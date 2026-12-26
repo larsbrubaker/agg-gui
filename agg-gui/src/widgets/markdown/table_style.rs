@@ -70,7 +70,7 @@ pub(super) fn header_bold(
             emphasis::cell_pieces(text, spans)
                 .into_iter()
                 .map(|(range, style)| emphasis::CellSpan {
-                    link: emphasis::link_at(spans, range.start).map(str::to_string),
+                    link: emphasis::link_at(spans, range.start).cloned(),
                     start: range.start,
                     end: range.end,
                     style: MarkdownRunStyle {

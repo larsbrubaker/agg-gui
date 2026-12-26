@@ -21,6 +21,7 @@ use super::emphasis::{pair_style_tags, CellSpan, CellStyles, HtmlStyle, StyleSta
 use super::extensions;
 use super::flow_rows::is_list_marker;
 use super::html_text;
+use super::links::{Link, LinkNumbers};
 use super::{InlineItem, LineStyle, MarkdownRunStyle, MarkdownView, ParagraphItem};
 
 impl MarkdownView {
@@ -74,7 +75,8 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
     let mut list_depth = 0u32;
     let mut list_ordinal: Vec<Option<u64>> = Vec::new();
     let mut in_image: Option<String> = None;
-    let mut link_stack: Vec<String> = Vec::new();
+    let mut link_stack: Vec<Link> = Vec::new();
+    let mut links = LinkNumbers::default();
     let mut quote_depth = 0u32;
     let mut table: Option<Vec<Vec<String>>> = None;
     let mut table_header = true;
@@ -95,7 +97,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
     fn flush_text(
         items: &mut Vec<InlineItem>,
         text: &mut String,
-        link: Option<String>,
+        link: Option<Link>,
         style: MarkdownRunStyle,
         prev_trail: &mut bool,
     ) {
@@ -120,7 +122,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
         items: &mut Vec<InlineItem>,
         text: &mut String,
         value: &str,
-        link: Option<String>,
+        link: Option<Link>,
         style: MarkdownRunStyle,
         prev_trail: &mut bool,
     ) {
@@ -145,7 +147,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
         style: LineStyle,
         indent: f64,
         quote: bool,
-        link: Option<String>,
+        link: Option<Link>,
     ) {
         flush_text(items, text, link, run_style, prev_trail);
         *prev_trail = true;
@@ -207,17 +209,20 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
             // Each piece of the event with its style and link: an extension span (`==x==`) is
             // bold, a bare url links (C#'s `TextLinkX` inside an `AggTableCell`).
             let link = link_stack.last().cloned();
-            let segments: Vec<(String, MarkdownRunStyle, Option<String>)> = match &ev {
+            let segments: Vec<(String, MarkdownRunStyle, Option<Link>)> = match &ev {
                 MdEvent::Text(t) => extensions::pieces(
                     t,
                     &source,
                     event_ranges[idx].clone(),
                     styles.style(),
-                    link.as_deref(),
+                    link.as_ref().map(|link| link.url.as_str()),
                 )
                 .into_iter()
                 .map(|piece| match piece.extension {
-                    Some(extension) => (piece.text, extension.style, extension.link),
+                    Some(extension) => {
+                        let link = links.link_of(extension.link, &link);
+                        (piece.text, extension.style, link)
+                    }
                     None => (piece.text, styles.style(), link.clone()),
                 })
                 .collect(),
@@ -354,7 +359,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                     styles.style(),
                     &mut prev_trail,
                 );
-                link_stack.push(dest_url.to_string());
+                link_stack.push(links.next(&dest_url));
             }
             MdEvent::End(TagEnd::Link) => {
                 flush_text(
@@ -657,7 +662,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                     &source,
                     event_ranges[idx].clone(),
                     styles.style(),
-                    link.as_deref(),
+                    link.as_ref().map(|link| link.url.as_str()),
                 ) {
                     let Some(extension) = piece.extension else {
                         append_text(&mut cur_text, &piece.text);
@@ -674,7 +679,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                     flush_text(
                         &mut cur_items,
                         &mut cur_text,
-                        extension.link,
+                        links.link_of(extension.link, &link),
                         extension.style,
                         &mut prev_trail,
                     );

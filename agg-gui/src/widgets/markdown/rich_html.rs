@@ -195,8 +195,8 @@ fn push_inline(
                 } else {
                     emphasized(escape_html(inner), fragment.run_style, !heading)
                 };
-                if let Some(url) = link {
-                    html = format!("<a href=\"{}\">{html}</a>", escape_attr(url));
+                if let Some(link) = link {
+                    html = format!("<a href=\"{}\">{html}</a>", escape_attr(&link.url));
                 }
                 out.push_str(&html);
             });
@@ -262,9 +262,9 @@ fn render_table(view: &MarkdownView, item: &LayoutItem) -> String {
                         let text = escape_html(&text[start..end]);
                         let mut piece_html = emphasized(text, style, tag == "td");
                         // C# renders a cell's TextLinkX as `<a href>`, as in a paragraph.
-                        if let Some(url) = emphasis::link_at(spans, start) {
+                        if let Some(link) = emphasis::link_at(spans, start) {
                             piece_html =
-                                format!("<a href=\"{}\">{piece_html}</a>", escape_attr(url));
+                                format!("<a href=\"{}\">{piece_html}</a>", escape_attr(&link.url));
                         }
                         html.push_str(&piece_html);
                     }

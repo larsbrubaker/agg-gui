@@ -22,7 +22,12 @@ fn runs(markdown: &str) -> Vec<(String, MarkdownRunStyle, Option<String>, bool)>
                 link,
                 glue,
                 ..
-            } => Some((text.clone(), *style, link.clone(), *glue)),
+            } => Some((
+                text.clone(),
+                *style,
+                link.as_ref().map(|link| link.url.clone()),
+                *glue,
+            )),
             _ => None,
         })
         .collect()

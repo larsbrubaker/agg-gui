@@ -242,6 +242,15 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - Moving the pointer over or clicking in a `Table` of uniform rows takes the same time however many
   rows it has.
 
+- `MarkdownView::on_link_click` is called only for a click on the link: the button goes down on it
+  and comes up on the same one. It was called for any release on a link, also when the press was
+  below or beside the text, or on words that became a link meanwhile. A double click on a link calls
+  it once, not twice. Fast clicks on several links, or on one whose text or address changes with
+  each click, still call it for each.
+
+- `MarkdownTableCell::links` has one entry for each link. A link with several styles could be listed
+  more than once, and two links to one address with nothing between them were listed once.
+
 - A mark the font lacks (an enclosing keycap, a Cyrillic number sign) is drawn from the fallback
   font, or as the missing glyph, where the letter before it was drawn a second time. So is every
   person of an emoji sequence and the skin tone after a hand, where the first was repeated, and a

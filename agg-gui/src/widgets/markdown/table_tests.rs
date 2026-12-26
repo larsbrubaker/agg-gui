@@ -250,6 +250,16 @@ fn inline_markdown_inside_cells_still_renders() {
 }
 
 #[test]
+fn rust_only_a_cell_lists_each_of_its_links_once() {
+    let links = |cell: &str| {
+        let view = render_markdown(&format!("| a |\n| --- |\n| {cell} |\n"));
+        row(&single_table(&view), 1)[0].links.clone()
+    };
+    assert_eq!(links("[plain **bold *and* slanted** ==marked==](u)"), ["u"]);
+    assert_eq!(links("[a](u)[b](u) [c](v)"), ["u", "u", "v"]);
+}
+
+#[test]
 fn rust_only_a_cell_link_is_hit_where_it_is_drawn() {
     let view = render_markdown(
         "| Item | Notes |\n| --- | --- |\n| Bolt | **Strong** text |\n| Docs | [Guide](https://example.com) |\n",

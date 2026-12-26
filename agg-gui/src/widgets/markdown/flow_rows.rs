@@ -17,6 +17,7 @@ use std::ops::Range;
 use crate::text::{break_paragraph_with, measure_advance_with, with_pen_shaper, WideCluster};
 
 use super::alignment::MarkdownAlign;
+use super::links::Link;
 use super::matching::{self, Segment, MATCH_PAD};
 use super::{InlineItem, LayoutItem, LineRun, LineStyle, MarkdownRunStyle, MarkdownView};
 
@@ -24,7 +25,7 @@ use super::{InlineItem, LayoutItem, LineRun, LineStyle, MarkdownRunStyle, Markdo
 #[derive(Clone, Copy)]
 struct WordLook<'a> {
     line: LineStyle,
-    link: &'a Option<String>,
+    link: &'a Option<Link>,
     code: bool,
     run: MarkdownRunStyle,
 }
@@ -116,7 +117,7 @@ impl<'a> FlowRows<'a> {
     /// Place an image `width` by `height`.
     pub(super) fn push_image(
         &mut self,
-        (url, alt, link): (&str, &str, &Option<String>),
+        (url, alt, link): (&str, &str, &Option<Link>),
         cache_idx: usize,
         (width, height): (f64, f64),
     ) {

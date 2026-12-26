@@ -136,6 +136,9 @@ impl MarkdownView {
         self
     }
 
+    /// Call `cb` with a link's url when it is clicked: the button goes down on
+    /// it and comes up on the same one. A double click on a link that stays as
+    /// it is counts once.
     pub fn on_link_click(mut self, cb: impl FnMut(&str) + 'static) -> Self {
         self.on_link_click = Some(Box::new(cb));
         self
