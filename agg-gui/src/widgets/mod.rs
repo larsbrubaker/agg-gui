@@ -197,7 +197,8 @@ pub use splitter_bar_tab::{BarTab, BarTabResponse, CollapseSide, SplitterCollaps
 pub use tab_view::TabView;
 pub use table::{
     clip_text_to_width as table_clip_text_to_width, CellInfo, CellPainter, ColumnSize, HeaderClick,
-    HeaderInfo, HeaderPainter, RowPredicate, Table, TableBuilder, TableColumn, TableRows,
+    HeaderInfo, HeaderPainter, RowMove, RowPredicate, Table, TableBuilder, TableColumn,
+    TableKeyboard, TableRows,
 };
 pub use text_area::{
     reserve_text_headroom, text_with_headroom, HighlightSpan, StatefulHighlighter, TextArea,

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::draw_ctx::DrawCtx;
 use crate::geometry::Rect;
+use crate::grid::{LineSizes, LineSpan, UniformLines};
 use crate::text::Font;
 use crate::theme::Visuals;
 
@@ -144,17 +145,61 @@ impl TableRows {
     pub fn total_height(&self) -> f64 {
         match self {
             TableRows::Homogeneous { count, height } => *count as f64 * *height,
-            TableRows::Heterogeneous { heights } => heights.iter().copied().sum(),
+            TableRows::Heterogeneous { heights } => heights[..].total(),
         }
     }
     pub fn top_down_y_at(&self, i: usize) -> f64 {
         match self {
             TableRows::Homogeneous { height, .. } => i as f64 * *height,
+            TableRows::Heterogeneous { heights } => heights[..].start(i),
+        }
+    }
+}
+
+/// The rows as lines of a [`grid`](crate::grid), which is how the table finds
+/// them: every question goes to the uniform or the listed heights.
+macro_rules! ask_rows {
+    ($rows:expr, $lines:ident => $answer:expr) => {
+        match $rows {
+            TableRows::Homogeneous { count, height } => {
+                let $lines = &UniformLines {
+                    count: *count,
+                    size: *height,
+                };
+                $answer
+            }
             TableRows::Heterogeneous { heights } => {
-                let take = i.min(heights.len());
-                heights[..take].iter().copied().sum()
+                let $lines = &heights[..];
+                $answer
             }
         }
+    };
+}
+
+impl LineSizes for TableRows {
+    fn count(&self) -> usize {
+        TableRows::count(self)
+    }
+    fn start(&self, line: usize) -> f64 {
+        ask_rows!(self, l => l.start(line))
+    }
+    fn size(&self, line: usize) -> f64 {
+        ask_rows!(self, l => l.size(line))
+    }
+    fn at(&self, pos: f64) -> Option<usize> {
+        ask_rows!(self, l => l.at(pos))
+    }
+    fn span_at(&self, pos: f64) -> Option<LineSpan> {
+        ask_rows!(self, l => l.span_at(pos))
+    }
+    fn span_after(&self, span: LineSpan) -> Option<LineSpan> {
+        ask_rows!(self, l => l.span_after(span))
+    }
+    fn next_sized(&self, line: usize) -> Option<usize> {
+        ask_rows!(self, l => l.next_sized(line))
+    }
+    fn prev_sized(&self, line: usize) -> Option<usize> {
+        ask_rows!(self, l => l.prev_sized(line))
     }
 }
 

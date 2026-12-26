@@ -3,17 +3,21 @@
 //! This private widget is wrapped in a `ScrollView` by `TableBuilder::build`
 //! and registered as the single child of `Table`.  It renders only the rows
 //! visible in the current scroll viewport, keeping large row counts cheap.
+//! Which row or column is where comes from [`crate::grid`].
 
 use std::sync::Arc;
 
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, MouseButton};
-use crate::geometry::{Rect, Size};
+use crate::geometry::{Point, Rect, Size};
+use crate::grid::{lines_in, LineSizes};
+use crate::layout_props::WidgetBase;
 use crate::text::Font;
 use crate::widget::Widget;
 
-use super::config::{CellInfo, TableRows};
+use super::config::CellInfo;
+use super::keyboard::{outline_row, BodyKeyboard};
 use super::state::TableState;
 
 // ── TableBody (private, virtualised) ────────────────────────────────────────
@@ -23,30 +27,17 @@ pub(super) struct TableBody {
     pub(super) children: Vec<Box<dyn Widget>>,
     pub(super) font: Arc<Font>,
     pub(super) state: TableState,
+    pub(super) keyboard: Option<BodyKeyboard>,
 }
 
 impl TableBody {
-    fn first_visible_row(&self, top_down_y: f64) -> usize {
-        let rows = self.state.rows.borrow();
-        let n = rows.count();
-        match &*rows {
-            TableRows::Homogeneous { height, .. } => {
-                if *height <= 0.0 {
-                    return 0;
-                }
-                ((top_down_y / *height).floor().max(0.0) as usize).min(n)
-            }
-            TableRows::Heterogeneous { heights } => {
-                let mut y = 0.0;
-                for (i, &h) in heights.iter().enumerate() {
-                    if y + h > top_down_y {
-                        return i;
-                    }
-                    y += h;
-                }
-                n
-            }
-        }
+    /// The row and column at a body position (Y-up); `None` past the last of
+    /// either, and without columns. An edge belongs to the row below it and
+    /// the column right of it, whose pixels are painted there.
+    fn cell_at(&self, pos: Point) -> Option<(usize, usize)> {
+        let row = self.state.rows.borrow().at(self.bounds.height - pos.y)?;
+        let col = self.state.widths.borrow()[..].at(pos.x)?;
+        Some((row, col))
     }
 }
 
@@ -65,6 +56,20 @@ impl Widget for TableBody {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+
+    // The body, not the `Table`, takes focus: see `keyboard.rs`.
+    fn is_focusable(&self) -> bool {
+        self.keyboard.is_some()
+    }
+    fn focus_id(&self) -> Option<crate::focus::FocusId> {
+        self.keyboard.as_ref().and_then(|k| k.focus_id())
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        self.keyboard.as_ref().map(|k| &k.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        self.keyboard.as_mut().map(|k| &mut k.base)
     }
 
     fn layout(&mut self, available: Size) -> Size {
@@ -90,9 +95,10 @@ impl Widget for TableBody {
         }
         let total_h = self.bounds.height;
         let total_w: f64 = widths.iter().sum();
+        // Asked before anything is borrowed: it is the app's.
+        let outlined = self.state.keyboard.as_ref().and_then(|k| k.outlined());
         let rows = self.state.rows.borrow();
-        let n = rows.count();
-        if n == 0 {
+        if rows.count() == 0 {
             return;
         }
 
@@ -105,17 +111,13 @@ impl Widget for TableBody {
         let selection_pred = self.state.selection_pred.borrow();
         let hovered_row = self.state.hovered_row.get();
 
-        let first = self.first_visible_row(visible_top);
-        let mut y_td = rows.top_down_y_at(first);
-
         let mut painter_opt = self.state.cell_painter.borrow_mut();
 
-        for i in first..n {
-            if y_td >= visible_bottom + 0.5 {
-                break;
-            }
-            let h = rows.height_at(i);
-            let row_y_yup = total_h - y_td - h;
+        // Half a pixel past the bottom edge, so a row starting right on it is
+        // painted too.
+        for row in lines_in(&*rows, visible_top, visible_bottom + 0.5) {
+            let (i, h) = (row.line, row.size);
+            let row_y_yup = total_h - row.start - h;
             let selected = selection_pred.as_ref().map(|p| p(i)).unwrap_or(false);
 
             let fill = |ctx: &mut dyn DrawCtx, color: Color| {
@@ -179,7 +181,11 @@ impl Widget for TableBody {
                 }
             }
 
-            y_td += h;
+            if outlined == Some(i) {
+                let corner = |b: super::RowBands| b.radius.min(total_w.min(h) * 0.5);
+                let radius = self.state.bands.map_or(0.0, corner);
+                outline_row(ctx, Rect::new(0.0, row_y_yup, total_w, h), radius);
+            }
         }
 
         if self.state.bands.is_some() {
@@ -208,31 +214,17 @@ impl Widget for TableBody {
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {
+        let keyboard = self.keyboard.as_mut();
+        if let Some(result) = keyboard.and_then(|k| k.on_event(event, &self.state)) {
+            return result;
+        }
+
         // Always track hover, even when sense_click is off — the hover
         // tint is a visual affordance that works independently of click
         // handling (matches how rows in egui glow on hover regardless
         // of sense).
         if let Event::MouseMove { pos } = event {
-            let mut new_hover: Option<usize> = None;
-            if pos.x >= 0.0
-                && pos.x <= self.bounds.width
-                && pos.y >= 0.0
-                && pos.y <= self.bounds.height
-            {
-                let total_h = self.bounds.height;
-                let rows = self.state.rows.borrow();
-                let n = rows.count();
-                let y_td = total_h - pos.y;
-                let mut y_acc = 0.0;
-                for i in 0..n {
-                    let h = rows.height_at(i);
-                    if y_td >= y_acc && y_td <= y_acc + h {
-                        new_hover = Some(i);
-                        break;
-                    }
-                    y_acc += h;
-                }
-            }
+            let new_hover = self.cell_at(*pos).map(|(row, _)| row);
             let prev = self.state.hovered_row.get();
             if prev != new_hover {
                 self.state.hovered_row.set(new_hover);
@@ -251,41 +243,17 @@ impl Widget for TableBody {
             ..
         } = event
         {
-            if pos.x < 0.0 || pos.x > self.bounds.width || pos.y < 0.0 || pos.y > self.bounds.height
-            {
-                return EventResult::Ignored;
-            }
-            let total_h = self.bounds.height;
-            let widths = self.state.widths.borrow().clone();
-            let rows = self.state.rows.borrow();
-            let n = rows.count();
-            let y_td = total_h - pos.y;
-            let mut y_acc = 0.0;
-            for i in 0..n {
-                let h = rows.height_at(i);
-                if y_td >= y_acc && y_td <= y_acc + h {
-                    let mut x = 0.0;
-                    let mut col_hit = 0;
-                    for (col, &cw) in widths.iter().enumerate() {
-                        if pos.x >= x && pos.x < x + cw {
-                            col_hit = col;
-                            break;
-                        }
-                        x += cw;
-                    }
-                    drop(rows);
-                    if let Some(cb) = self.state.on_row_click.borrow_mut().as_mut() {
-                        cb(i, col_hit);
-                    }
-                    // Selection / "checked" toggles drive visual changes
-                    // a layer above us; we cannot tell from here whether
-                    // anything changed, so always schedule a frame.  This
-                    // mirrors the `request_draw` policy other interactive
-                    // widgets in the project follow.
-                    crate::animation::request_draw();
-                    return EventResult::Consumed;
+            if let Some((row, col)) = self.cell_at(*pos) {
+                if let Some(cb) = self.state.on_row_click.borrow_mut().as_mut() {
+                    cb(row, col);
                 }
-                y_acc += h;
+                // Selection / "checked" toggles drive visual changes
+                // a layer above us; we cannot tell from here whether
+                // anything changed, so always schedule a frame.  This
+                // mirrors the `request_draw` policy other interactive
+                // widgets in the project follow.
+                crate::animation::request_draw();
+                return EventResult::Consumed;
             }
         }
         EventResult::Ignored

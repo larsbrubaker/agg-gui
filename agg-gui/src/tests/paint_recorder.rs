@@ -52,6 +52,8 @@ pub(crate) enum PathOp {
 pub(crate) struct PaintOp {
     pub color: Color,
     pub kind: PathKind,
+    /// Device bounds of the whole path, the clip not applied.
+    pub bounds: Option<DeviceRect>,
 }
 
 /// A device-space rectangle: left, bottom, right, top.
@@ -268,12 +270,14 @@ impl DrawCtx for PaintRecorder {
         self.fills.push(PaintOp {
             color: self.fill_color,
             kind: self.last_kind,
+            bounds: self.path_bounds,
         });
     }
     fn stroke(&mut self) {
         self.strokes.push(PaintOp {
             color: self.stroke_color,
             kind: self.last_kind,
+            bounds: self.path_bounds,
         });
     }
     fn fill_and_stroke(&mut self) {

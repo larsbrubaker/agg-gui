@@ -20,9 +20,15 @@
 //! left.  Rows are stored top-down in the public API (row 0 visually
 //! topmost) and the widget converts to Y-up internally.
 //!
-//! Resizable columns are intentionally not implemented in this first
-//! revision; the configuration is preserved so the API doesn't break when
-//! it lands later.
+//! Columns marked [`TableColumn::resizable`] are resized by dragging their
+//! right edge in the header (all but the last column's). A drag pins every
+//! column at its present width, so only the dragged one changes.
+//!
+//! Which row or column is at a position, and which rows are in view, comes
+//! from [`crate::grid`]; the scrolling is the inner `ScrollView`'s.
+//!
+//! The table takes no focus and ignores keys unless it is given a
+//! [`TableKeyboard`] (`keyboard.rs`), which moves the app's current row.
 
 mod body;
 
@@ -34,12 +40,15 @@ struct RowBands {
 }
 
 mod config;
+mod keyboard;
 mod state;
 
 pub use config::{
     distribute_widths, CellInfo, CellPainter, ColumnSize, HeaderClick, HeaderInfo, HeaderPainter,
     RowPredicate, RowsProvider, TableColumn, TableRows, MIN_COL_W, RESIZE_HIT_HALF,
 };
+
+pub use keyboard::{RowMove, TableKeyboard};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -51,12 +60,14 @@ use crate::cursor::{set_cursor_icon, CursorIcon};
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, MouseButton};
 use crate::geometry::{Rect, Size};
+use crate::grid::LineSizes;
 use crate::layout_props::WidgetBase;
 use crate::text::Font;
 use crate::widget::Widget;
 use crate::widgets::scroll_view::ScrollView;
 
 use body::TableBody;
+use keyboard::BodyKeyboard;
 use state::TableState;
 
 // ── Builder ────────────────────────────────────────────────────────────────
@@ -73,6 +84,7 @@ pub struct TableBuilder {
     /// the table sits in a `FlexColumn::with_panel_bg`, pass the same
     /// panel fill colour here.
     fade_color: Option<Color>,
+    keyboard: Option<BodyKeyboard>,
 }
 
 impl Default for TableBuilder {
@@ -90,6 +102,7 @@ impl TableBuilder {
             header_painter: None,
             header_click: None,
             fade_color: None,
+            keyboard: None,
         }
     }
 
@@ -272,6 +285,7 @@ impl TableBuilder {
             children: Vec::new(),
             font: Arc::clone(&font),
             state: self.state.clone(),
+            keyboard: self.keyboard,
         };
         let mut scroll = ScrollView::new(Box::new(body))
             .vertical(true)
@@ -281,6 +295,9 @@ impl TableBuilder {
             .with_viewport_cell(Rc::clone(&self.state.viewport_cell));
         if let Some(c) = self.fade_color {
             scroll = scroll.with_fade_color(c);
+        }
+        if let Some(keyboard) = &self.state.keyboard {
+            scroll = scroll.with_bars_keeping_focus(Rc::clone(&keyboard.focused));
         }
 
         let n = self.columns.len();
@@ -374,6 +391,12 @@ impl Widget for Table {
         self.base.margin
     }
 
+    /// Sorting by a header or resizing a column leaves the rows' focus alone.
+    fn keeps_focus_on_press(&self) -> bool {
+        let keyboard = self.state.keyboard.as_ref();
+        keyboard.is_some_and(|k| k.focused.get())
+    }
+
     fn layout(&mut self, available: Size) -> Size {
         let w = available.width.max(40.0);
         let h = available.height.max(40.0);
@@ -390,10 +413,8 @@ impl Widget for Table {
         if let Some(target) = self.state.scroll_to_row.get() {
             self.state.scroll_to_row.set(None);
             let rows = self.state.rows.borrow();
-            let n = rows.count();
-            if n > 0 {
-                let target = target.min(n - 1);
-                self.state.scroll_offset.set(rows.top_down_y_at(target));
+            if let Some(last) = rows.count().checked_sub(1) {
+                self.state.scroll_offset.set(rows.start(target.min(last)));
             }
         }
 
@@ -412,6 +433,7 @@ impl Widget for Table {
         let scroll = &mut self.children[0];
         scroll.layout(Size::new(w, body_h));
         scroll.set_bounds(Rect::new(0.0, 0.0, w, body_h));
+        self.reveal_current_row(Size::new(w, body_h));
 
         Size::new(w, h)
     }
@@ -627,23 +649,18 @@ impl Widget for Table {
         } = event
         {
             if in_header(pos.y) {
-                let widths = self.state.widths.borrow().clone();
                 let content_x = pos.x + h_offset;
-                let mut x = 0.0;
-                for (col, cw) in widths.iter().enumerate() {
-                    if content_x >= x && content_x < x + cw {
-                        let local_x = content_x - x;
-                        let local_y = pos.y - header_y;
-                        if let Some(cb) = self.header_click.borrow_mut().as_mut() {
-                            let r = cb(col, local_x, local_y);
-                            if r.is_consumed() {
-                                crate::animation::request_draw();
-                            }
-                            return r;
+                let hit = self.state.widths.borrow()[..].span_at(content_x);
+                if let Some(column) = hit {
+                    let local_x = content_x - column.start;
+                    let local_y = pos.y - header_y;
+                    if let Some(cb) = self.header_click.borrow_mut().as_mut() {
+                        let r = cb(column.line, local_x, local_y);
+                        if r.is_consumed() {
+                            crate::animation::request_draw();
                         }
-                        return EventResult::Ignored;
+                        return r;
                     }
-                    x += cw;
                 }
             }
         }

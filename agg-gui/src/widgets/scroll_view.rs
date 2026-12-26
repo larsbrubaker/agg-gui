@@ -414,6 +414,8 @@ pub struct ScrollView {
     fling: Option<fling::Fling>,
     /// Edge auto-scroll for a descendant's drag (`edge_scroll.rs`).
     edge: edge_scroll::EdgeScrollState,
+    /// Focus kept across a press on the bars (`bar_focus.rs`).
+    bar_focus: bar_focus::BarFocus,
 }
 
 impl ScrollView {
@@ -451,6 +453,7 @@ impl ScrollView {
             velocity: fling::VelocityTracker::new(),
             fling: None,
             edge: edge_scroll::EdgeScrollState::new(),
+            bar_focus: bar_focus::BarFocus::default(),
         }
     }
 
@@ -739,6 +742,7 @@ impl ScrollView {
     }
 }
 
+mod bar_focus;
 mod bar_properties;
 pub mod edge_scroll;
 pub mod fling;
