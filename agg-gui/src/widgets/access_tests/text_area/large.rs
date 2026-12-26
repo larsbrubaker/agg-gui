@@ -214,10 +214,6 @@ fn a_long_line_loaded_with_a_change_before_the_part_is_measured_anew() {
         let (line, character) = page.caret();
         let drawn = page.screen.app.ime_cursor_area().expect("a caret").x;
         let told = page.lines()[line].xs[character];
-        eprintln!(
-            "told {told} drawn {drawn} first {} caret {character}",
-            page.lines()[line].xs[0]
-        );
         assert!((told - drawn).abs() < 0.1, "told {told}, drawn {drawn}");
     };
     is_drawn_there(&page);

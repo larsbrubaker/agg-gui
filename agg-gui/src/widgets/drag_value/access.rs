@@ -78,6 +78,16 @@ impl DragValue {
     }
 
     pub(super) fn run_access_action(&mut self, action: &AccessAction) -> bool {
+        let done = self.run_action(action);
+        if done {
+            // A drag of the mouse goes on from the value as it was.
+            self.dragging = false;
+            self.mouse_pressed = false;
+        }
+        done
+    }
+
+    fn run_action(&mut self, action: &AccessAction) -> bool {
         if self.editing {
             return match action {
                 AccessAction::SetText(text) => self.replace_edit_text(text),

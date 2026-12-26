@@ -112,12 +112,18 @@ impl TextField {
         if !self.enabled_now() {
             return false;
         }
-        if self.suggest_access(action, part) {
-            return true;
+        let done =
+            self.suggest_access(action, part) || part.is_none() && self.run_text_action(action);
+        if done {
+            // A drag of the mouse belongs to the text and caret as they were.
+            self.mouse_down = false;
+            self.select_all_on_mouse_up = false;
         }
-        if part.is_some() {
-            return false;
-        }
+        done
+    }
+
+    /// Do `action` on the text, or have the owner do it.
+    fn run_text_action(&mut self, action: &AccessAction) -> bool {
         let owner = self.access_owner.clone();
         match action {
             AccessAction::SetText(text) => {

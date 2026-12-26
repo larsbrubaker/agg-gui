@@ -321,3 +321,50 @@ fn setting_the_text_ends_a_composition_first() {
     screen.key(Key::Char('z'), CTRL);
     assert_eq!(screen.text(id), "ab", "it was never in the text");
 }
+
+#[test]
+fn a_request_ends_the_drag_of_the_mouse() {
+    let (left, mods) = (MouseButton::Left, PLAIN);
+    for by_word in [false, true] {
+        for replaced in [false, true] {
+            let (mut screen, id, ..) = focused(field().with_text("one two three"));
+            let run = screen.role(AccessRole::TextInput).text.expect("text").runs[0];
+            let run = screen.tree.text_run(id, run).expect("told").clone();
+            let x = |at: usize| run.bounds.x + f64::from(run.text.character_positions[at]);
+            let y = run.bounds.center().y;
+            if by_word {
+                screen.app.on_mouse_down(x(5) + 1.0, y, left, mods);
+                screen.app.on_mouse_up(x(5) + 1.0, y, left, mods);
+            }
+            screen.app.on_mouse_down(x(5) + 1.0, y, left, mods);
+            let text = if replaced { "ab" } else { "one two three" };
+            if replaced {
+                assert!(screen.act(id, set(text)));
+                screen.app.on_mouse_move(x(9), y);
+                screen.frame();
+                assert_eq!(screen.selection(id), (2, 2), "word {by_word}");
+            }
+            assert!(screen.act(id, select(1, 2)));
+            screen.app.on_mouse_move(x(4), y);
+            screen.frame();
+            assert_eq!(screen.selection(id), (1, 2), "word {by_word}");
+            screen.app.on_mouse_up(x(4), y, left, mods);
+            screen.type_text("x");
+            assert_eq!(screen.text(id), format!("{}x{}", &text[..1], &text[2..]));
+        }
+    }
+}
+
+/// The release would select all, as the click gave the field the focus.
+#[test]
+fn a_request_during_the_click_that_focuses_a_field_stands() {
+    let (left, mods) = (MouseButton::Left, PLAIN);
+    let (mut screen, id, ..) =
+        screen_of(field().with_text("one two").with_select_all_on_focus(true));
+    let at = screen.named("Name").bounds.center();
+    screen.app.on_mouse_down(at.x, at.y, left, mods);
+    assert!(screen.act(id, select(1, 1)));
+    screen.app.on_mouse_up(at.x, at.y, left, mods);
+    screen.frame();
+    assert_eq!(screen.selection(id), (1, 1));
+}

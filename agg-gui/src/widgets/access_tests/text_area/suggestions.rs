@@ -137,3 +137,31 @@ fn a_disabled_area_and_an_open_menu_come_before_the_list() {
     assert!(!node.actions.contains(&AccessActionKind::Collapse));
     assert_eq!(page.text(), "one\nap");
 }
+
+#[test]
+fn a_request_on_the_text_takes_the_focus_back_to_it() {
+    let set = |text: &str| AccessAction::SetText(text.to_owned());
+    let caret = AccessAction::SetTextSelection {
+        anchor: 5,
+        caret: 5,
+    };
+    // Whether the list stays open; a new text asks the provider again.
+    for (action, stays) in [
+        (AccessAction::Focus, true),
+        (caret, false),
+        (set("two"), false),
+        (set("two\nb"), true),
+    ] {
+        let (mut page, list, _) = page();
+        page.type_text("a");
+        page.key(Key::ArrowDown);
+        assert_eq!(page.screen.focused(), "apricot");
+        assert!(page.ask(action.clone()));
+        assert_eq!(page.screen.focused(), "Fruit", "{action:?}");
+        assert_eq!(list.is_open(), stays, "{action:?}");
+        assert_eq!(
+            page.screen.find("banana").is_some(),
+            page.text() == "two\nb"
+        );
+    }
+}

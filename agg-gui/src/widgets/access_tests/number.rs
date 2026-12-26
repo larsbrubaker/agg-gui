@@ -239,3 +239,45 @@ fn a_field_in_another_widget_is_told_of_once() {
     let screen = Screen::one(Named::new("search", Box::new(field)));
     assert_eq!(screen.outline(), ["TextInput Find"]);
 }
+
+#[test]
+fn a_request_ends_a_drag_in_a_number_box() {
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let options = NumberEditOptions {
+        starting_value: 12345.0,
+        ..NumberEditOptions::default()
+    };
+    let edit = NumberEdit::new(font(), options).expect("valid options");
+    let mut screen = Screen::one(edit.with_access_name("Width"));
+    let node = screen.named("Width");
+    let run = screen
+        .tree
+        .text_run(node.id, node.text.expect("a text").runs[0]);
+    let at = run.expect("told").bounds.center();
+    screen.app.on_mouse_down(at.x, at.y, left, mods);
+    screen.app.on_mouse_up(at.x, at.y, left, mods);
+    screen.app.on_mouse_down(at.x, at.y, left, mods);
+    assert!(screen.act(node.id, AccessAction::SetValue(5.0)));
+    screen.app.on_mouse_move(at.x + 9.0, at.y);
+    screen.frame();
+    assert_eq!(screen.selection(node.id), (0, 1));
+    screen.type_text("7");
+    assert_eq!(screen.text(node.id), "7");
+}
+
+#[test]
+fn a_request_ends_the_drag_of_a_drag_value() {
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let value = DragValue::new(30.0, 0.0, 90.0, font()).with_decimals(0);
+    let (mut screen, id, told) = drag(value);
+    let at = screen.named("Angle").bounds.center();
+    screen.app.on_mouse_down(at.x, at.y, left, mods);
+    screen.app.on_mouse_move(at.x + 10.0, at.y);
+    assert!(screen.act(id, AccessAction::SetValue(3.0)));
+    screen.app.on_mouse_move(at.x + 20.0, at.y);
+    screen.app.on_mouse_up(at.x + 20.0, at.y, left, mods);
+    screen.frame();
+    assert_eq!(told.borrow().last(), Some(&3.0));
+    let node = screen.named("Angle").node;
+    assert_eq!(node.value.as_deref(), Some("3"), "and no edit opened");
+}

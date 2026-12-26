@@ -9,7 +9,8 @@
 //! the caret and opens the list when it answers, and so does text input (the
 //! characters of a soft keyboard that sends text rather than keys, an
 //! input-method commit); while the list is open every other edit (Backspace,
-//! Delete, undo) asks again, so the list refilters or closes. Ctrl+Space
+//! Delete, undo, a text set by a screen reader) asks again, so the list
+//! refilters or closes. Ctrl+Space
 //! asks on demand. The provider is handed the area's buffer in place,
 //! borrowed for the call, never a copy: it reads that text, and must not
 //! write the area's shared [`TextEditState`](crate::widgets::TextEditState)
@@ -152,7 +153,7 @@ impl TextArea {
 
     /// Ask again after an edit, while the list is open (C#
     /// `Field_EditedOrCaretMoved`).
-    fn suggest_after_edit(&mut self) {
+    pub(super) fn suggest_after_edit(&mut self) {
         if self.text_suggestions().is_some_and(|c| c.is_open()) {
             self.suggest_requery();
         }

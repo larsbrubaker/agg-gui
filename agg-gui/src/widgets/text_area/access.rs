@@ -94,6 +94,7 @@ impl TextArea {
             return false;
         }
         if self.suggest_access(action, part) {
+            self.selecting_drag = false;
             return true;
         }
         if part.is_some() {
@@ -127,7 +128,11 @@ impl TextArea {
     /// Put `text` in place of all the text, as selecting all and pasting
     /// does. `false`, with all as it was, when the text is too long to be told
     /// whole or nothing of the new one passes the text filter. Both are asked
-    /// of the text without a composition, which can hide a long selection.
+    /// of the text without a composition, which can hide a long selection. A
+    /// filter that changes its mind when the text is put in has only ended the
+    /// composition.
+    ///
+    /// An open suggestion list asks its provider again, as after typing.
     fn replace_text_for_access(&mut self, text: &str) -> bool {
         self.drop_stale_composition();
         let is_whole = self.committed_len() <= ACCESS_TEXT_LIMIT;
@@ -140,16 +145,25 @@ impl TextArea {
         };
         let was = (!self.focused).then(|| self.committed_text());
         self.end_composition(true);
+        let (anchor, caret) = self.anchor_and_caret();
+        let epoch = self.edit.borrow().epoch;
         self.select_all_text();
         self.insert_str(text);
+        if self.edit.borrow().epoch == epoch {
+            self.set_caret_anchor(caret, anchor);
+            crate::animation::request_draw();
+            return false;
+        }
         if was.is_some_and(|was| was != self.edit.borrow().text) {
             self.notify_edit_complete();
         }
         self.after_access_request();
+        self.suggest_after_edit();
         true
     }
 
-    /// Select from `anchor` to `caret`, as the arrow keys do.
+    /// Select from `anchor` to `caret`, as the arrow keys do, which close the
+    /// suggestion list.
     fn select_for_access(&mut self, anchor: usize, caret: usize) -> bool {
         self.drop_stale_composition();
         if self.composition.is_some() || !self.is_laid_out() {
@@ -162,15 +176,15 @@ impl TextArea {
         };
         self.set_caret_anchor(caret, anchor);
         self.after_access_request();
+        self.suggest_close();
         true
     }
 
     /// What follows a key that edited or moved the caret (`event_impl.rs`).
-    /// A suggestion list, touch handles and a drag of the mouse belong to the
-    /// text and caret as they were.
+    /// Touch handles and a drag of the mouse belong to the text and caret as
+    /// they were.
     fn after_access_request(&mut self) {
         self.selecting_drag = false;
-        self.suggest_close();
         self.touch_selection.hide();
         self.ensure_cursor_visible();
         self.focus_time = Some(crate::clock::now());

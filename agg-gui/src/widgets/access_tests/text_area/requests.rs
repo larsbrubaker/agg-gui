@@ -105,3 +105,22 @@ fn a_text_that_is_whole_only_for_a_composition_is_not_set() {
     assert!(page.screen.app.on_ime_preedit("", None));
     assert_eq!(page.text(), text);
 }
+
+/// A filter may answer the same question differently the second time.
+#[test]
+fn a_text_the_filter_refuses_after_all_is_not_set() {
+    let asked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&asked);
+    let area = area("one two").with_text_filter(move |_, _| {
+        count.set(count.get() + 1);
+        count.get() == 1
+    });
+    let mut page = Page::focused(area);
+    assert!(page.select(6, 2));
+    assert!(!page.set("x"));
+    assert!(asked.get() > 1);
+    assert_eq!(
+        (page.text().as_str(), page.selection()),
+        ("one two", (6, 2))
+    );
+}
