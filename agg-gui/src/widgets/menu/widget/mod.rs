@@ -392,6 +392,8 @@ mod tests_bar_flip;
 #[cfg(test)]
 mod tests_bar_title_icon;
 #[cfg(test)]
+mod tests_bar_vertical;
+#[cfg(test)]
 mod tests_bar_widget;
 #[cfg(test)]
 mod tests_cancelled_release;

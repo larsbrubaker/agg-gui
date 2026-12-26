@@ -9,7 +9,7 @@
 //! `geometry.rs`. What serves a menu with a text entry (its row widgets, the
 //! highlight on the field, rows replaced while open) is `bar_text_entry.rs`.
 //! What a screen reader is told and does, and what follows a menu's response,
-//! is `bar_access.rs`.
+//! is `bar_access.rs`. Where the titles go is `bar_layout.rs`.
 
 use std::sync::Arc;
 
@@ -22,9 +22,7 @@ use crate::text::Font;
 use crate::widget::{current_viewport, BackbufferCache, Widget};
 
 use super::super::fit_width::MenuWidth;
-use super::super::geometry::{
-    contains, effective_metrics, item_at_path, metrics_for, DEFAULT_FONT_SIZE,
-};
+use super::super::geometry::{contains, effective_metrics, item_at_path, metrics_for};
 use super::super::paint::{bar_button_text_color, paint_menu_bar_button_bg, MenuStyle};
 use super::super::state::{MenuAnchorKind, MenuResponse};
 use super::labels::BarLabels;
@@ -33,6 +31,8 @@ use super::{is_touch_synthesized, MenuOrientation, PopupMenu};
 
 #[path = "bar_access.rs"]
 mod access;
+#[path = "bar_layout.rs"]
+mod layout;
 #[path = "bar_text_entry.rs"]
 mod text_entry;
 
@@ -469,6 +469,7 @@ impl Widget for MenuBar {
             self.cache.invalidate();
         }
         self.bounds = bounds;
+        self.place_titles_in_bounds();
     }
 
     fn children(&self) -> &[Box<dyn Widget>] {
@@ -502,37 +503,7 @@ impl Widget for MenuBar {
         // Keep the bar's Label cache in lock-step with `self.menus`
         // before measuring — handles dynamic menu lists.
         self.sync_bar_labels();
-        let m = effective_metrics();
-        match self.orientation {
-            MenuOrientation::Horizontal | MenuOrientation::HorizontalBottom => {
-                // Scale each button's width by the same factor the text
-                // grew, so the label keeps the same slack on touch as on
-                // desktop and the button hit-rect always contains its text.
-                let wscale = self.effective_font_size() / DEFAULT_FONT_SIZE;
-                let bar_h = self.bar_height();
-                let mut x = 0.0;
-                for menu in &mut self.menus {
-                    let width = (menu.label.chars().count() as f64 * 8.0 + 22.0).max(52.0) * wscale;
-                    menu.rect = Rect::new(x, 0.0, width, bar_h);
-                    x += width;
-                }
-                self.sync_title_children();
-                // Fit-width mode leaves room for sibling chrome.
-                let report_w = if self.fit_width { x } else { available.width };
-                Size::new(report_w, bar_h)
-            }
-            MenuOrientation::Vertical => {
-                // Stack top-to-bottom in Y-up coordinates.
-                let mut y = available.height;
-                for menu in &mut self.menus {
-                    y -= m.vertical_row_h;
-                    menu.rect = Rect::new(0.0, y, available.width, m.vertical_row_h);
-                }
-                self.sync_title_children();
-                let used_h = self.menus.len() as f64 * m.vertical_row_h;
-                Size::new(available.width, used_h)
-            }
-        }
+        self.layout_titles(available)
     }
 
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {

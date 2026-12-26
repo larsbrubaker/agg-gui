@@ -231,6 +231,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- The right-click menu of a `MarkdownView` works by key: Up and Down move the highlight, Enter or
+  Space picks the highlighted row and Escape closes the menu. It passed over every key while it was
+  open. The view's Copy and Select All shortcuts now close it too.
+- A vertical `MenuBar` puts its titles at the top of its own bounds. It placed them from the height
+  its parent offered, so under a parent that offered more than the titles need and then gave the bar
+  only what it asked for (`Named`, `Padding`, `Conditional`), they were neither painted nor
+  clickable.
+
 - A `ComboBox` whose `with_options_cell` list is replaced while it is open no longer reports the
   picked row's index into the new list, where it means another option. A click or Enter on an old
   row closes the list without calling `on_change`.

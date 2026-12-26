@@ -137,18 +137,26 @@ impl MarkdownView {
                 EventResult::Ignored
             }
             Event::KeyDown { key, modifiers } => {
+                if self.handle_context_menu_key(event) {
+                    return EventResult::Consumed;
+                }
                 let cmd = modifiers.ctrl || modifiers.meta;
                 match key {
+                    // These close an open menu, as in the text widgets: its
+                    // rows were enabled for the selection before the key.
                     Key::Char('a') | Key::Char('A') if cmd => {
+                        self.close_context_menu();
                         self.select_all_text();
                         crate::animation::request_draw();
                         EventResult::Consumed
                     }
                     Key::Char('c') | Key::Char('C') if cmd => {
+                        self.close_context_menu();
                         self.copy_selection();
                         EventResult::Consumed
                     }
                     Key::Insert if modifiers.ctrl => {
+                        self.close_context_menu();
                         self.copy_selection();
                         EventResult::Consumed
                     }

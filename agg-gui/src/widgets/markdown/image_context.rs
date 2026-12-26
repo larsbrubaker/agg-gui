@@ -176,6 +176,30 @@ impl MarkdownView {
         result.is_consumed()
     }
 
+    /// Offer a key to the open menu: the arrows move its highlight, Enter or
+    /// Space picks a row, Escape closes it. Returns whether the menu took it;
+    /// the view's Copy and Select All shortcuts it leaves to the view, which
+    /// closes the menu for them ([`Self::close_context_menu`]). No release
+    /// follows a key, so the next left release is not suppressed.
+    pub(super) fn handle_context_menu_key(&mut self, event: &Event) -> bool {
+        let Some(menu_state) = self.context_menu.as_mut() else {
+            return false;
+        };
+        let (result, response) = menu_state.menu.handle_event(event, current_viewport());
+        self.run_menu_response(response);
+        if result.is_consumed() {
+            crate::animation::request_draw();
+        }
+        result.is_consumed()
+    }
+
+    /// Close the menu, if one is open, without choosing anything.
+    pub(super) fn close_context_menu(&mut self) {
+        if self.context_menu.take().is_some() {
+            crate::animation::request_draw();
+        }
+    }
+
     /// Close the menu once a row was chosen or it was dismissed, and do what
     /// was chosen.
     fn run_menu_response(&mut self, response: MenuResponse) {
