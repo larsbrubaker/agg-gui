@@ -15,6 +15,8 @@
 //! - While the right-click menu is open it is a part of the field, and takes
 //!   the requests, as it takes the keys and the mouse. The field's own text is
 //!   only read meanwhile.
+//! - The open suggestion list is a part of it as well, and leaves it the focus
+//!   and its own requests (`text_suggestion/access.rs`).
 //! - A widget that is a `TextField` with a meaning of its own (a number box) is
 //!   one thing to the user: the field, described and operated further by its
 //!   [`AccessOwner`].
@@ -62,6 +64,8 @@ impl TextField {
         if let Some(menu) = self.context_menu.access_node() {
             node.virtual_children = menu.virtual_children;
             node.active_child = menu.active_child;
+        } else if let Some(list) = self.suggest_told() {
+            node = list.describe_access(node);
         }
         node
     }
@@ -98,7 +102,7 @@ impl TextField {
     }
 
     pub(super) fn run_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
-        if part.is_some() || self.context_menu.is_open() {
+        if self.context_menu.is_open() {
             let (done, chosen) = self.context_menu.perform_access_action(action, part);
             if let Some(chosen) = chosen {
                 self.apply_text_menu_action(chosen);
@@ -106,6 +110,12 @@ impl TextField {
             return done;
         }
         if !self.enabled_now() {
+            return false;
+        }
+        if self.suggest_access(action, part) {
+            return true;
+        }
+        if part.is_some() {
             return false;
         }
         let owner = self.access_owner.clone();

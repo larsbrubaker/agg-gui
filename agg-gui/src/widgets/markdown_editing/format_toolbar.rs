@@ -28,7 +28,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::geometry::Rect;
@@ -214,14 +213,6 @@ impl ToolbarShared {
     }
 }
 
-static NEXT_FOCUS_ID: AtomicU64 = AtomicU64::new(0x4D44_4544_0000_0000);
-
-/// A focus id for the markdown editor's own widgets, from a range apps do not
-/// pick by hand.
-pub(super) fn next_focus_id() -> crate::focus::FocusId {
-    NEXT_FOCUS_ID.fetch_add(1, Ordering::Relaxed)
-}
-
 /// The formatting toolbar; see the module header.
 pub struct MarkdownFormatToolbar {
     pub(super) bounds: Rect,
@@ -245,7 +236,7 @@ impl MarkdownFormatToolbar {
         let shared = Rc::new(ToolbarShared::default());
         shared.model.borrow_mut().size_items = SIZE_NAMES.iter().map(|s| s.to_string()).collect();
         let link_editor = MarkdownLinkEditor::new();
-        let link_field_focus = next_focus_id();
+        let link_field_focus = crate::focus::next_focus_id();
         let strip = super::format_toolbar_widgets::build_strip(&shared, &font, &icon_font, mac);
         let row = link_editor.widget(Arc::clone(&font), link_field_focus);
         Self {

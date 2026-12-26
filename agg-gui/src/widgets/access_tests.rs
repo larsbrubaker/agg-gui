@@ -21,6 +21,7 @@ mod number;
 mod password;
 mod radio;
 mod slider;
+mod suggestions;
 mod text_field;
 mod tree;
 mod window;

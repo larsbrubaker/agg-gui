@@ -123,6 +123,8 @@ pub struct DragValue {
     value_label: Label,
     /// The edit text as a screen reader is told of it (`drag_value/access.rs`).
     access_line: super::access_line::AccessLine,
+    /// What a screen reader's click asks for the focus by.
+    focus_id: Option<crate::focus::FocusId>,
 }
 
 // ── Constructors & builder methods ─────────────────────────────────────────
@@ -163,6 +165,7 @@ impl DragValue {
             last_value_text: initial_text,
             value_label,
             access_line: Default::default(),
+            focus_id: None,
         }
     }
 
@@ -448,6 +451,10 @@ impl Widget for DragValue {
 
     fn is_focusable(&self) -> bool {
         true
+    }
+
+    fn focus_id(&self) -> Option<crate::focus::FocusId> {
+        self.focus_id
     }
 
     fn access_node(&self) -> Option<crate::AccessNode> {

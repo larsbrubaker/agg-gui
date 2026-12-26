@@ -359,6 +359,33 @@ fn rows_with_widgets_are_those_widgets() {
     assert!(!screen.tree.perform(&mut screen.app, old, &click));
 }
 
+/// A number box says nothing itself: its field does, under its name.
+#[test]
+fn a_row_with_a_wrapped_field_is_that_field() {
+    let _desktop = desktop();
+    let mut menu = PopupMenu::new(vec![
+        MenuItem::widget_row(0, 30.0).keyboard_focusable().into(),
+        MenuItem::action("Done", "done").into(),
+    ]);
+    let (told, mut tell) = log::<f64>();
+    let options = NumberEditOptions {
+        starting_value: 5.0,
+        ..NumberEditOptions::default()
+    };
+    let edit = NumberEdit::new(font(), options)
+        .expect("valid options")
+        .on_edit_complete(move |c| tell(c.value))
+        .with_access_name("Width");
+    menu.set_row_widget(0, Box::new(Named::new("width", Box::new(edit))));
+    let (mut screen, ..) = open(menu);
+    let node = screen.named("Width");
+    assert_eq!(node.node.role, AccessRole::SpinButton);
+    assert_eq!(screen.text(node.id), "5");
+    assert!(ask(&mut screen, "Width", AccessAction::Increment));
+    assert_eq!(screen.text(node.id), "6");
+    assert_eq!(*told.borrow(), [6.0]);
+}
+
 /// The field at the top of a searching menu has the focus until a row takes
 /// it, and is read and set as a field anywhere is.
 #[test]

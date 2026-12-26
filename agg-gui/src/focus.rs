@@ -43,10 +43,19 @@
 //! told it has focus (see `widget/app/focus_change.rs`).
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Opaque, app-chosen identifier for a focusable widget. Values only need to
 /// be unique among the widgets that opt into focus-by-request.
 pub type FocusId = u64;
+
+static NEXT_FOCUS_ID: AtomicU64 = AtomicU64::new(0x4D44_4544_0000_0000);
+
+/// An id for a widget of this crate that asks for the focus itself, from a
+/// range apps do not pick by hand.
+pub(crate) fn next_focus_id() -> FocusId {
+    NEXT_FOCUS_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 std::thread_local! {
     static PENDING_FOCUS: Cell<Option<FocusId>> = const { Cell::new(None) };

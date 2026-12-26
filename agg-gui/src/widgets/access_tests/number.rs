@@ -199,10 +199,40 @@ fn the_inline_edit_of_a_drag_value_is_a_text() {
 }
 
 #[test]
+fn a_click_on_a_drag_value_opens_its_edit_with_the_focus() {
+    let (edit, _) = number(false);
+    let (told, tell) = log();
+    let value = DragValue::new(3.0, 0.0, 90.0, font()).with_decimals(0);
+    let mut screen = Screen::column(vec![
+        Box::new(edit.with_access_name("Width")),
+        Box::new(value.on_change(tell).with_access_name("Angle")),
+    ]);
+    let id = screen.named("Width").id;
+    assert!(screen.act(id, AccessAction::Focus));
+    assert!(screen.click("Angle"));
+    assert_eq!(screen.focused(), "Angle");
+    let node = screen.named("Angle");
+    assert_eq!(screen.text(node.id), "3");
+    assert!(!node.node.actions.contains(&AccessActionKind::Click));
+    assert!(!screen.act(node.id, AccessAction::Click), "it is open");
+    screen.type_text("4");
+    key(&mut screen, Key::Enter);
+    assert_eq!(*told.borrow(), [34.0]);
+    assert_eq!(screen.focused(), "Angle");
+    // With the focus there already.
+    assert!(screen.click("Angle"));
+    screen.type_text("5");
+    assert_eq!(screen.text(node.id), "345");
+    screen.blur();
+    assert_eq!(*told.borrow(), [34.0, 90.0], "leaving takes it over");
+}
+
+#[test]
 fn a_field_in_another_widget_is_told_of_once() {
     let picker = ColorWheelPicker::new(crate::Color::rgb(1.0, 0.0, 0.0), font());
     let screen = Screen::one(picker);
-    screen.role(AccessRole::TextInput);
+    let hex = screen.role(AccessRole::TextInput).node;
+    assert_eq!(hex.name.as_deref(), Some("Hex color"));
     let field = TextField::new(font()).with_access_name("Find");
     let screen = Screen::one(Named::new("search", Box::new(field)));
     assert_eq!(screen.outline(), ["TextInput Find"]);

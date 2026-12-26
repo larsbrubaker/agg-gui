@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use agg_gui::text::Font;
 use agg_gui::widgets::Named;
-use agg_gui::{DrawCtx, Event, EventResult, Key, Rect, Size, TextField, Widget};
+use agg_gui::{AccessExt, DrawCtx, Event, EventResult, Key, Rect, Size, TextField, Widget};
 use agg_gui_files::tr;
 
 use super::controller::SearchController;
@@ -69,7 +69,8 @@ impl SearchBox {
             .with_placeholder(tr("Search"))
             .with_text_cell(Rc::clone(&text))
             .on_change(move |t| typing.set_query(t))
-            .on_enter(move |_| entering.flush());
+            .on_enter(move |_| entering.flush())
+            .with_access_name(tr("Search"));
         let clearing = Rc::clone(controller);
         let clear_text = Rc::clone(&text);
         let clear_search: Rc<dyn Fn()> = Rc::new(move || {

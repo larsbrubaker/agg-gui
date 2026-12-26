@@ -2,7 +2,10 @@
 //! of it; the vocabulary is in `access/node.rs`.
 //!
 //! It is a number that is stepped and set, through the code a drag uses. A
-//! value with no snap interval moves by what one pixel of a drag moves it.
+//! value with no snap interval moves by what one pixel of a drag moves it. A
+//! click opens the inline edit as the mouse's does. The mouse's press has given
+//! the focus by then; here the widget asks for it, and has it by the next
+//! layout, before anything of the edit is told.
 //!
 //! During an inline edit it is the text being typed instead: the value stays
 //! what it was until Enter or the loss of focus takes the text over, so neither
@@ -13,6 +16,7 @@ use super::DragValue;
 use crate::access::{
     AccessAction, AccessActionKind, AccessNode, AccessRange, AccessRole, AccessText,
 };
+use crate::focus::{next_focus_id, request_focus};
 use crate::text::measure_advance;
 
 impl DragValue {
@@ -24,7 +28,9 @@ impl DragValue {
                 .with_action(AccessActionKind::SetText)
                 .with_action(AccessActionKind::SetTextSelection);
         }
-        let mut node = node.with_value(self.display_text());
+        let mut node = node
+            .with_value(self.display_text())
+            .with_action(AccessActionKind::Click);
         let step = self.access_step();
         if step.is_some() {
             node = node
@@ -88,6 +94,15 @@ impl DragValue {
         }
         // Another widget may have moved the bound value since the last layout.
         let now = self.external_cell_value().unwrap_or(self.value);
+        if *action == AccessAction::Click {
+            self.value = now;
+            self.enter_edit_mode();
+            if !self.focused {
+                let id = self.focus_id.get_or_insert_with(next_focus_id);
+                request_focus(*id);
+            }
+            return true;
+        }
         let step = self.access_step();
         let value = match (action, step) {
             (AccessAction::Increment, Some(step)) => now + step,
