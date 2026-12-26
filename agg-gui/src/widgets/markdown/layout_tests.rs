@@ -14,7 +14,7 @@ use crate::geometry::Point;
 use crate::text::Font;
 use crate::widget::Widget;
 
-use super::super::ImagePixels;
+use super::super::{ImagePixels, LineRun};
 use super::*;
 
 const TEST_FONT: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");

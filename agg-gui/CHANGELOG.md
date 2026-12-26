@@ -68,6 +68,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the same for code blocks and inline code. Both are off by default. `TextShapeHints::left_to_right`
   is the same for text an app draws itself with `DrawCtx::fill_text_with`.
 
+- `MarkdownView::with_break_long_words(true)` shows a word too wide for a row whole, over as many
+  rows as it needs, where it was cut off at the view's edge. A link or an inline code span keeps its
+  look and its click area on every row, and is selected and copied as the one word it is. Off by
+  default.
+
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed

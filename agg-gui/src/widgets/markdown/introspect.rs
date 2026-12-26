@@ -86,6 +86,8 @@ pub struct MarkdownTextBlock {
 /// A laid-out word of a [`MarkdownTextBlock`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkdownWord {
+    /// The word, or as much of it as its row holds (a word broken over rows,
+    /// [`MarkdownView::with_break_long_words`], is one entry per row).
     pub text: String,
     /// The word's left edge, from the view's left edge (C#'s
     /// `TransformToParentSpace(root, Vector2.Zero).X` of its `TextWidget`).

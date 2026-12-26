@@ -112,7 +112,10 @@ fn render_block(
     };
     let marker_len = marker_len(first);
     let mut inner = String::new();
-    for (i, fragment) in block.iter().enumerate() {
+    let mut next = 0;
+    while let Some(fragment) = block.get(next) {
+        let i = next;
+        next += 1;
         if i > 0 {
             // C# RenderSeparatorBetweenChildren: the selected separator.
             let gap_start = block[i - 1].range.end.max(range.start);
@@ -121,12 +124,18 @@ fn render_block(
                 inner.push_str(&escape_html(&view.selectable_text[gap_start..gap_end]));
             }
         }
+        // A word broken over rows is one word of one link or span.
+        let mut text = fragment.text.clone();
+        while let Some(more) = block.get(next).filter(|f| goes_on(block[next - 1], f)) {
+            text.push_str(&more.text);
+            next += 1;
+        }
         let start = range.start.max(fragment.range.start) - fragment.range.start;
-        let end = range.end.min(fragment.range.end) - fragment.range.start;
+        let end = (range.end - fragment.range.start).min(text.len());
         // A list item's marker ("• ", "1. ") is the list's, not the item's text.
         let start = if i == 0 { start.max(marker_len) } else { start };
         if start < end {
-            push_inline(fragment, &fragment.text[start..end], style, &mut inner);
+            push_inline(fragment, &text[start..end], style, &mut inner);
         }
     }
     let tag = match style {
@@ -138,6 +147,27 @@ fn render_block(
         _ => "p",
     };
     wrap_if_not_empty(tag, &inner)
+}
+
+/// Whether `next` is the same text going on in the next row, with no space
+/// between them.
+fn goes_on(fragment: &SelectableFragment, next: &SelectableFragment) -> bool {
+    let (
+        SelectableKind::Text { link, code, .. },
+        SelectableKind::Text {
+            link: next_link,
+            code: next_code,
+            ..
+        },
+    ) = (&fragment.kind, &next.kind)
+    else {
+        return false;
+    };
+    fragment.range.end == next.range.start
+        && fragment.y != next.y
+        && fragment.run_style == next.run_style
+        && link == next_link
+        && code == next_code
 }
 
 /// One fragment's selected text as inline HTML.

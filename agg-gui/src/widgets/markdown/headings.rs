@@ -118,12 +118,15 @@ impl MarkdownView {
     }
 
     /// The drawn text of the heading starting at `items[first]`: its rows'
-    /// text runs, a space where a row wraps.
+    /// text runs, a space where a row wraps between words.
     fn heading_text(&self, first: usize) -> String {
         let mut text = String::new();
         for (i, item) in self.items.iter().enumerate().skip(first) {
             let LayoutItem::Line {
-                runs, continues, ..
+                runs,
+                continues,
+                mid_word,
+                ..
             } = item
             else {
                 break;
@@ -131,7 +134,7 @@ impl MarkdownView {
             if i > first && !continues {
                 break;
             }
-            if i > first {
+            if i > first && !mid_word {
                 text.push(' ');
             }
             for run in runs {

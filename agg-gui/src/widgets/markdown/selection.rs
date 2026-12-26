@@ -125,6 +125,7 @@ impl MarkdownView {
                     indent,
                     quote,
                     continues,
+                    mid_word,
                     y,
                     height,
                     ..
@@ -165,9 +166,12 @@ impl MarkdownView {
                     }
                     // A soft-wrapped row joins its paragraph's previous row
                     // with the space the wrap replaced; a new paragraph (a
-                    // list item, a heading right after text) starts a line.
+                    // list item, a heading right after text) starts a line,
+                    // and a row that goes on inside a word adds nothing.
                     if *continues {
-                        self.push_word_gap();
+                        if !*mid_word {
+                            self.push_word_gap();
+                        }
                     } else {
                         self.push_block_gap();
                     }

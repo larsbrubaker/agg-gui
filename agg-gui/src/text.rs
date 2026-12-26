@@ -42,7 +42,7 @@ mod shape_hints;
 mod shape_hints_tests;
 mod vertical_metrics;
 pub use bezier_flat::{shape_and_flatten_text, shape_and_flatten_text_via_agg};
-pub(crate) use break_lines::break_paragraph;
+pub(crate) use break_lines::{break_paragraph, break_paragraph_with, WideCluster};
 pub use elide::{elide_text, elide_to_width, EllipsisMode, ELLIPSIS};
 // The rich Markdown editor steps its caret over the same grapheme clusters.
 pub(crate) use elide::cluster_bounds;

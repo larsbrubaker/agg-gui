@@ -9,23 +9,12 @@ use crate::text::{measure_advance_with, measure_text_metrics};
 
 use super::alignment::{self, MarkdownAlign};
 use super::cell_images;
-use super::matching::{self, MATCH_PAD};
+use super::flow_rows::FlowRows;
 use super::table_style::{header_bold, CELL_INSET};
 use super::{
-    clamp_block_offset, emphasis, ImageState, InlineItem, LayoutItem, LineRun, LineStyle,
-    MarkdownRunStyle, MarkdownView, BLOCK_SCROLLBAR_GAP, BLOCK_SCROLLBAR_H,
+    clamp_block_offset, emphasis, ImageState, InlineItem, LayoutItem, LineStyle, MarkdownRunStyle,
+    MarkdownView, BLOCK_SCROLLBAR_GAP, BLOCK_SCROLLBAR_H,
 };
-
-/// The style of a text run before it is positioned.
-struct TextRun {
-    text: String,
-    link: Option<String>,
-    code: bool,
-    style: MarkdownRunStyle,
-    highlight: bool,
-    lead: f64,
-    trail: f64,
-}
 
 impl MarkdownView {
     /// The widest text row of the last layout, from the row's left text edge
@@ -91,6 +80,7 @@ impl MarkdownView {
                     indent: 0.0,
                     quote: false,
                     continues: false,
+                    mid_word: false,
                     align: MarkdownAlign::Left,
                     level: 0,
                     y: 0.0,
@@ -104,6 +94,7 @@ impl MarkdownView {
                         indent: 0.0,
                         quote: false,
                         continues: false,
+                        mid_word: false,
                         align: MarkdownAlign::Left,
                         level: 0,
                         y: 0.0,
@@ -193,112 +184,20 @@ impl MarkdownView {
                     let metrics = measure_text_metrics(&self.active_font(), "", font_size);
                     let line_h = metrics.line_height * 1.3;
                     let avail = (max_w - indent).max(1.0);
-                    let mut runs = Vec::new();
-                    let mut used = 0.0;
-                    // Where the row's content ends: `used` minus an image's trailing gap.
-                    let mut line_end = 0.0_f64;
-                    let mut row_h = line_h;
-
+                    let mut rows =
+                        FlowRows::new(&mut laid_out, *style, *indent, *quote, avail, line_h);
                     for inline in items {
                         match inline {
-                            InlineItem::Text {
-                                text,
-                                link,
-                                code,
-                                style: run_style,
-                                glue,
-                            } => {
-                                // Markdig never inline-parses code, so it is never matched.
-                                let ranges = match self.active_matching_text() {
-                                    Some(needle) if !*code => matching::match_ranges(text, needle),
-                                    _ => Vec::new(),
-                                };
-                                for (wi, (offset, word)) in
-                                    matching::words_with_offsets(text).into_iter().enumerate()
-                                {
-                                    // A glued item's first word follows the
-                                    // previous item with no space.
-                                    let spaced = used > 0.0 && !(*glue && wi == 0);
-                                    let mut segs =
-                                        Self::word_segments(word, offset, &ranges, spaced);
-                                    let w = self.segments_width(&segs, *style, *code, *run_style);
-                                    if used > 0.0 && used + w > avail {
-                                        max_line_w = max_line_w.max(indent + line_end);
-                                        line_end = 0.0;
-                                        Self::push_line(
-                                            &mut laid_out,
-                                            &mut runs,
-                                            *style,
-                                            *indent,
-                                            *quote,
-                                            row_h,
-                                        );
-                                        used = 0.0;
-                                        row_h = line_h;
-                                        segs = Self::word_segments(word, offset, &ranges, false);
-                                    }
-                                    for seg in segs {
-                                        let sw =
-                                            self.segment_width(&seg, *style, *code, *run_style);
-                                        Self::push_text_run(
-                                            &mut runs,
-                                            TextRun {
-                                                text: seg.text,
-                                                link: link.clone(),
-                                                code: *code,
-                                                style: *run_style,
-                                                highlight: seg.highlight,
-                                                lead: if seg.starts_match {
-                                                    MATCH_PAD
-                                                } else {
-                                                    0.0
-                                                },
-                                                trail: if seg.ends_match { MATCH_PAD } else { 0.0 },
-                                            },
-                                            used,
-                                            sw,
-                                        );
-                                        used += sw;
-                                        line_end = used;
-                                    }
-                                }
-                            }
+                            InlineItem::Text { .. } => self.push_flow_text(inline, &mut rows),
                             InlineItem::Image { url, alt, link } => {
                                 let cache_idx = self.get_or_load_image(url);
-                                let (iw, ih) = self.inline_image_size(cache_idx, alt, avail);
-                                if used > 0.0 && used + iw > avail {
-                                    max_line_w = max_line_w.max(indent + line_end);
-                                    Self::push_line(
-                                        &mut laid_out,
-                                        &mut runs,
-                                        *style,
-                                        *indent,
-                                        *quote,
-                                        row_h,
-                                    );
-                                    used = 0.0;
-                                    row_h = line_h;
-                                }
-                                runs.push(LineRun::Image {
-                                    url: url.clone(),
-                                    alt: alt.clone(),
-                                    link: link.clone(),
-                                    cache_idx,
-                                    x: used,
-                                    y_offset: (row_h - ih).max(0.0) * 0.5,
-                                    width: iw,
-                                    height: ih,
-                                });
-                                line_end = used + iw;
-                                used += iw + 4.0;
-                                row_h = row_h.max(ih);
+                                let size = self.inline_image_size(cache_idx, alt, avail);
+                                rows.push_image((url, alt, link), cache_idx, size);
                             }
                         }
                     }
-                    if !runs.is_empty() {
-                        max_line_w = max_line_w.max(indent + line_end);
-                        Self::push_line(&mut laid_out, &mut runs, *style, *indent, *quote, row_h);
-                    }
+                    rows.finish();
+                    max_line_w = max_line_w.max(rows.widest);
                     // Every row after a paragraph's first is a soft wrap of it.
                     for item in laid_out.iter_mut().skip(flow_start + 1) {
                         if let LayoutItem::Line { continues, .. } = item {
@@ -370,23 +269,6 @@ impl MarkdownView {
         measure_text_metrics(&self.run_font(run_style), text, font_size).width
     }
 
-    fn run_width(
-        &self,
-        text: &str,
-        style: LineStyle,
-        code: bool,
-        run_style: MarkdownRunStyle,
-    ) -> f64 {
-        let font_size = style.font_size(self.font_size);
-        let face = self.run_face(code, run_style);
-        let width = measure_advance_with(&face, text, font_size, &self.text_hints(text, code));
-        if code {
-            width + self.font_size * 0.75
-        } else {
-            width
-        }
-    }
-
     pub(super) fn inline_image_size(&self, cache_idx: usize, alt: &str, max_w: f64) -> (f64, f64) {
         if let Some((iw, ih)) = self.image_cache.get(cache_idx).and_then(|entry| {
             entry.state.lock().ok().and_then(|state| match &*state {
@@ -410,77 +292,6 @@ impl MarkdownView {
             let w = self.text_width(label, LineStyle::Body) + 16.0 + self.placeholder_icon_room();
             (w.min(max_w), self.font_size * 1.45)
         }
-    }
-
-    /// Width of one word segment: its text plus code or match-box padding.
-    fn segment_width(
-        &self,
-        seg: &matching::Segment,
-        style: LineStyle,
-        code: bool,
-        run_style: MarkdownRunStyle,
-    ) -> f64 {
-        let mut w = self.run_width(&seg.text, style, code, run_style);
-        if seg.starts_match {
-            w += MATCH_PAD;
-        }
-        if seg.ends_match {
-            w += MATCH_PAD;
-        }
-        w
-    }
-
-    fn segments_width(
-        &self,
-        segs: &[matching::Segment],
-        style: LineStyle,
-        code: bool,
-        run_style: MarkdownRunStyle,
-    ) -> f64 {
-        segs.iter()
-            .map(|seg| self.segment_width(seg, style, code, run_style))
-            .sum()
-    }
-
-    /// Append a run, merging it into the previous one when they look the same.
-    /// A run that starts a match box never merges into the box before it, and
-    /// nothing merges after a box's end, so each box keeps its own padding.
-    fn push_text_run(runs: &mut Vec<LineRun>, run: TextRun, x: f64, width: f64) {
-        if let Some(LineRun::Text {
-            text: last,
-            width: last_w,
-            link: last_link,
-            code: last_code,
-            style: last_style,
-            highlight: last_highlight,
-            trail: last_trail,
-            ..
-        }) = runs.last_mut()
-        {
-            let box_edge = run.highlight && (run.lead > 0.0 || *last_trail > 0.0);
-            if *last_link == run.link
-                && *last_code == run.code
-                && *last_style == run.style
-                && *last_highlight == run.highlight
-                && !box_edge
-            {
-                last.push_str(&run.text);
-                *last_w += width;
-                *last_trail = run.trail;
-                return;
-            }
-        }
-        runs.push(LineRun::Text {
-            text: run.text,
-            link: run.link,
-            code: run.code,
-            style: run.style,
-            highlight: run.highlight,
-            lead: run.lead,
-            trail: run.trail,
-            x,
-            width,
-        });
     }
 
     /// The height of a table row of text.
@@ -558,38 +369,6 @@ impl MarkdownView {
         let width = (max_line_w + pad_x * 2.0).max(max_w);
         let height = line_h * lines.len().max(1) as f64 + pad_y * 2.0;
         (line_h, height, width)
-    }
-
-    fn push_line(
-        items: &mut Vec<LayoutItem>,
-        runs: &mut Vec<LineRun>,
-        style: LineStyle,
-        indent: f64,
-        quote: bool,
-        height: f64,
-    ) {
-        for run in runs.iter_mut() {
-            if let LineRun::Image {
-                url: _,
-                y_offset,
-                height: image_h,
-                ..
-            } = run
-            {
-                *y_offset = (height - *image_h).max(0.0) * 0.5;
-            }
-        }
-        items.push(LayoutItem::Line {
-            runs: std::mem::take(runs),
-            style,
-            indent,
-            quote,
-            continues: false,
-            align: MarkdownAlign::Left,
-            level: 0,
-            y: 0.0,
-            height,
-        });
     }
 }
 

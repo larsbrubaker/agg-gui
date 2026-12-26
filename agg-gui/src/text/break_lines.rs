@@ -48,6 +48,28 @@ pub(crate) fn break_paragraph(
     shaper: &mut PenShaper,
     hints_of: impl Fn(&str) -> TextShapeHints,
 ) -> Vec<Range<usize>> {
+    break_paragraph_with(para, max_width, WideCluster::Break, shaper, hints_of)
+}
+
+/// What becomes of a cluster that is wider than a line by itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WideCluster {
+    /// It goes on over several lines.
+    Break,
+    /// It stays whole, wider than its line: for a caller that has more room
+    /// for it elsewhere.
+    Keep,
+}
+
+/// [`break_paragraph`] that does as `wide` says with a cluster wider than a
+/// line.
+pub(crate) fn break_paragraph_with(
+    para: &str,
+    max_width: f64,
+    wide: WideCluster,
+    shaper: &mut PenShaper,
+    hints_of: impl Fn(&str) -> TextShapeHints,
+) -> Vec<Range<usize>> {
     let para = para.trim_end();
     let whole = || std::iter::once(0..para.len()).collect();
     if shaper.surely_fits(para, max_width) {
@@ -108,7 +130,8 @@ pub(crate) fn break_paragraph(
             end = break_for(search_near(at + 1, fit, fit - 1, |n| fits(break_for(n))));
         }
         let (from, to) = (stops[at], stops[end]);
-        if end == at + 1 && para[from..to].chars().nth(1).is_some() && !fits(end) {
+        let breakable = wide == WideCluster::Break && end == at + 1;
+        if breakable && para[from..to].chars().nth(1).is_some() && !fits(end) {
             let pieces = break_cluster(&para[from..to], max_width, shaper, &hints_of);
             lines.extend(pieces.into_iter().map(|p| from + p.start..from + p.end));
         } else {

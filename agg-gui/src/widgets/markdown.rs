@@ -31,7 +31,8 @@
 //! - Headings H1–H4 (larger font sizes), each with the anchor a docs site
 //!   gives it, and where it sits ([`MarkdownView::headings`],
 //!   [`heading_slug`], `headings.rs`)
-//! - Paragraphs (word-wrapped)
+//! - Paragraphs (word-wrapped; a word wider than the view can go on over
+//!   several rows, [`MarkdownView::with_break_long_words`], `flow_rows.rs`)
 //! - Bullet lists (`-`/`*`) with "• " prefix
 //! - Ordered lists with "N. " prefix
 //! - Inline code `` `x` `` (highlight)
@@ -84,6 +85,8 @@ mod animated_image;
 #[cfg(test)]
 mod animated_image_tests;
 mod block_scroll;
+#[cfg(test)]
+mod break_long_words_tests;
 mod builders;
 mod cell_images;
 mod cell_links;
@@ -99,6 +102,7 @@ mod extension_tests;
 mod extensions;
 #[cfg(test)]
 mod feature_rendering_tests;
+mod flow_rows;
 #[cfg(test)]
 mod grid_table_tests;
 mod grid_tables;
@@ -214,6 +218,9 @@ enum LayoutItem {
         /// The row continues the previous row's paragraph (a soft wrap), so
         /// the plain text joins the two with a space rather than a newline.
         continues: bool,
+        /// The row starts inside a word that had no room in the row before
+        /// it (`flow_rows.rs`), so nothing separates the two.
+        mid_word: bool,
         /// The row's paragraph or heading alignment (`alignment.rs`).
         align: MarkdownAlign,
         /// The heading level of the row's block, 0 for a paragraph.
@@ -406,6 +413,9 @@ pub struct MarkdownView {
     /// Whether code runs left to right whatever it starts with
     /// ([`MarkdownView::with_left_to_right_code`]).
     left_to_right_code: bool,
+    /// Whether a word too wide for a row goes on over several
+    /// ([`MarkdownView::with_break_long_words`]).
+    break_long_words: bool,
     /// The regular, italic, bold and bold-italic faces, built on first use.
     styled_fonts: emphasis::StyledFontCache,
     font_size: f64,
@@ -478,6 +488,7 @@ impl MarkdownView {
             bold_font: None,
             code_font: None,
             left_to_right_code: false,
+            break_long_words: false,
             styled_fonts: Default::default(),
             font_size: 14.0,
             padding: 8.0,
