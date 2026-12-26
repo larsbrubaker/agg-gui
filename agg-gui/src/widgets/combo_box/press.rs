@@ -43,7 +43,7 @@ impl ComboBox {
                     // (`combo_box/item_enabled.rs`).
                     return EventResult::Consumed;
                 }
-                self.pick(i);
+                self.pick(i, true);
                 return EventResult::Consumed;
             }
             // Press outside the dropdown — close it, and consume the
@@ -55,14 +55,24 @@ impl ComboBox {
         EventResult::Ignored
     }
 
-    /// Choose row `i` of the open list, close it and tell the app, which hears
-    /// of the row that was selected already too.
-    pub(super) fn pick(&mut self, i: usize) {
+    /// Choose row `i` of the open list, close it and tell the app; of the row
+    /// that is selected already only when `again`, as a press does and Enter
+    /// does not. `false` when the list was replaced behind the open one: it
+    /// only closes then, since the row's number would mean another option.
+    pub(super) fn pick(&mut self, i: usize, again: bool) -> bool {
+        if self.is_replaced() {
+            self.close_list();
+            return false;
+        }
+        let tell = again || self.selected_index() != Some(i);
         // Not `self.selected = i`: `set_selected` also gives the closed box the
         // row's own font, where it has one.
         self.set_selected(i);
         self.close_list();
-        self.fire();
+        if tell {
+            self.fire();
+        }
+        true
     }
 
     /// A middle or right press.  Middle in the open list starts a drag-scroll;

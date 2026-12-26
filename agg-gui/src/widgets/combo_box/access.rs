@@ -11,14 +11,15 @@
 //! describes them all on every update, from their texts alone; no label is laid
 //! out and no font asked for.
 //!
-//! An option is known by its text, and by which it is of the options with that
+//! An option is known by its text, and by which it is of how many with that
 //! text, so a list replaced behind the reader's back is not taken for the old
 //! one. The highlight is the row Enter picks (`key_highlight`). The painted one
 //! (`hovered_item`) is that row or none, as after opening with the mouse.
 
 use super::*;
 use crate::access::{
-    AccessAction, AccessActionKind, AccessNode, AccessPopup, AccessRole, AccessVirtualChild,
+    AccessAction, AccessActionKind, AccessNode, AccessPopup, AccessPosition, AccessRole,
+    AccessVirtualChild,
 };
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -72,6 +73,7 @@ impl ComboBox {
         let mut node = AccessNode::new(AccessRole::ListBoxOption)
             .with_name(self.options[i].as_str())
             .with_selected(self.selected_index() == Some(i))
+            .with_position(AccessPosition::new(i, self.options.len()))
             .with_disabled(!self.item_enabled(i))
             .with_action(AccessActionKind::Click)
             .with_action(AccessActionKind::Focus)
@@ -85,13 +87,16 @@ impl ComboBox {
 
     /// Each option's key.
     fn option_keys(&self) -> Vec<u64> {
-        let mut seen: HashMap<&str, u32> = HashMap::with_capacity(self.options.len());
+        let mut counts: HashMap<&str, (u32, u32)> = HashMap::with_capacity(self.options.len());
+        for text in &self.options {
+            counts.entry(text).or_default().1 += 1;
+        }
         self.options
             .iter()
             .map(|text| {
-                let nth = seen.entry(text).or_default();
+                let (nth, of) = counts.entry(text).or_default();
                 let mut hasher = DefaultHasher::new();
-                (text, *nth).hash(&mut hasher);
+                (text, *nth, *of).hash(&mut hasher);
                 *nth += 1;
                 hasher.finish()
             })
@@ -118,21 +123,11 @@ impl ComboBox {
             return false;
         };
         match action {
-            AccessAction::Click if self.is_replaced(i) => return false,
-            AccessAction::Click => self.pick(i),
+            AccessAction::Click => return self.pick(i, true),
             AccessAction::Focus => self.highlight(i),
             AccessAction::ScrollIntoView => self.ensure_index_visible(i),
             _ => return false,
         }
         true
-    }
-
-    /// The app has put another list in the options cell, which an open combo
-    /// takes only once it closes, and row `i` of it is another option. The app
-    /// would take the row's number for that one.
-    fn is_replaced(&self, i: usize) -> bool {
-        self.options_cell
-            .as_ref()
-            .is_some_and(|cell| cell.borrow().get(i) != self.options.get(i))
     }
 }

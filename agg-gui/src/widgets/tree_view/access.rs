@@ -8,23 +8,28 @@
 //! which brings the next ones. The `TreeRow` widgets are folded into the tree.
 //!
 //! A row is known by the labels from its root down, and at each level by which
-//! it is of the siblings with that label. So it stays the same row when nodes
-//! are added or removed elsewhere, and when the app builds the tree anew. The
-//! siblings of the rows told, and of their ancestors, are read for that on
-//! each update: every node once, at worst.
+//! it is of how many siblings with that label. So it stays the same row when
+//! others are added or removed, and when the app builds the tree anew. Nobody
+//! can say which of two rows "Cube" is left when one goes, though, or which
+//! came: whenever their number changes all of them, and what is below them,
+//! are new rows, and a request for an old one is refused. The siblings of the
+//! rows told, and of their ancestors, are read for that on each update: every
+//! node once, at worst.
 //!
 //! `nodes` is public, and an app may change it after a layout. The rows and
 //! their nesting are those of the last layout, what they say is read live, and
 //! an index that is out of range by now is a row that is gone. An action finds
 //! its row again among the rows as they are then, or is refused.
 //!
-//! A click on the selected row changes no selection, so it is taken as the
-//! second press of a double click: [`TreeViewEvent::Activated`]. A reader's
-//! user moves to a row, which selects it, and presses; without this, no press
-//! would ever open anything. Asking for a row that is selected to be selected
-//! is no click: the platforms drop it.
+//! A click is one press of the mouse: it selects the row, and opens or closes it
+//! where `toggle_on_row_click` says so. On the selected row it does no more: the
+//! platforms ask for a row to be deselected with a click too, which must not
+//! open a file. Enter activates the row, for a reader's user as for everyone:
+//! moving to a row puts the cursor there. Expanding by request is for Windows
+//! alone, since AccessKit offers it on no other platform; on macOS and Linux,
+//! where a click only selects, the user opens a row with the Right arrow.
 
-use super::{FlatRow, ScrollAlign, TreeView, TreeViewEvent, SCROLLBAR_W};
+use super::{FlatRow, ScrollAlign, TreeView, SCROLLBAR_W};
 use crate::access::{
     AccessAction, AccessActionKind, AccessNode, AccessPosition, AccessRole, AccessVirtualChild,
 };
@@ -36,6 +41,9 @@ use std::hash::{Hash, Hasher};
 /// A label's count, by label. The labels of all siblings are looked up, so
 /// with a fast hash.
 type LabelCounts<'a> = HashMap<&'a str, u32, foldhash::fast::FixedState>;
+
+/// Which a node is of its siblings with the same label, and how many they are.
+type Namesakes = HashMap<usize, (u32, u32)>;
 
 /// A row a screen reader is told of.
 struct ToldRow {
@@ -135,57 +143,51 @@ impl TreeView {
     fn row_keys(&self, nodes: &[usize]) -> Vec<u64> {
         // The nodes and all above them, by parent: siblings are counted
         // together, in one pass.
-        let mut nth: HashMap<usize, u32> = HashMap::new();
+        let mut namesakes = Namesakes::new();
         let mut families: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
         for &node in nodes {
             let mut next = Some(node);
-            while let Some(node) = next.filter(|node| !nth.contains_key(node)) {
-                nth.insert(node, 0);
+            while let Some(node) = next.filter(|node| !namesakes.contains_key(node)) {
+                namesakes.insert(node, (0, 0));
                 next = self.flat.siblings(node).0;
                 families.entry(next).or_default().push(node);
             }
         }
         for family in families.values() {
-            self.count_namesakes(family, &mut nth);
+            self.count_namesakes(family, &mut namesakes);
         }
         let mut keys = HashMap::new();
         nodes
             .iter()
-            .map(|&node| self.row_key(node, &nth, &mut keys))
+            .map(|&node| self.row_key(node, &namesakes, &mut keys))
             .collect()
     }
 
-    /// Set in `nth` which each of `family`, all siblings, is among its
-    /// siblings with the same label.
-    fn count_namesakes(&self, family: &[usize], nth: &mut HashMap<usize, u32>) {
+    /// Fill in `namesakes` for `family`, all siblings.
+    fn count_namesakes(&self, family: &[usize], namesakes: &mut Namesakes) {
         let label = |node: usize| self.nodes.get(node).map(|n| n.label.as_str());
         let mut counts = LabelCounts::default();
         counts.extend(family.iter().filter_map(|&node| Some((label(node)?, 0))));
         let siblings = family.first().map(|&node| self.flat.siblings(node).1);
-        let mut left = family.len();
         for &node in siblings.unwrap_or_default() {
-            let Some(count) = label(node).and_then(|label| counts.get_mut(label)) else {
-                continue;
-            };
-            if let Some(nth) = nth.get_mut(&node) {
-                *nth = *count;
-                left -= 1;
-                if left == 0 {
-                    return;
+            if let Some(count) = label(node).and_then(|label| counts.get_mut(label)) {
+                if let Some((nth, _)) = namesakes.get_mut(&node) {
+                    *nth = *count;
                 }
+                *count += 1;
             }
-            *count += 1;
+        }
+        for node in family {
+            let count = label(*node).and_then(|label| counts.get(label));
+            if let (Some((_, of)), Some(count)) = (namesakes.get_mut(node), count) {
+                *of = *count;
+            }
         }
     }
 
-    /// The key of `node`: its own label and count on top of its parent's key.
+    /// The key of `node`: its own label and namesakes on top of its parent's key.
     /// `keys` holds those worked out so far.
-    fn row_key(
-        &self,
-        node: usize,
-        nth: &HashMap<usize, u32>,
-        keys: &mut HashMap<usize, u64>,
-    ) -> u64 {
+    fn row_key(&self, node: usize, namesakes: &Namesakes, keys: &mut HashMap<usize, u64>) -> u64 {
         // Up to the nearest node with a key, then down again.
         let mut path = Vec::new();
         let mut above = None;
@@ -203,7 +205,7 @@ impl TreeView {
             let mut hasher = DefaultHasher::new();
             key.hash(&mut hasher);
             self.nodes.get(node).map(|n| &n.label).hash(&mut hasher);
-            nth.get(&node).hash(&mut hasher);
+            namesakes.get(&node).hash(&mut hasher);
             key = hasher.finish();
             keys.insert(node, key);
         }
@@ -226,8 +228,6 @@ impl TreeView {
                 }
                 if self.set_single_selection(node) {
                     self.emit_selection_changed();
-                } else {
-                    self.emit(TreeViewEvent::Activated(node));
                 }
             }
             AccessAction::Focus => {

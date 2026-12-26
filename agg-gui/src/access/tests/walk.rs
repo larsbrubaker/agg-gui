@@ -334,3 +334,15 @@ fn a_node_can_be_smaller_than_its_widget() {
     assert_eq!(panel.bounds, Rect::new(50.0, 90.0, 60.0, 80.0));
     assert_eq!(panel.node.bounds, None, "said once, resolved");
 }
+
+#[test]
+fn values_drop_icons() {
+    let values = ["\u{F00D} Bold ", "\u{F00D}", ""].map(|value| {
+        let node = AccessNode::new(AccessRole::ComboBox)
+            .with_name("combo")
+            .with_value(value);
+        let update = full(&app_of(vec![probe(Some(node))]));
+        named(&update, "combo").node.value.clone()
+    });
+    assert_eq!(values, [Some("Bold".to_string()), None, None]);
+}

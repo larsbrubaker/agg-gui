@@ -140,14 +140,7 @@ impl ComboBox {
             return;
         }
         if idx < self.options.len() {
-            let changed = !self.has_selection || self.selected != idx;
-            if changed {
-                self.set_selected(idx);
-            }
-            self.close_list();
-            if changed {
-                self.fire();
-            }
+            self.pick(idx, false);
         } else {
             self.close_list();
         }

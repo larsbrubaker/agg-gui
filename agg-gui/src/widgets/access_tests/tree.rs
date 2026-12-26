@@ -193,6 +193,7 @@ fn a_row_is_the_same_when_the_app_builds_the_tree_anew() {
 
 #[test]
 fn an_action_before_the_next_layout_is_for_the_row_named_or_refused() {
+    let mut acted = Vec::new();
     for name in ["Docs", "a.txt", "b.txt", "Src"] {
         let mut screen = screen_of(files());
         let id = screen.named(name).id;
@@ -203,11 +204,15 @@ fn an_action_before_the_next_layout_is_for_the_row_named_or_refused() {
         let selected = tree.selected_nodes();
         let selected: Vec<_> = selected.iter().map(|&i| &tree.nodes[i].label).collect();
         match done {
-            true => assert_eq!(selected, [name]),
+            true => {
+                assert_eq!(selected, [name]);
+                acted.push(name);
+            }
             false => assert!(selected.is_empty(), "{name}"),
         }
-        assert!(name != "a.txt" || !done, "it is gone");
     }
+    assert!(acted.contains(&"b.txt"), "{acted:?}");
+    assert!(!acted.contains(&"a.txt"), "it is gone");
 }
 
 #[test]
@@ -228,8 +233,55 @@ fn rows_with_one_label_are_told_apart() {
     assert_eq!(tree_view(&mut screen).selected_nodes(), [5]);
 }
 
+/// An open folder "Box" for each of `cubes` children "Cube", each holding a
+/// "Part", and a "Ball" at the end.
+fn cubes(cubes: usize) -> Vec<TreeNode> {
+    let mut tree = TreeView::new(font());
+    let parent = tree.add_root("Box", NodeIcon::Folder);
+    tree.expand(parent);
+    for _ in 0..cubes {
+        let cube = tree.add_child(parent, "Cube", NodeIcon::Folder);
+        tree.expand(cube);
+        tree.add_child(cube, "Part", NodeIcon::File);
+    }
+    tree.add_child(parent, "Ball", NodeIcon::File);
+    tree.nodes
+}
+
 #[test]
-fn a_click_selects_and_one_on_the_selected_row_activates() {
+fn a_namesake_coming_or_going_makes_the_others_new_rows() {
+    // Nobody can say which "Cube" is left, or which came.
+    for (before, after, laid_out) in [
+        (2, 1, false),
+        (2, 1, true),
+        (1, 2, false),
+        (1, 2, true),
+        (3, 2, true),
+    ] {
+        let case = format!("{before} {after} {laid_out}");
+        let mut tree = TreeView::new(font()).with_row_height(ROW);
+        tree.nodes = cubes(before);
+        let mut screen = screen_of(tree);
+        let (same, namesakes): (Vec<_>, Vec<_>) = rows(&screen)
+            .into_iter()
+            .partition(|n| matches!(n.node.name.as_deref(), Some("Box" | "Ball")));
+        assert_eq!(namesakes.len(), 2 * before);
+        tree_view(&mut screen).nodes = cubes(after);
+        if laid_out {
+            screen.frame();
+        }
+        for row in namesakes {
+            assert!(!screen.act(row.id, AccessAction::Click), "{case}");
+        }
+        assert!(events(&mut screen).is_empty(), "{case}");
+        for row in same.iter().filter(|_| laid_out) {
+            assert!(screen.act(row.id, AccessAction::Click), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_click_is_one_press_of_the_mouse() {
     let mut tree = files();
     tree.drag_enabled = true;
     let mut screen = screen_of(tree);
@@ -239,7 +291,14 @@ fn a_click_selects_and_one_on_the_selected_row_activates() {
     assert_eq!(events(&mut screen), [selection(0)]);
     assert_eq!(screen.named("Docs").node.expanded, Some(true));
     assert!(screen.click("Docs"));
-    assert_eq!(events(&mut screen), [TreeViewEvent::Activated(0)]);
+    assert_eq!(events(&mut screen), [], "it is selected already");
+    let docs = screen.named("Docs").id;
+    assert!(screen.act(docs, AccessAction::Focus));
+    key(&mut screen, Key::Enter);
+    let opened = [TreeViewEvent::Collapsed(0), TreeViewEvent::Activated(0)];
+    assert_eq!(events(&mut screen), opened, "Enter is what activates");
+    key(&mut screen, Key::Enter);
+    events(&mut screen);
     // One of several selected is selected alone.
     tree_view(&mut screen).nodes[1].is_selected = true;
     assert!(screen.click("Docs"));
@@ -266,6 +325,8 @@ fn a_click_opens_a_folder_where_a_press_does() {
     let opened = [TreeViewEvent::Expanded(3), selection(3)];
     assert_eq!(events(&mut screen), opened);
     assert!(screen.find("main.rs").is_some());
+    assert!(screen.click("Src"));
+    assert_eq!(events(&mut screen), [TreeViewEvent::Collapsed(3)]);
 }
 
 #[test]
@@ -365,8 +426,8 @@ fn a_mouse_press_finds_the_row_where_it_is_told() {
     assert_eq!(events(&mut screen), [selection(31)]);
 }
 
-/// How long describing 100,000 rows takes, all below one root and scrolled to
-/// the end, the worst case for telling namesakes apart; run with
+/// How long describing 100,000 rows takes, all below one root, the worst case
+/// for telling namesakes apart; run with
 /// `cargo test -p agg-gui --release access_tests -- --ignored --nocapture`.
 #[test]
 #[ignore = "timing"]

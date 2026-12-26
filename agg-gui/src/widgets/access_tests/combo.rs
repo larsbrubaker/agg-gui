@@ -128,15 +128,17 @@ fn an_open_list_holds_the_options_with_the_focus_on_the_highlight() {
     let selected = |s: &Screen, name: &str| s.named(name).node.selected;
     assert_eq!(selected(&screen, "Medium"), Some(true));
     assert_eq!(selected(&screen, "Large"), Some(false));
+    let place = screen.named("Large").node.position;
+    assert_eq!(place, Some(AccessPosition::new(2, 3)));
+    assert_eq!(screen.role(AccessRole::ListBox).item_count, Some(3));
     assert_eq!(screen.named("Medium").node.toggled, None);
-    // The app's focus is nowhere, and the open list has the keys.
     assert_eq!(focused(&screen), "Medium");
     key(&mut screen, Key::ArrowDown);
     assert_eq!(focused(&screen), "Large");
     assert_eq!(selected(&screen, "Medium"), Some(true), "only highlighted");
     key(&mut screen, Key::Escape);
     assert_eq!(screen.outline(), ["ComboBox Size"]);
-    assert_eq!(focused(&screen), "Test");
+    assert_eq!(focused(&screen), "Size", "opening it gave it the focus");
     assert!(screen.act(id, AccessAction::Click));
     assert!(screen.act(id, AccessAction::Click), "a click closes it too");
     assert_eq!(screen.outline(), ["ComboBox Size"]);
@@ -203,14 +205,13 @@ fn a_disabled_option_is_told_and_not_chosen() {
 }
 
 #[test]
-fn focusing_an_option_highlights_it_and_leaves_the_apps_focus() {
+fn focusing_an_option_highlights_it() {
     let (mut screen, picked) = screen_of(rows(100));
     open(&mut screen);
     let far = screen.named("Row 90").id;
     assert!(screen.act(far, AccessAction::Focus));
     painted(&mut screen);
     assert_eq!(focused(&screen), "Row 90");
-    assert!(!screen.app.has_focus());
     let list = screen.role(AccessRole::ListBox).bounds;
     assert!(list.contains(screen.named("Row 90").bounds.center()));
     key(&mut screen, Key::Enter);
@@ -267,6 +268,7 @@ fn an_open_combo_in_a_dialog_leaves_the_dialog() {
     assert!(!screen.act(done, AccessAction::Click), "the list is open");
     assert!(screen.click("Small"));
     assert_eq!(*picked.borrow(), [0]);
+    assert_eq!(focused(&screen), "Size");
     assert_eq!(
         screen.outline(),
         ["Dialog Order", "Button Done", "ComboBox Size"]
@@ -302,36 +304,38 @@ fn a_disabled_combo_opens_for_no_one() {
 #[test]
 fn an_option_of_a_replaced_list_is_refused() {
     let list = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let options = Rc::new(RefCell::new(list(&["A", "B", "C"])));
-    let (mut screen, picked) = screen_of(sizes().with_options_cell(Rc::clone(&options)));
-    open(&mut screen);
-    let (a, b) = (screen.named("A").id, screen.named("B").id);
-    // The open list still shows the old options, whose numbers now mean others.
-    *options.borrow_mut() = list(&["X", "A", "C"]);
-    for id in [a, b] {
-        assert!(!screen
-            .tree
-            .perform(&mut screen.app, id, &AccessAction::Click));
-    }
-    // Closed and opened again between the update and the action.
-    let combo = combo_box(&mut screen);
-    combo.on_event(&Event::WindowDeactivated);
-    screen.app.layout(VIEW);
-    let combo = combo_box(&mut screen);
-    assert_eq!(combo.options(), ["X", "A", "C"]);
-    for pressed in [Key::Enter, Key::ArrowDown] {
-        combo.on_event(&Event::KeyDown {
-            key: pressed,
+    let click = AccessAction::Click;
+    for name in ["A", "B", "C"] {
+        // The open list still shows the old options, whose numbers now mean
+        // others. As a press does, the click closes it.
+        let options = Rc::new(RefCell::new(list(&["A", "B", "C"])));
+        let (mut screen, picked) = screen_of(sizes().with_options_cell(Rc::clone(&options)));
+        open(&mut screen);
+        *options.borrow_mut() = list(&["X", "A", "C"]);
+        assert!(!screen.click(name));
+        assert_eq!(screen.outline(), ["ComboBox Size"]);
+
+        // Closed, and opened again with the new list, before the next update.
+        *options.borrow_mut() = list(&["A", "B", "C"]);
+        screen.frame();
+        open(&mut screen);
+        let id = screen.named(name).id;
+        *options.borrow_mut() = list(&["X", "A", "C"]);
+        combo_box(&mut screen).on_event(&Event::WindowDeactivated);
+        screen.app.layout(VIEW);
+        combo_box(&mut screen).on_event(&Event::KeyDown {
+            key: Key::Enter,
             modifiers: Modifiers::default(),
         });
+        let picks: &[usize] = match name {
+            "A" => &[1],
+            "B" => &[],
+            _ => &[2],
+        };
+        let done = screen.tree.perform(&mut screen.app, id, &click);
+        assert_eq!(done, !picks.is_empty(), "{name}");
+        assert_eq!(*picked.borrow(), picks, "its number in the new list");
     }
-    assert!(combo.is_open());
-    let click = AccessAction::Click;
-    assert!(!screen.tree.perform(&mut screen.app, b, &click), "gone");
-    assert!(picked.borrow().is_empty());
-    // "A" is still there, at another number.
-    assert!(screen.tree.perform(&mut screen.app, a, &click));
-    assert_eq!(*picked.borrow(), [1]);
 }
 
 #[test]
@@ -343,6 +347,24 @@ fn two_options_with_one_text_are_told_apart() {
     assert_ne!(options[0], options[2]);
     assert!(screen.act(options[2], AccessAction::Click));
     assert_eq!(*picked.borrow(), [2]);
+}
+
+#[test]
+fn an_option_whose_namesake_went_is_another() {
+    let options = Rc::new(RefCell::new(vec!["Same".to_string(), "Same".into()]));
+    let (mut screen, picked) = screen_of(sizes().with_options_cell(Rc::clone(&options)));
+    open(&mut screen);
+    let first = screen.role(AccessRole::ListBox).children[0];
+    // Closed, replaced and opened again before the next update.
+    combo_box(&mut screen).on_event(&Event::WindowDeactivated);
+    options.borrow_mut().remove(0);
+    screen.app.layout(VIEW);
+    combo_box(&mut screen).on_event(&Event::KeyDown {
+        key: Key::Enter,
+        modifiers: Modifiers::default(),
+    });
+    assert!(!screen.act(first, AccessAction::Click));
+    assert!(picked.borrow().is_empty());
 }
 
 #[test]
