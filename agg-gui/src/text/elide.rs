@@ -179,7 +179,7 @@ fn is_regional_indicator(c: char) -> bool {
 }
 
 /// Chars that never start a cluster of their own (see [`cluster_bounds`]).
-fn extends_cluster(c: char) -> bool {
+pub(super) fn extends_cluster(c: char) -> bool {
     matches!(c as u32,
         0x0300..=0x036F   // combining diacritical marks
         | 0x0483..=0x0489 // Cyrillic combining marks

@@ -57,6 +57,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   - For widgets of your own there are the roles, states and actions these use (`AccessRole::Menu`,
     `ListBox`, `Tree`, ...; `expanded`, `selected`, `position`; `AccessAction::Expand`, ...).
 
+- `Label::with_break_long_words(true)` shows a word too wide for a wrapped label whole, such as a
+  long path, command or address: it is broken between characters over as many lines as it needs,
+  where it was cut off at the label's edge. Lines still break at spaces first. It also keeps the
+  spaces inside a line as they were written. Off by default.
+
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed

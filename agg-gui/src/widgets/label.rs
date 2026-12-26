@@ -5,9 +5,9 @@
 //! transparent overlay children inside interactive parents like `Button` — the
 //! parent retains full hit-test and focus ownership.
 //!
-//! Wrapped text breaks at word boundaries to the available width; its lines
-//! advance by the label's line spacing (`label/line_spacing.rs`), and the
-//! ellipsis modes for clipped single lines live in `label/ellipsis.rs`.
+//! Wrapped text breaks at word boundaries to the available width, and through
+//! words wider than that when asked to (`label/wrap.rs`); its lines advance by
+//! the label's line spacing (`label/line_spacing.rs`), and the ellipsis modes for clipped single lines live in `label/ellipsis.rs`.
 //! The face and size each layout and paint use — the system font, its bold
 //! companion for a bold label, and the text-size scale — are resolved in
 //! `label/font_choice.rs`.
@@ -42,47 +42,9 @@ mod font_choice;
 mod line_box;
 mod line_spacing;
 mod raster_state;
-
-/// Break `text` into lines that each fit within `max_width` pixels at the given
-/// font size.  Explicit `\n` characters always produce a new line.  Returns at
-/// least one entry (possibly an empty string for blank text).
-pub(crate) fn wrap_text(
-    font: &Arc<Font>,
-    text: &str,
-    font_size: f64,
-    max_width: f64,
-) -> Vec<String> {
-    use crate::text::measure_text_metrics;
-    let mut result = Vec::new();
-    for paragraph in text.split('\n') {
-        if paragraph.trim().is_empty() {
-            // Preserve explicit blank lines.
-            result.push(String::new());
-            continue;
-        }
-        let mut current: String = String::new();
-        for word in paragraph.split_whitespace() {
-            if current.is_empty() {
-                current.push_str(word);
-            } else {
-                let candidate = format!("{current} {word}");
-                let w = measure_text_metrics(font, &candidate, font_size).width;
-                if w <= max_width {
-                    current = candidate;
-                } else {
-                    result.push(std::mem::replace(&mut current, word.to_string()));
-                }
-            }
-        }
-        if !current.is_empty() {
-            result.push(current);
-        }
-    }
-    if result.is_empty() {
-        result.push(String::new());
-    }
-    result
-}
+mod wrap;
+#[cfg(test)]
+pub(crate) use wrap::wrap_text;
 
 /// Horizontal alignment for `Label` text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,6 +103,9 @@ pub struct Label {
     /// `available.width`.  The label height expands to fit all lines.
     /// Disabled by default; enable with `.with_wrap(true)`.
     wrap: bool,
+    /// Whether a wrapped label breaks words wider than itself
+    /// ([`with_break_long_words`](Self::with_break_long_words)).
+    break_long_words: bool,
     /// How a single line wider than the label's bounds is shortened instead
     /// of being cut mid-glyph by the clip: `Some(End)` is agg-sharp's
     /// `TextWidget.EllipsisIfClipped` ("..." at the end), `Some(Middle)` /
@@ -190,6 +155,9 @@ pub struct Label {
     layout_font_id: u64,
     /// Width used for the last word-wrap computation.
     wrap_at_width: f64,
+    /// Letter spacing the last word-wrap measured with (read only by
+    /// `break_long_words`; see `label/wrap.rs`).
+    wrap_interval: f64,
     /// Lines produced by the last word-wrap computation.
     wrapped_lines: Vec<String>,
     /// The size and wrapped lines the latest paint drew with, and those the
@@ -217,6 +185,7 @@ impl Label {
             buffered: true,
             cache: crate::widget::BackbufferCache::new(),
             wrap: false,
+            break_long_words: false,
             ellipsis: None,
             ignore_system_font: false,
             bold: false,
@@ -229,6 +198,7 @@ impl Label {
             layout_width: 0.0,
             layout_font_id: 0,
             wrap_at_width: -1.0,
+            wrap_interval: 0.0,
             wrapped_lines: Vec::new(),
             raster_record: raster_state::RasterRecord::default(),
         }
@@ -289,7 +259,9 @@ impl Label {
     }
     /// Enable or disable word-wrapping.  When `true`, long lines are broken at
     /// word boundaries to fit the available width; the label height expands to
-    /// accommodate all lines.  Newlines in the text are always honoured.
+    /// accommodate all lines.  Newlines in the text are always honoured.  A word
+    /// wider than the label is cut off at its edge unless
+    /// [`with_break_long_words`](Self::with_break_long_words) is on.
     pub fn with_wrap(mut self, wrap: bool) -> Self {
         self.wrap = wrap;
         self
@@ -560,10 +532,11 @@ impl Widget for Label {
 
         if self.wrap && available.width > 0.0 {
             let text_changed = self.layout_text != self.text || size_changed;
-            let width_changed = (self.wrap_at_width - available.width).abs() > 1.0;
+            let width_changed = self.wrap_is_stale(available.width);
             if text_changed || width_changed || font_changed {
-                self.wrapped_lines = wrap_text(&font, &self.text, size, available.width);
+                self.wrapped_lines = self.wrap_lines(&font, size, available.width);
                 self.wrap_at_width = available.width;
+                self.wrap_interval = crate::font_settings::current_interval();
                 self.layout_text = self.text.clone();
                 self.layout_font_size = size;
                 self.layout_font_id = font.id();
@@ -738,8 +711,8 @@ impl Widget for Label {
         let size = self.active_font_size();
         let line_h = self.line_height(&font, size);
         if self.wrap && available_w > 0.0 {
-            let lines = wrap_text(&font, &self.text, size, available_w);
-            self.wrapped_height(lines.len().max(1), line_h)
+            let lines = self.count_lines(&font, size, available_w);
+            self.wrapped_height(lines.max(1), line_h)
         } else {
             line_h
         }
