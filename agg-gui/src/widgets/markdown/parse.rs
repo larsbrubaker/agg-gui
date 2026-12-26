@@ -17,10 +17,11 @@ use pulldown_cmark::{Event as MdEvent, Options, Parser, Tag, TagEnd};
 
 use super::alignment::{self, AlignStack, HtmlBlocks, HtmlFeed, MarkdownAlign};
 use super::cell_images::{CellImage, CellImages};
-use super::emphasis::{pair_style_tags, CellSpan, CellStyles, HtmlStyle, StyleStack};
+use super::emphasis::{emphasis_change, pair_style_tags, CellSpan, CellStyles, StyleStack};
 use super::extensions;
 use super::flow_rows::is_list_marker;
-use super::html_text;
+use super::html_text::{self, shown_lines};
+use super::line_breaks::{break_cell, is_line_break, limit_breaks, trimmed_cell, BreakRun};
 use super::links::{Link, LinkNumbers};
 use super::{InlineItem, LineStyle, MarkdownRunStyle, MarkdownView, ParagraphItem};
 
@@ -67,6 +68,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
     let mut table_images: Option<CellImages> = None;
     let mut row_images: Option<Vec<Vec<CellImage>>> = None;
     let mut cell_images: Vec<CellImage> = Vec::new();
+    let mut cell_breaks = BreakRun::default();
 
     let mut cur_items = Vec::new();
     let mut cur_text = String::new();
@@ -206,6 +208,12 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
             let shown_tag = html_as_text
                 && matches!(ev, MdEvent::InlineHtml(_))
                 && !paired_tags.contains_key(&idx);
+            if shown_tag && matches!(&ev, MdEvent::InlineHtml(tag) if is_line_break(tag)) {
+                if cell_breaks.draws_break() {
+                    break_cell(cell, &mut cell_spans, &mut cell_images);
+                }
+                continue;
+            }
             // Each piece of the event with its style and link: an extension span (`==x==`) is
             // bold, a bare url links (C#'s `TextLinkX` inside an `AggTableCell`).
             let link = link_stack.last().cloned();
@@ -236,7 +244,12 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                 }
                 _ => Vec::new(),
             };
-            for (text, style, link) in segments {
+            for (mut text, style, link) in segments {
+                if html_as_text {
+                    // A newline in a cell's text is a line break.
+                    text = text.replace('\n', " ");
+                    cell_breaks.text(&text);
+                }
                 let before = cell.len();
                 append_text(cell, &text);
                 if cell.len() > before && (style != MarkdownRunStyle::default() || link.is_some()) {
@@ -278,10 +291,23 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                     // The block's lines follow the text before it, but its
                     // first shares the row of a list item's marker.
                     let marker = cur_items.is_empty() && is_list_marker(&cur_text);
-                    let lines = html.trim().lines().map(str::trim);
-                    let text_before = (!marker).then_some("");
-                    for (n, line) in text_before.into_iter().chain(lines).enumerate() {
-                        append_text(&mut cur_text, line);
+                    let text_before = (!marker).then_some(vec![""]);
+                    let lines = text_before.into_iter().chain(shown_lines(&html));
+                    for (n, line) in lines.enumerate() {
+                        for (p, piece) in line.iter().enumerate() {
+                            if p > 0 {
+                                flush_text(
+                                    &mut cur_items,
+                                    &mut cur_text,
+                                    link.clone(),
+                                    styles.style(),
+                                    &mut prev_trail,
+                                );
+                                cur_items.push(InlineItem::Break);
+                                prev_trail = true;
+                            }
+                            append_text(&mut cur_text, piece);
+                        }
                         flush_flow(
                             &mut out,
                             &mut cur_items,
@@ -293,7 +319,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                             quote,
                             link.clone(),
                         );
-                        if n > 0 && line.is_empty() {
+                        if n > 0 && line == [""] {
                             add_spacer(&mut out);
                         }
                     }
@@ -334,6 +360,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                     cur_text.clear();
                     if let Some(cell) = table_cell.as_ref() {
                         // A cell keeps its images where they sit in its text.
+                        cell_breaks.drawn();
                         cell_images.push(CellImage {
                             at: cell.len(),
                             url,
@@ -454,11 +481,13 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                 table_cell = Some(String::new());
                 cell_spans.clear();
                 cell_images.clear();
+                cell_breaks = BreakRun::default();
             }
             MdEvent::End(TagEnd::TableCell) => {
                 if let (Some(row), Some(cell)) = (table_row.as_mut(), table_cell.take()) {
-                    let cut = cell.len() - cell.trim_start().len();
-                    let trimmed = cell.trim().to_string();
+                    let kept = trimmed_cell(&cell, &cell_images, html_as_text);
+                    let cut = kept.start;
+                    let trimmed = cell[kept].to_string();
                     let spans = std::mem::take(&mut cell_spans)
                         .into_iter()
                         .filter_map(|span| {
@@ -694,6 +723,19 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
                 &mut prev_trail,
             ),
             MdEvent::SoftBreak | MdEvent::HardBreak => cur_text.push(' '),
+            MdEvent::InlineHtml(tag)
+                if html_as_text && in_image.is_none() && is_line_break(&tag) =>
+            {
+                flush_text(
+                    &mut cur_items,
+                    &mut cur_text,
+                    link,
+                    styles.style(),
+                    &mut prev_trail,
+                );
+                cur_items.push(InlineItem::Break);
+                prev_trail = true;
+            }
             // A tag that styles nothing (`emphasis_change` took those that do).
             MdEvent::InlineHtml(t) if html_as_text => append_text(&mut cur_text, &t),
             _ => {}
@@ -712,6 +754,7 @@ fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
         link_stack.last().cloned(),
     );
     alignment::stamp(&mut out[stamped..], aligns.current());
+    limit_breaks(&mut out);
     out
 }
 
@@ -735,25 +778,6 @@ fn column_align(align: pulldown_cmark::Alignment) -> MarkdownAlign {
         pulldown_cmark::Alignment::Center => MarkdownAlign::Center,
         pulldown_cmark::Alignment::Right => MarkdownAlign::Right,
         pulldown_cmark::Alignment::Left | pulldown_cmark::Alignment::None => MarkdownAlign::Left,
-    }
-}
-
-/// The style an event opens or closes: an emphasis span, or an inline HTML
-/// style tag that pairs within its container.
-fn emphasis_change(
-    ev: &MdEvent<'_>,
-    idx: usize,
-    paired: &std::collections::HashMap<usize, (HtmlStyle, bool)>,
-) -> Option<(HtmlStyle, bool)> {
-    match ev {
-        MdEvent::Start(Tag::Emphasis) => Some((HtmlStyle::Italic, true)),
-        MdEvent::End(TagEnd::Emphasis) => Some((HtmlStyle::Italic, false)),
-        MdEvent::Start(Tag::Strong) => Some((HtmlStyle::Bold, true)),
-        MdEvent::End(TagEnd::Strong) => Some((HtmlStyle::Bold, false)),
-        MdEvent::Start(Tag::Strikethrough) => Some((HtmlStyle::Strike, true)),
-        MdEvent::End(TagEnd::Strikethrough) => Some((HtmlStyle::Strike, false)),
-        MdEvent::InlineHtml(_) => paired.get(&idx).copied(),
-        _ => None,
     }
 }
 

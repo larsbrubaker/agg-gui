@@ -11,8 +11,8 @@
 use crate::geometry::Point;
 
 use super::cell_images::images_of;
+use super::cell_lines::{CellLine, CellPlace};
 use super::links::Link;
-use super::table_style::cell_content_x;
 use super::{emphasis, point_in_rect, LayoutItem, MarkdownView};
 
 /// The urls a cell's text links to, one per link, in order. The pieces of one
@@ -68,17 +68,16 @@ impl MarkdownView {
                         let spans = emphasis::cell_spans(cell_styles, ri, ci);
                         let images = images_of(cell_images, ri, ci);
                         let align = aligns.get(ci).copied().unwrap_or_default();
-                        let content_w = self.cell_content_width(text, spans, images);
-                        let tx = cx + cell_content_x(*width, content_w, align);
-                        for span in spans {
-                            let Some(link) = span.link.as_ref() else {
-                                continue;
-                            };
-                            let x0 = tx + self.cell_text_x(text, spans, images, span.start);
-                            let w = self.cell_prefix_width(text, spans, span.end)
-                                - self.cell_prefix_width(text, spans, span.start);
-                            if point_in_rect(pos, x0, cy, w, row_h) {
-                                return Some(link);
+                        let at = CellPlace {
+                            x: cx,
+                            y: cy,
+                            width: *width,
+                            height: row_h,
+                            align,
+                        };
+                        for line in self.cell_lines((text, spans, images), at) {
+                            if let Some(start) = self.linked_text_at(&line, pos) {
+                                return emphasis::link_at(spans, line.start + start);
                             }
                         }
                     }
@@ -86,5 +85,17 @@ impl MarkdownView {
             }
         }
         None
+    }
+
+    /// Where the linked text of `line` that is under `pos` starts in it.
+    fn linked_text_at(&self, line: &CellLine<'_>, pos: Point) -> Option<usize> {
+        let (text, spans, images) = line.content();
+        let hit = spans.iter().find(|span| {
+            let x0 = line.x + self.cell_text_x(text, spans, images, span.start);
+            let w = self.cell_prefix_width(text, spans, span.end)
+                - self.cell_prefix_width(text, spans, span.start);
+            span.link.is_some() && point_in_rect(pos, x0, line.y, w, line.height)
+        });
+        hit.map(|span| span.start)
     }
 }

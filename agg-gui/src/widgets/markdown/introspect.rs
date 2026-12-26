@@ -33,7 +33,8 @@ pub enum MarkdownBlockKind {
 pub struct MarkdownTableCell {
     pub row: usize,
     pub column: usize,
-    /// The cell's text as laid out (without markdown syntax).
+    /// The cell's text as laid out (without markdown syntax), with a newline
+    /// where a `<br>` breaks it ([`MarkdownView::with_html_as_text`]).
     pub text: String,
     /// The cell's laid-out width: its column's width (C#'s `cell.Width`).
     pub width: f64,
@@ -99,12 +100,15 @@ impl MarkdownView {
     /// document order (table cells and code blocks are not among them).
     pub fn text_blocks(&self) -> Vec<MarkdownTextBlock> {
         let mut blocks: Vec<MarkdownTextBlock> = Vec::new();
+        // The paragraph being read starts with an empty row.
+        let mut starts_empty = false;
         for item in &self.items {
             let LayoutItem::Line {
                 runs,
                 style,
                 indent,
                 continues,
+                line_break,
                 align,
                 level,
                 quote,
@@ -134,10 +138,13 @@ impl MarkdownView {
                 }
             }
             if words.is_empty() {
+                starts_empty |= runs.is_empty() && *line_break && !continues;
                 continue;
             }
             match blocks.last_mut() {
-                Some(block) if *continues => block.words.extend(words),
+                Some(block) if *continues && !std::mem::take(&mut starts_empty) => {
+                    block.words.extend(words)
+                }
                 _ => blocks.push(MarkdownTextBlock {
                     level: *level,
                     align: *align,
@@ -153,7 +160,8 @@ impl MarkdownView {
 
     /// The laid-out document as plain text (MarkdigAgg's `PlainText`): the
     /// rendered words without markdown syntax, a space where a row wraps, a
-    /// newline between blocks, tabs between table cells. The offsets
+    /// newline between blocks and where a `<br>` breaks a line, tabs between
+    /// table cells. The offsets
     /// [`set_selection`](Self::set_selection) takes index into it. Reflects
     /// the last layout.
     pub fn plain_text(&self) -> &str {
@@ -288,7 +296,7 @@ impl MarkdownView {
                     let text = row.get(ci).map_or("", String::as_str);
                     let images = images_of(cell_images, ri, ci);
                     let spans = super::emphasis::cell_spans(cell_styles, ri, ci);
-                    let content_width = self.cell_content_width(text, spans, images);
+                    let content_width = self.cell_width((text, spans, images));
                     let align = aligns.get(ci).copied().unwrap_or_default();
                     cells.push(MarkdownTableCell {
                         row: ri,

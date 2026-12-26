@@ -50,6 +50,8 @@ pub(super) struct FlowRows<'a> {
     height: f64,
     /// The open row starts inside a word.
     mid_word: bool,
+    /// How many rows of the flow are in `out`.
+    finished: usize,
     /// The widest finished row, its indent included.
     pub(super) widest: f64,
 }
@@ -75,6 +77,7 @@ impl<'a> FlowRows<'a> {
             end: 0.0,
             height: line_h,
             mid_word: false,
+            finished: 0,
             widest: 0.0,
         }
     }
@@ -97,6 +100,7 @@ impl<'a> FlowRows<'a> {
             quote: self.quote,
             continues: false,
             mid_word: self.mid_word,
+            line_break: false,
             align: MarkdownAlign::Left,
             level: 0,
             y: 0.0,
@@ -106,12 +110,30 @@ impl<'a> FlowRows<'a> {
         self.end = 0.0;
         self.height = self.line_h;
         self.mid_word = mid_word;
+        self.finished += 1;
+    }
+
+    /// Finish the open row, an empty one too, at a line break in the text.
+    pub(super) fn break_line(&mut self) {
+        self.next_row(false);
+        self.end_last_row_at_break(true);
+    }
+
+    fn end_last_row_at_break(&mut self, at_break: bool) {
+        if let Some(LayoutItem::Line { line_break, .. }) = self.out.last_mut() {
+            *line_break = at_break;
+        }
     }
 
     /// Finish the last row.
     pub(super) fn finish(&mut self) {
         if !self.runs.is_empty() {
             self.next_row(false);
+        } else if self.finished > 0 {
+            // A break after the last word ends its row as the flow's end does.
+            let blank =
+                matches!(self.out.last(), Some(LayoutItem::Line { runs, .. }) if runs.is_empty());
+            self.end_last_row_at_break(blank);
         }
     }
 

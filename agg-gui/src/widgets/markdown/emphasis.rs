@@ -29,7 +29,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pulldown_cmark::Event as MdEvent;
+use pulldown_cmark::{Event as MdEvent, Tag, TagEnd};
 
 use crate::text::Font;
 
@@ -276,6 +276,25 @@ impl MarkdownView {
             }
         }
         out
+    }
+}
+
+/// The style an event opens or closes: an emphasis span, or an inline HTML
+/// style tag that pairs within its container.
+pub(super) fn emphasis_change(
+    ev: &MdEvent<'_>,
+    idx: usize,
+    paired: &HashMap<usize, (HtmlStyle, bool)>,
+) -> Option<(HtmlStyle, bool)> {
+    match ev {
+        MdEvent::Start(Tag::Emphasis) => Some((HtmlStyle::Italic, true)),
+        MdEvent::End(TagEnd::Emphasis) => Some((HtmlStyle::Italic, false)),
+        MdEvent::Start(Tag::Strong) => Some((HtmlStyle::Bold, true)),
+        MdEvent::End(TagEnd::Strong) => Some((HtmlStyle::Bold, false)),
+        MdEvent::Start(Tag::Strikethrough) => Some((HtmlStyle::Strike, true)),
+        MdEvent::End(TagEnd::Strikethrough) => Some((HtmlStyle::Strike, false)),
+        MdEvent::InlineHtml(_) => paired.get(&idx).copied(),
+        _ => None,
     }
 }
 

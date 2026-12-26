@@ -81,6 +81,7 @@ impl MarkdownView {
                     quote: false,
                     continues: false,
                     mid_word: false,
+                    line_break: false,
                     align: MarkdownAlign::Left,
                     level: 0,
                     y: 0.0,
@@ -95,6 +96,7 @@ impl MarkdownView {
                         quote: false,
                         continues: false,
                         mid_word: false,
+                        line_break: false,
                         align: MarkdownAlign::Left,
                         level: 0,
                         y: 0.0,
@@ -189,6 +191,7 @@ impl MarkdownView {
                     for inline in items {
                         match inline {
                             InlineItem::Text { .. } => self.push_flow_text(inline, &mut rows),
+                            InlineItem::Break => rows.break_line(),
                             InlineItem::Image { url, alt, link } => {
                                 let cache_idx = self.get_or_load_image(url);
                                 let size = self.inline_image_size(cache_idx, alt, avail);
@@ -299,9 +302,8 @@ impl MarkdownView {
         measure_text_metrics(&self.active_font(), "", self.font_size).line_height * 1.6
     }
 
-    /// Each column's width (its widest cell's text and images, plus the
-    /// cell inset) and each row's height (a row of text, or its tallest
-    /// image with padding above and below).
+    /// Each column's width (its widest cell's, plus the cell inset) and each
+    /// row's height (its tallest cell's, or a row of text).
     fn layout_table(
         &self,
         rows: &[Vec<String>],
@@ -318,11 +320,9 @@ impl MarkdownView {
             for (col, text) in row.iter().enumerate() {
                 let spans = emphasis::cell_spans(cell_styles, ri, col);
                 let images = cell_images::images_of(cell_images, ri, col);
-                let content_w = self.cell_content_width(text, spans, images);
-                widths[col] = widths[col].max(content_w + CELL_INSET * 2.0);
-                for image in images {
-                    row_h = row_h.max(image.height + cell_images::CELL_IMAGE_PAD_Y * 2.0);
-                }
+                let content = (text.as_str(), spans, images);
+                widths[col] = widths[col].max(self.cell_width(content) + CELL_INSET * 2.0);
+                row_h = row_h.max(self.cell_height(content));
             }
             // Whole device pixels, as C# `Math.Ceiling` sized rows and
             // columns, so the snapped grid keeps every cell its width.

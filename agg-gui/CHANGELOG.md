@@ -70,6 +70,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - A word broken by `MarkdownView::with_break_long_words`, and a paragraph cut by
   `Label::with_break_long_words`, is remembered, so a layout measures only the text that is new to
   it, and text added to a long view or label costs only what it adds.
+- `MarkdownView::with_html_as_text(true)` breaks the line at `<br>`, `<br/>` and `<br />`, in table
+  cells too, where it showed them as text. Copied text has the break. Of a run of them only three
+  count.
 
 ### Fixed
 

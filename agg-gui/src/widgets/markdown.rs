@@ -39,7 +39,8 @@
 //! - Emphasis: italic, bold, both, strikethrough, and paired `<b>`/`<i>`/`<s>`
 //!   style tags ([`MarkdownView::with_bold_font`], `emphasis.rs`)
 //! - Little other HTML: aligned blocks (`alignment.rs`). The rest shows
-//!   nothing, or its own text ([`MarkdownView::with_html_as_text`])
+//!   nothing, or with [`MarkdownView::with_html_as_text`] its own text, in
+//!   which `<br>` breaks the line (`line_breaks.rs`)
 //! - Fenced code blocks (background box) in a monospace face
 //!   ([`MarkdownView::with_code_font`]; the body face when none is given)
 //! - Horizontal rules (thin separator line)
@@ -91,6 +92,7 @@ mod block_scroll;
 mod break_long_words_tests;
 mod builders;
 mod cell_images;
+mod cell_lines;
 mod cell_links;
 #[cfg(test)]
 mod clipboard_selection_tests;
@@ -130,6 +132,9 @@ mod introspect;
 mod layout;
 #[cfg(test)]
 mod left_to_right_code_tests;
+#[cfg(test)]
+mod line_break_tests;
+mod line_breaks;
 #[cfg(test)]
 mod line_width_tests;
 #[cfg(test)]
@@ -234,6 +239,9 @@ enum LayoutItem {
         /// The row starts inside a word that had no room in the row before
         /// it (`flow_rows.rs`), so nothing separates the two.
         mid_word: bool,
+        /// The row ends at a line break in the text (`line_breaks.rs`), which
+        /// the plain text has as a newline.
+        line_break: bool,
         /// The row's paragraph or heading alignment (`alignment.rs`).
         align: MarkdownAlign,
         /// The heading level of the row's block, 0 for a paragraph.
@@ -323,6 +331,9 @@ enum InlineItem {
         alt: String,
         link: Option<Link>,
     },
+    /// A line break in the text (`line_breaks.rs`): it ends the row, and an
+    /// empty one stays.
+    Break,
 }
 
 enum ParagraphItem {

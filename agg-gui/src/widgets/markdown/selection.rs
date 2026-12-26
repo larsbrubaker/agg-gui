@@ -4,7 +4,7 @@
 //! parallel selectable model from those fragments so hit-testing, highlighting,
 //! and clipboard output all agree with the painted geometry.  A table cell
 //! with images becomes text fragments between image fragments
-//! (`cell_images.rs`).
+//! (`cell_lines.rs`).
 //!
 //! Copy follows MarkdigAgg's `MarkdownWidget.GetSelectionClipboardData`: the
 //! plain text is the selected words as laid out, and the HTML is the
@@ -18,29 +18,17 @@ use std::sync::Arc;
 use crate::clipboard;
 use crate::draw_ctx::DrawCtx;
 use crate::geometry::{Point, Rect};
-use crate::text::{measure_advance, measure_advance_with, Font, TextShapeHints};
+use crate::text::{measure_advance_with, Font, TextShapeHints};
 
-use super::cell_images::{images_of, LaidCellImage};
+use super::cell_images::images_of;
+use super::cell_lines::CellPlace;
 use super::html_form::{image_label, HtmlForm};
 use super::links::Link;
 use super::styled_html::{style_html_fragment, to_styled_html_as};
-use super::table_style::cell_content_x;
 use super::{
     emphasis, LayoutItem, LineRun, LineStyle, MarkdownRunStyle, MarkdownView, BLOCK_SCROLLBAR_GAP,
     BLOCK_SCROLLBAR_H,
 };
-
-/// Where a table cell's content is laid out, for its fragments.
-struct TableCellPlace<'a> {
-    text: &'a str,
-    spans: &'a [emphasis::CellSpan],
-    images: &'a [LaidCellImage],
-    /// The cell's content start (inside its inset).
-    x: f64,
-    y: f64,
-    height: f64,
-    clip: Rect,
-}
 
 #[derive(Clone)]
 pub(super) struct SelectableFragment {
@@ -128,6 +116,7 @@ impl MarkdownView {
                     quote,
                     continues,
                     mid_word,
+                    line_break,
                     y,
                     height,
                     ..
@@ -155,7 +144,7 @@ impl MarkdownView {
                         });
                         continue;
                     }
-                    if runs.is_empty() {
+                    if runs.is_empty() && !line_break {
                         self.push_selection_gap("\n");
                         continue;
                     }
@@ -252,6 +241,9 @@ impl MarkdownView {
                                 });
                             }
                         }
+                    }
+                    if *line_break {
+                        self.selectable_text.push('\n');
                     }
                 }
                 LayoutItem::CodeBlock {
@@ -353,17 +345,14 @@ impl MarkdownView {
                                 let spans = emphasis::cell_spans(cell_styles, ri, ci);
                                 let images = images_of(cell_images, ri, ci);
                                 let align = aligns.get(ci).copied().unwrap_or_default();
-                                let content_w = self.cell_content_width(text, spans, images);
-                                let cell = TableCellPlace {
-                                    text,
-                                    spans,
-                                    images,
-                                    x: cx + cell_content_x(*width, content_w, align),
+                                let at = CellPlace {
+                                    x: cx,
                                     y: cy,
+                                    width: *width,
                                     height: row_h,
-                                    clip,
+                                    align,
                                 };
-                                self.push_table_cell(&cell, place);
+                                self.push_table_cell((text, spans, images), at, clip, place);
                             }
                         }
                     }
@@ -374,75 +363,9 @@ impl MarkdownView {
         self.clamp_selection_to_text();
     }
 
-    /// A table cell's selectable fragments: its text between its images
-    /// and the images, separated by a space where the text has none.
-    fn push_table_cell(&mut self, cell: &TableCellPlace<'_>, place: FragmentPlace) {
-        let mut pieces: Vec<(usize, Option<usize>)> = Vec::new();
-        for range in MarkdownView::cell_text_pieces(cell.text, cell.images) {
-            pieces.push((range.start, None));
-        }
-        for (k, image) in cell.images.iter().enumerate() {
-            pieces.push((image.image.at, Some(k)));
-        }
-        // An image sits before the text at its offset.
-        pieces.sort_by_key(|(at, image)| (*at, image.is_none()));
-        let text_pieces = MarkdownView::cell_text_pieces(cell.text, cell.images);
-        let mut first = true;
-        for (at, image) in pieces {
-            if !first {
-                self.push_word_gap();
-            }
-            first = false;
-            match image {
-                Some(k) => {
-                    let image = &cell.images[k];
-                    let alt = &image.image.alt;
-                    let label = image_label(alt);
-                    self.push_fragment(SelectableFragment {
-                        range: 0..0,
-                        text: label.to_string(),
-                        kind: SelectableKind::Image {
-                            url: image.image.url.clone(),
-                            alt: alt.clone(),
-                            cache_idx: image.cache_idx,
-                        },
-                        text_x: cell.x + self.cell_image_x(cell.text, cell.spans, cell.images, k),
-                        y: cell.y + (cell.height - image.height) * 0.5,
-                        height: image.height,
-                        width: image.width,
-                        font_size: self.font_size,
-                        run_style: MarkdownRunStyle::default(),
-                        clip: Some(cell.clip),
-                        place,
-                    });
-                }
-                None => {
-                    let Some(range) = text_pieces.iter().find(|r| r.start == at) else {
-                        continue;
-                    };
-                    let text = &cell.text[range.clone()];
-                    self.push_fragment(SelectableFragment {
-                        range: 0..0,
-                        text: text.to_string(),
-                        kind: SelectableKind::TableCell,
-                        text_x: cell.x
-                            + self.cell_text_x(cell.text, cell.spans, cell.images, range.start),
-                        y: cell.y,
-                        height: cell.height,
-                        width: measure_advance(&self.active_font(), text, self.font_size),
-                        font_size: self.font_size,
-                        run_style: MarkdownRunStyle::default(),
-                        clip: Some(cell.clip),
-                        place,
-                    });
-                }
-            }
-        }
-    }
-
     /// Separate a soft-wrapped row from the row before it with one space,
     /// unless the text already ends in whitespace.
-    fn push_word_gap(&mut self) {
+    pub(super) fn push_word_gap(&mut self) {
         if !self.selectable_text.is_empty() && !self.selectable_text.ends_with(char::is_whitespace)
         {
             self.selectable_text.push(' ');
@@ -462,7 +385,7 @@ impl MarkdownView {
         }
     }
 
-    fn push_fragment(&mut self, mut fragment: SelectableFragment) {
+    pub(super) fn push_fragment(&mut self, mut fragment: SelectableFragment) {
         if fragment.text.is_empty() {
             return;
         }

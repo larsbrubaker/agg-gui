@@ -12,16 +12,13 @@ use crate::draw_ctx::DrawCtx;
 use crate::text::measure_text_metrics;
 use crate::widgets::label::direction::draw_line;
 
-use super::cell_images::{self, LaidCellImage};
+use super::cell_images;
+use super::cell_lines::{CellContent, CellLine, CellPlace};
 use super::table_style;
-use super::table_style::cell_content_x;
 use super::{
     emphasis, matching, scrollbar_rect, scrollbar_thumb, LayoutItem, LineRun, LineStyle,
     MarkdownView, BLOCK_SCROLLBAR_GAP, BLOCK_SCROLLBAR_H,
 };
-
-/// A table cell's text, emphasis spans and images.
-type CellContent<'a> = (&'a str, &'a [emphasis::CellSpan], &'a [LaidCellImage]);
 
 impl MarkdownView {
     pub(super) fn paint_markdown(&mut self, ctx: &mut dyn DrawCtx) {
@@ -248,45 +245,23 @@ impl MarkdownView {
                     for (ri, row) in rows.iter().enumerate() {
                         let row_h = row_heights.get(ri).copied().unwrap_or(text_row_h);
                         let cy = content_y + grid.row_bottom(ri);
-                        // The text row sits in the middle of a taller row.
-                        let text_cy = cy + (row_h - text_row_h) * 0.5;
                         for (ci, width) in col_widths.iter().enumerate() {
                             let cx = pad + grid.cell_left(ci);
                             if let Some(text) = row.get(ci) {
                                 let spans = emphasis::cell_spans(cell_styles, ri, ci);
                                 let images = cell_images::images_of(cell_images, ri, ci);
                                 let align = aligns.get(ci).copied().unwrap_or_default();
-                                let content_w = self.cell_content_width(text, spans, images);
-                                let tx = cx + cell_content_x(*width, content_w, align);
-                                self.paint_cell_matches(
-                                    ctx,
-                                    (text, spans, images),
-                                    tx,
-                                    cy,
-                                    row_h,
-                                    v.accent,
-                                );
-                                ctx.set_fill_color(colors.text);
-                                self.paint_cell_text(
-                                    ctx,
-                                    (text, spans, images),
-                                    tx,
-                                    text_cy + text_row_h * 0.36,
-                                );
-                                ctx.set_font(Arc::clone(&font));
-                                for (k, image) in images.iter().enumerate() {
-                                    let ix = tx + self.cell_image_x(text, spans, images, k);
-                                    let iy = cy + (row_h - image.height) * 0.5;
-                                    self.paint_inline_image(
-                                        ctx,
-                                        image.cache_idx,
-                                        &image.image.alt,
-                                        ix,
-                                        iy,
-                                        image.width,
-                                        image.height,
-                                        self.font_size,
-                                    );
+                                let at = CellPlace {
+                                    x: cx,
+                                    y: cy,
+                                    width: *width,
+                                    height: row_h,
+                                    align,
+                                };
+                                for line in self.cell_lines((text, spans, images), at) {
+                                    self.paint_cell_line(ctx, &line, v.accent, colors.text);
+                                    ctx.set_font(Arc::clone(&font));
+                                    self.paint_cell_images(ctx, &line);
                                 }
                             }
                         }
@@ -365,6 +340,39 @@ impl MarkdownView {
                     }
                 }
             }
+        }
+    }
+
+    /// Draw one line of a table cell but for its images. The caller restores
+    /// the font.
+    fn paint_cell_line(
+        &self,
+        ctx: &mut dyn DrawCtx,
+        line: &CellLine<'_>,
+        accent: Color,
+        text_color: Color,
+    ) {
+        self.paint_cell_matches(ctx, line.content(), line.x, line.y, line.height, accent);
+        ctx.set_fill_color(text_color);
+        // The text sits in the middle of a taller line.
+        let text_h = self.table_text_row_height();
+        let text_y = line.y + (line.height - text_h) * 0.5;
+        self.paint_cell_text(ctx, line.content(), line.x, text_y + text_h * 0.36);
+    }
+
+    fn paint_cell_images(&self, ctx: &mut dyn DrawCtx, line: &CellLine<'_>) {
+        let (text, spans, images) = line.content();
+        for (k, image) in images.iter().enumerate() {
+            self.paint_inline_image(
+                ctx,
+                image.cache_idx,
+                &image.image.alt,
+                line.x + self.cell_image_x(text, spans, images, k),
+                line.y + (line.height - image.height) * 0.5,
+                image.width,
+                image.height,
+                self.font_size,
+            );
         }
     }
 
