@@ -22,7 +22,7 @@
 //! `text-align` is read when there is no `align` attribute
 //! (`rust_only_aligned_header_keeps_its_alignment`).
 
-use super::html_form::raw_html;
+use super::html_form::raw_html_as;
 use super::html_rewriter::{rewrite_start_tags, StartTag};
 use crate::color::Color;
 
@@ -68,10 +68,20 @@ impl Default for HtmlStyleTheme {
 /// `markdown` as HTML styled for the clipboard (C# `ToStyledHtml`); empty
 /// for empty markdown.
 pub fn to_styled_html(markdown: &str, theme: &HtmlStyleTheme) -> String {
+    to_styled_html_as(markdown, theme, false)
+}
+
+/// [`to_styled_html`], with HTML as text when `html_as_text`
+/// (`html_form::raw_html_as`).
+pub(super) fn to_styled_html_as(
+    markdown: &str,
+    theme: &HtmlStyleTheme,
+    html_as_text: bool,
+) -> String {
     if markdown.is_empty() {
         return String::new();
     }
-    style_html_fragment(&raw_html(markdown), theme)
+    style_html_fragment(&raw_html_as(markdown, html_as_text), theme)
 }
 
 /// `html_fragment` wrapped in a `<div>` with the theme's body style, every

@@ -9,7 +9,8 @@
 //! headings `parse.rs` emits in between.  The one-line form GitHub READMEs use
 //! (`<p align="center">text</p>`, `<h2 align="right">Title</h2>`,
 //! `<div align="center">text</div>`) shows its text as one aligned row.
-//! Every other HTML block shows nothing, as before.
+//! Every other HTML block shows nothing, unless the view shows HTML as text
+//! (`html_text.rs`).
 //!
 //! C# matches these with regular expressions; they are hand-written here
 //! (this crate has no regex dependency) and follow the same patterns, which
@@ -30,20 +31,28 @@ pub enum MarkdownAlign {
     Right,
 }
 
-/// C# `AggRenderer`'s `blockAlignments` stack.
+/// C# `AggRenderer`'s `blockAlignments` stack: each open div's alignment, and
+/// whether its opening tag is shown as text.
 #[derive(Default)]
-pub(super) struct AlignStack(Vec<MarkdownAlign>);
+pub(super) struct AlignStack(Vec<(MarkdownAlign, bool)>);
 
 impl AlignStack {
     /// C# `BlockAlignment`: the innermost open div's alignment, else left.
     pub(super) fn current(&self) -> MarkdownAlign {
-        self.0.last().copied().unwrap_or_default()
+        self.0.last().map(|(align, _)| *align).unwrap_or_default()
     }
 
-    /// A stray `</div>` with no open div is ignored, keeping the rest of the
-    /// document as written (C# `PopBlockAlignment`).
-    fn pop(&mut self) {
-        self.0.pop();
+    pub(super) fn push(&mut self, align: Option<MarkdownAlign>, shown: bool) {
+        // A div without an align attribute inherits the alignment around it, so its
+        // own </div> pops back to that alignment rather than ending an outer aligned div early.
+        self.0.push((align.unwrap_or(self.current()), shown));
+    }
+
+    /// Close the innermost open div, and say whether its opening tag is shown
+    /// as text. A stray `</div>` with no open div (`None`) is ignored, keeping
+    /// the rest of the document as written (C# `PopBlockAlignment`).
+    pub(super) fn pop(&mut self) -> Option<bool> {
+        self.0.pop().map(|(_, shown)| shown)
     }
 }
 
@@ -84,42 +93,70 @@ impl HtmlBlocks {
     }
 }
 
-/// C# `AggHtmlBlockRenderer.Write`: apply one HTML block. Opening and
-/// closing divs change `aligns`; a one-line aligned element pushes its row
-/// (and the spacing after it) onto `out`.
-pub(super) fn write_html_block(
-    html: &str,
-    aligns: &mut AlignStack,
+/// What one HTML block means to the view (C# `AggHtmlBlockRenderer.Write`).
+pub(super) enum HtmlBlockKind {
+    /// An opening `<div>`, with its alignment if it has one.
+    Open(Option<MarkdownAlign>),
+    /// A closing `</div>`.
+    Close,
+    /// A one-line aligned element and the text it shows.
+    Row {
+        tag: String,
+        align: MarkdownAlign,
+        text: String,
+    },
+    /// Any other HTML.
+    Other,
+}
+
+/// An HTML block as the view reads it.
+pub(super) struct HtmlBlock {
+    pub(super) kind: HtmlBlockKind,
+    /// The view draws all the block says: an alignment and text, with no
+    /// other attribute or markup.
+    pub(super) drawn_whole: bool,
+}
+
+pub(super) fn read_html_block(html: &str) -> HtmlBlock {
+    let html = html.trim();
+    let block = |kind, drawn_whole| HtmlBlock { kind, drawn_whole };
+    if let Some(open) = open_tag(html).filter(|open| open.tag == "div" && open.rest.is_empty()) {
+        let align = parse_alignment(open.attributes);
+        return block(
+            HtmlBlockKind::Open(align),
+            only_an_alignment(open.attributes),
+        );
+    }
+    if is_div_close(html) {
+        return block(HtmlBlockKind::Close, true);
+    }
+    let Some((tag, attributes, inner)) = aligned_text_element(html) else {
+        return block(HtmlBlockKind::Other, false);
+    };
+    let Some(align) = parse_alignment(attributes) else {
+        return block(HtmlBlockKind::Other, false);
+    };
+    // Inner markup is shown as plain text: GitHub's one-line form rarely carries more than
+    // a word or a link, and showing its text beats dropping the whole line.
+    let stripped = strip_tags(inner);
+    let text = html_decode(&stripped);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // An element holding only markup (a centered <img> logo) would otherwise add an empty padded row.
+    if text.is_empty() {
+        return block(HtmlBlockKind::Other, false);
+    }
+    let drawn_whole = stripped == inner && only_an_alignment(attributes);
+    block(HtmlBlockKind::Row { tag, align, text }, drawn_whole)
+}
+
+/// Push the row of a [`HtmlBlockKind::Row`], and the spacing after it, onto
+/// `out`.
+pub(super) fn push_aligned_row(
+    (tag, align, text): (String, MarkdownAlign, String),
     out: &mut Vec<ParagraphItem>,
     indent: f64,
     quote: bool,
 ) {
-    let html = html.trim();
-    if let Some(open) = open_tag(html).filter(|open| open.tag == "div" && open.rest.is_empty()) {
-        // A div without an align attribute inherits the alignment around it, so its
-        // own </div> pops back to that alignment rather than ending an outer aligned div early.
-        let align = parse_alignment(open.attributes).unwrap_or(aligns.current());
-        aligns.0.push(align);
-        return;
-    }
-    if is_div_close(html) {
-        aligns.pop();
-        return;
-    }
-    let Some((tag, attributes, inner)) = aligned_text_element(html) else {
-        return;
-    };
-    let Some(align) = parse_alignment(attributes) else {
-        return;
-    };
-    // Inner markup is shown as plain text: GitHub's one-line form rarely carries more than
-    // a word or a link, and showing its text beats dropping the whole line.
-    let text = html_decode(&strip_tags(inner));
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    // An element holding only markup (a centered <img> logo) would otherwise add an empty padded row.
-    if text.is_empty() {
-        return;
-    }
     let style = match tag.as_str() {
         "h1" => LineStyle::H1,
         "h2" => LineStyle::H2,
@@ -292,6 +329,21 @@ fn parse_alignment(attributes: &str) -> Option<MarkdownAlign> {
         }
     }
     None
+}
+
+/// Whether a tag's `attributes` are one `align` with a value the view knows,
+/// and nothing else.
+fn only_an_alignment(attributes: &str) -> bool {
+    let lower = attributes.trim().to_ascii_lowercase();
+    let value = lower
+        .strip_prefix("align")
+        .and_then(|rest| rest.trim_start().strip_prefix('='))
+        .map(str::trim);
+    value.is_some_and(|value| {
+        let quoted = |quote: char| value.strip_prefix(quote)?.strip_suffix(quote);
+        let bare = quoted('"').or_else(|| quoted('\'')).unwrap_or(value);
+        matches!(bare, "left" | "center" | "right")
+    })
 }
 
 /// `<[^>]*>` replaced with nothing (an unclosed `<` stays as text).

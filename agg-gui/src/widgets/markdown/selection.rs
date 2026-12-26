@@ -21,7 +21,7 @@ use crate::geometry::{Point, Rect};
 use crate::text::{measure_advance, measure_advance_with, Font, TextShapeHints};
 
 use super::cell_images::{images_of, LaidCellImage};
-use super::styled_html::{style_html_fragment, to_styled_html};
+use super::styled_html::{style_html_fragment, to_styled_html_as};
 use super::table_style::cell_content_x;
 use super::{
     emphasis, LayoutItem, LineRun, LineStyle, MarkdownRunStyle, MarkdownView, BLOCK_SCROLLBAR_GAP,
@@ -609,7 +609,7 @@ impl MarkdownView {
             && range.end == self.selectable_text.len()
             && !self.markdown.trim().is_empty()
         {
-            to_styled_html(&self.markdown, &self.html_theme)
+            to_styled_html_as(&self.markdown, &self.html_theme, self.html_as_text)
         } else {
             style_html_fragment(
                 &super::rich_html::selection_html(self, range),

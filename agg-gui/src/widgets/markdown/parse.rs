@@ -10,7 +10,8 @@
 //! rewrites the source before pulldown-cmark reads it), and grid tables are
 //! read as Markdig reads them (`grid_tables.rs`, rewriting them as pipe tables).
 //! An image in a table cell stays in its cell, at its place in the cell's
-//! text (`cell_images.rs`), as in MarkdigAgg's `AggTableCell`.
+//! text (`cell_images.rs`), as in MarkdigAgg's `AggTableCell`.  HTML the view
+//! does not draw shows nothing, or its own text (`html_text.rs`).
 
 use pulldown_cmark::{Event as MdEvent, Options, Parser, Tag, TagEnd};
 
@@ -18,11 +19,13 @@ use super::alignment::{self, AlignStack, HtmlBlocks, HtmlFeed, MarkdownAlign};
 use super::cell_images::{CellImage, CellImages};
 use super::emphasis::{pair_style_tags, CellSpan, CellStyles, HtmlStyle, StyleStack};
 use super::extensions;
+use super::flow_rows::is_list_marker;
+use super::html_text;
 use super::{InlineItem, LineStyle, MarkdownRunStyle, MarkdownView, ParagraphItem};
 
 impl MarkdownView {
     pub(super) fn parse_paragraphs(&self) -> Vec<ParagraphItem> {
-        parse_markdown(&self.markdown)
+        parse_markdown_as(&self.markdown, self.html_as_text)
     }
 }
 
@@ -41,7 +44,14 @@ pub(super) fn viewer_source(markdown: &str) -> (String, Vec<usize>) {
     (grid.source.into_owned(), grid.headerless)
 }
 
+#[cfg(test)]
 pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
+    parse_markdown_as(markdown, false)
+}
+
+/// The paragraphs of `markdown`; with `html_as_text`, HTML the view does not
+/// draw is among them as text (`html_text.rs`).
+fn parse_markdown_as(markdown: &str, html_as_text: bool) -> Vec<ParagraphItem> {
     let mut out = Vec::new();
     let (source, headerless) = viewer_source(markdown);
     let (events, event_ranges): (Vec<MdEvent<'_>>, Vec<std::ops::Range<usize>>) =
@@ -191,6 +201,9 @@ pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
         }
 
         if let Some(cell) = table_cell.as_mut().filter(|_| in_image.is_none()) {
+            let shown_tag = html_as_text
+                && matches!(ev, MdEvent::InlineHtml(_))
+                && !paired_tags.contains_key(&idx);
             // Each piece of the event with its style and link: an extension span (`==x==`) is
             // bold, a bare url links (C#'s `TextLinkX` inside an `AggTableCell`).
             let link = link_stack.last().cloned();
@@ -213,6 +226,9 @@ pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
                     cell.push(' ');
                     Vec::new()
                 }
+                MdEvent::InlineHtml(t) if shown_tag => {
+                    vec![(t.to_string(), styles.style(), link.clone())]
+                }
                 _ => Vec::new(),
             };
             for (text, style, link) in segments {
@@ -228,10 +244,11 @@ pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
                     });
                 }
             }
-            if matches!(
+            let is_text = matches!(
                 ev,
                 MdEvent::Text(_) | MdEvent::Code(_) | MdEvent::SoftBreak | MdEvent::HardBreak
-            ) {
+            );
+            if is_text || shown_tag {
                 continue;
             }
         }
@@ -244,7 +261,40 @@ pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
             HtmlFeed::Pass => {}
             HtmlFeed::Consumed => continue,
             HtmlFeed::Block(html) => {
-                alignment::write_html_block(&html, &mut aligns, &mut out, cur_indent, quote);
+                let shown = html_text::write_html_block(
+                    &html,
+                    html_as_text,
+                    &mut aligns,
+                    &mut out,
+                    cur_indent,
+                    quote,
+                );
+                if let Some(align) = shown {
+                    // The block's lines follow the text before it, but its
+                    // first shares the row of a list item's marker.
+                    let marker = cur_items.is_empty() && is_list_marker(&cur_text);
+                    let lines = html.trim().lines().map(str::trim);
+                    let text_before = (!marker).then_some("");
+                    for (n, line) in text_before.into_iter().chain(lines).enumerate() {
+                        append_text(&mut cur_text, line);
+                        flush_flow(
+                            &mut out,
+                            &mut cur_items,
+                            &mut cur_text,
+                            styles.style(),
+                            &mut prev_trail,
+                            cur_style,
+                            cur_indent,
+                            quote,
+                            link.clone(),
+                        );
+                        if n > 0 && line.is_empty() {
+                            add_spacer(&mut out);
+                        }
+                    }
+                    add_spacer(&mut out);
+                    alignment::stamp(&mut out[stamped..], align);
+                }
                 stamped = out.len();
                 continue;
             }
@@ -639,6 +689,8 @@ pub(super) fn parse_markdown(markdown: &str) -> Vec<ParagraphItem> {
                 &mut prev_trail,
             ),
             MdEvent::SoftBreak | MdEvent::HardBreak => cur_text.push(' '),
+            // A tag that styles nothing (`emphasis_change` took those that do).
+            MdEvent::InlineHtml(t) if html_as_text => append_text(&mut cur_text, &t),
             _ => {}
         }
     }
@@ -701,94 +753,5 @@ fn emphasis_change(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fenced_code_blocks_preserve_lines_and_indentation() {
-        let items = parse_markdown("```toml\n[dependencies]\nagg-gui = \"0.1\"\n  indented\n```");
-        let code = items.iter().find_map(|item| {
-            if let ParagraphItem::CodeBlock(lines) = item {
-                Some(lines)
-            } else {
-                None
-            }
-        });
-
-        assert_eq!(
-            code,
-            Some(&vec![
-                "[dependencies]".to_string(),
-                "agg-gui = \"0.1\"".to_string(),
-                "  indented".to_string()
-            ])
-        );
-    }
-
-    #[test]
-    fn unordered_lists_preserve_bullet_markers() {
-        let items = parse_markdown("- Alpha\n- Beta");
-        let first_text = items.iter().find_map(|item| {
-            if let ParagraphItem::Flow { items, .. } = item {
-                items.first().and_then(|inline| {
-                    if let InlineItem::Text { text, .. } = inline {
-                        Some(text.as_str())
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            }
-        });
-
-        assert_eq!(first_text, Some("• Alpha"));
-    }
-
-    fn tables(items: &[ParagraphItem]) -> Vec<Vec<Vec<String>>> {
-        items
-            .iter()
-            .filter_map(|item| match item {
-                ParagraphItem::Table { rows, .. } => Some(rows.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn rust_only_pipe_tables_are_the_ones_markdig_finds() {
-        // A pipe in a code span keeps its cell (GFM would split it and refuse the table).
-        let items = parse_markdown("| a\\|b | `c|d` |\n|---|---|\n| x | `y|z` |");
-        assert_eq!(
-            tables(&items),
-            [vec![
-                vec!["a|b".to_string(), "c|d".to_string()],
-                vec!["x".to_string(), "y|z".to_string()],
-            ]]
-        );
-
-        // Header and delimiter rows of different widths, and a wider body row.
-        let items = parse_markdown("| a |\n|---|---|\n\n| a | b |\n|---|\n| c | d | e |");
-        assert_eq!(
-            tables(&items),
-            [
-                vec![vec!["a".to_string()]],
-                vec![
-                    vec!["a".to_string(), "b".to_string(), String::new()],
-                    vec!["c".to_string(), "d".to_string(), "e".to_string()],
-                ],
-            ]
-        );
-
-        // A line without a pipe after the header makes the whole paragraph text.
-        let items = parse_markdown("| a | b |\n|---|---|\nplain");
-        assert!(tables(&items).is_empty());
-        let ParagraphItem::Flow { items: inline, .. } = &items[0] else {
-            panic!("expected a paragraph");
-        };
-        let InlineItem::Text { text, .. } = &inline[0] else {
-            panic!("expected text");
-        };
-        assert_eq!(text, "| a | b | |---|---| plain");
-    }
-}
+#[path = "parse_tests.rs"]
+mod tests;

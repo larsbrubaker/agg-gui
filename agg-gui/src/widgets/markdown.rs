@@ -38,6 +38,8 @@
 //! - Inline code `` `x` `` (highlight)
 //! - Emphasis: italic, bold, both, strikethrough, and paired `<b>`/`<i>`/`<s>`
 //!   style tags ([`MarkdownView::with_bold_font`], `emphasis.rs`)
+//! - Little other HTML: aligned blocks (`alignment.rs`). The rest shows
+//!   nothing, or its own text ([`MarkdownView::with_html_as_text`])
 //! - Fenced code blocks (background box) in a monospace face
 //!   ([`MarkdownView::with_code_font`]; the body face when none is given)
 //! - Horizontal rules (thin separator line)
@@ -113,6 +115,9 @@ mod html_form;
 #[cfg(test)]
 mod html_form_tests;
 mod html_rewriter;
+mod html_text;
+#[cfg(test)]
+mod html_text_tests;
 mod image_context;
 #[cfg(test)]
 mod image_density_tests;
@@ -416,6 +421,9 @@ pub struct MarkdownView {
     /// Whether a word too wide for a row goes on over several
     /// ([`MarkdownView::with_break_long_words`]).
     break_long_words: bool,
+    /// Whether HTML the view does not draw is shown as text
+    /// ([`MarkdownView::with_html_as_text`]).
+    html_as_text: bool,
     /// The regular, italic, bold and bold-italic faces, built on first use.
     styled_fonts: emphasis::StyledFontCache,
     font_size: f64,
@@ -489,6 +497,7 @@ impl MarkdownView {
             code_font: None,
             left_to_right_code: false,
             break_long_words: false,
+            html_as_text: false,
             styled_fonts: Default::default(),
             font_size: 14.0,
             padding: 8.0,

@@ -73,6 +73,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   look and its click area on every row, and is selected and copied as the one word it is. Off by
   default.
 
+- `MarkdownView::with_html_as_text(true)` shows HTML the view does not draw as the text it was
+  written as. Without it, the default, an HTML block such as `<div>…</div>` or `<details>` shows
+  nothing, the text in it included, and a tag inside a line is left out.
+
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed

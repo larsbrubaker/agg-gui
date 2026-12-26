@@ -19,7 +19,10 @@
 
 use pulldown_cmark::{html, CowStr, Event, Parser, Tag, TagEnd};
 
+use super::alignment::{AlignStack, HtmlBlocks, HtmlFeed};
+use super::emphasis::pair_style_tags;
 use super::extensions;
+use super::html_text::shown_block_html;
 use super::parse::{viewer_source, OPTIONS};
 use super::MarkdownRunStyle;
 
@@ -37,6 +40,12 @@ pub fn markdown_html_collapsed(markdown: &str) -> String {
 /// The viewer's parse of `markdown` as HTML, before normalising (what
 /// `styled_html.rs` styles for the clipboard).
 pub(super) fn raw_html(markdown: &str) -> String {
+    raw_html_as(markdown, false)
+}
+
+/// [`raw_html`], or with `html_as_text` the HTML of what a view that shows
+/// HTML as text shows ([`super::MarkdownView::with_html_as_text`]).
+pub(super) fn raw_html_as(markdown: &str, html_as_text: bool) -> String {
     let (source, headerless) = viewer_source(markdown);
     let mut events: Vec<Event<'_>> = Vec::new();
     let mut code_depth = 0;
@@ -44,8 +53,27 @@ pub(super) fn raw_html(markdown: &str) -> String {
     let mut links: Vec<String> = Vec::new();
     let mut strike_tags: Vec<&'static str> = Vec::new();
     let mut headerless_table = false;
-    for (event, range) in Parser::new_ext(&source, OPTIONS).into_offset_iter() {
+    let (parsed, ranges): (Vec<Event<'_>>, Vec<_>) =
+        Parser::new_ext(&source, OPTIONS).into_offset_iter().unzip();
+    let paired_tags = pair_style_tags(&parsed);
+    let mut html_blocks = HtmlBlocks::default();
+    let mut aligns = AlignStack::default();
+    for (idx, (event, range)) in parsed.into_iter().zip(ranges).enumerate() {
+        if html_as_text {
+            match html_blocks.feed(&event) {
+                HtmlFeed::Pass => {}
+                HtmlFeed::Consumed => continue,
+                HtmlFeed::Block(html) => {
+                    let shown = shown_block_html(&html, &mut aligns, escape_text);
+                    events.push(Event::Html(shown.into()));
+                    continue;
+                }
+            }
+        }
         match event {
+            Event::InlineHtml(tag) if html_as_text && !paired_tags.contains_key(&idx) => {
+                events.push(Event::Text(tag));
+            }
             Event::Start(Tag::CodeBlock(_)) => {
                 code_depth += 1;
                 events.push(event);
@@ -136,10 +164,14 @@ fn push_text<'a>(
     }
 }
 
-fn escape_attribute(value: &str) -> String {
+fn escape_text(value: &str) -> String {
     let mut out = String::new();
     html::push_html(&mut out, std::iter::once(Event::Text(value.into())));
-    out.replace('"', "&quot;")
+    out
+}
+
+fn escape_attribute(value: &str) -> String {
+    escape_text(value).replace('"', "&quot;")
 }
 
 /// `html` with `<b>`, `<i>`, `<s>` and `<strike>` as `<strong>`, `<em>` and

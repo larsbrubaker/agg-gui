@@ -195,7 +195,7 @@ impl<'a> FlowRows<'a> {
 }
 
 /// Whether `text` is the marker a list item starts with: `•` or `12.`.
-fn is_list_marker(text: &str) -> bool {
+pub(super) fn is_list_marker(text: &str) -> bool {
     let text = text.trim();
     text == "•"
         || text
