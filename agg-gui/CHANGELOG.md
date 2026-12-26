@@ -222,6 +222,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   ones all were, however many.
 - Moving the pointer over or clicking in a `Table` of uniform rows takes the same time however many
   rows it has.
+
+- A wrapped `Label` whose text was set while it was laid out with no width drew its old text when it
+  had its width back.
+
 - Enter follows a focused `Hyperlink`, which Tab could reach but no key could activate. Space does
   not, as in browsers.
 

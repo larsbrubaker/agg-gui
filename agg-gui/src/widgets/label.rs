@@ -560,6 +560,8 @@ impl Widget for Label {
                 let hints = self.line_hints(&self.text);
                 self.layout_width =
                     crate::text::measure_advance_with(&font, &self.text, size, &hints);
+                // The lines a wrapped label had are not this text's.
+                self.wrap_at_width = -1.0;
                 self.layout_text = self.text.clone();
                 self.layout_font_size = size;
                 self.layout_font_id = font.id();

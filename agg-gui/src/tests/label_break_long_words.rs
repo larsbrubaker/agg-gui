@@ -445,3 +445,16 @@ fn a_very_long_word_is_measured_a_few_times_over_not_once_per_character() {
         }
     }
 }
+
+#[test]
+fn text_set_while_the_label_has_no_room_shows_when_it_has_again() {
+    for breaking in [false, true] {
+        let mut label = Label::new("the text before", mono())
+            .with_wrap(true)
+            .with_break_long_words(breaking);
+        assert_eq!(lines(&mut label, 400.0), ["the text before"]);
+        label.set_text("another");
+        label.layout(Size::new(0.0, 1.0e6));
+        assert_eq!(lines(&mut label, 400.0), ["another"], "breaking {breaking}");
+    }
+}
