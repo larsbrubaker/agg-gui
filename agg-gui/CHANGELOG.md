@@ -43,6 +43,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   unsaved, missing or a preview. Name the first two with `with_access_name`. An app that is not in
   English gives `DocumentTabs` its words with the new `with_access_names`. For widgets of your own
   there are `AccessRole::TabList` and `AccessRole::Tab`.
+- `TableBuilder::frozen_columns` keeps the first columns of a `Table` at the left edge, in the
+  header and the rows, while the others scroll sideways under them. Clicks, hover and resizing go by
+  what is seen, and existing cell and header painters work unchanged: their `rect` says where the
+  cell is painted. While the frozen columns would leave less than 48 pixels of the view for the
+  others, all columns scroll, so that every one can be reached.
 
 ### Changed
 

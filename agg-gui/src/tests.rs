@@ -212,6 +212,7 @@ mod stroke_defaults;
 mod svg_icon_lcd_tests;
 mod table;
 mod table_fixtures;
+mod table_frozen;
 mod table_keyboard;
 mod table_look;
 mod table_perf;

@@ -3,7 +3,8 @@
 //! This private widget is wrapped in a `ScrollView` by `TableBuilder::build`
 //! and registered as the single child of `Table`.  It renders only the rows
 //! visible in the current scroll viewport, keeping large row counts cheap.
-//! Which row or column is where comes from [`crate::grid`].
+//! Which row is where comes from [`crate::grid`], and where the columns are
+//! painted from `columns.rs`.
 
 use std::sync::Arc;
 
@@ -16,7 +17,9 @@ use crate::layout_props::WidgetBase;
 use crate::text::Font;
 use crate::widget::Widget;
 
+use super::columns::Columns;
 use super::config::CellInfo;
+use super::header::{COVERING_EDGE_ALPHA, COVERING_EDGE_WIDTH};
 use super::keyboard::{outline_row, BodyKeyboard};
 use super::state::TableState;
 
@@ -36,65 +39,17 @@ impl TableBody {
     /// the column right of it, whose pixels are painted there.
     fn cell_at(&self, pos: Point) -> Option<(usize, usize)> {
         let row = self.state.rows.borrow().at(self.bounds.height - pos.y)?;
-        let col = self.state.widths.borrow()[..].at(pos.x)?;
+        let (col, _) = self.state.columns().hit(pos.x)?;
         Some((row, col))
     }
-}
 
-impl Widget for TableBody {
-    fn type_name(&self) -> &'static str {
-        "TableBody"
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn set_bounds(&mut self, b: Rect) {
-        self.bounds = b;
-    }
-    fn children(&self) -> &[Box<dyn Widget>] {
-        &self.children
-    }
-    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
-        &mut self.children
-    }
-
-    // The body, not the `Table`, takes focus: see `keyboard.rs`.
-    fn is_focusable(&self) -> bool {
-        self.keyboard.is_some()
-    }
-    fn focus_id(&self) -> Option<crate::focus::FocusId> {
-        self.keyboard.as_ref().and_then(|k| k.focus_id())
-    }
-    fn widget_base(&self) -> Option<&WidgetBase> {
-        self.keyboard.as_ref().map(|k| &k.base)
-    }
-    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
-        self.keyboard.as_mut().map(|k| &mut k.base)
-    }
-
-    fn layout(&mut self, available: Size) -> Size {
-        // Body content width = sum of column widths.  When that exceeds
-        // the viewport width, the ScrollView wrapping us turns on
-        // horizontal scrolling.  Falling back to `available.width` keeps
-        // the body sensible on the very first frame before
-        // `Table::layout` has had a chance to publish widths.
-        let widths = self.state.widths.borrow();
-        let sum_w: f64 = widths.iter().sum();
-        drop(widths);
-        let w = if sum_w > 0.0 { sum_w } else { available.width };
-        let total_h = self.state.rows.borrow().total_height().max(1.0);
-        self.bounds = Rect::new(0.0, 0.0, w, total_h);
-        Size::new(w, total_h)
-    }
-
-    fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+    fn paint_rows(&self, ctx: &mut dyn DrawCtx, columns: &Columns) {
         let v = ctx.visuals();
-        let widths = self.state.widths.borrow().clone();
-        if widths.is_empty() {
+        if columns.is_empty() {
             return;
         }
         let total_h = self.bounds.height;
-        let total_w: f64 = widths.iter().sum();
+        let total_w = columns.total();
         // Asked before anything is borrowed: it is the app's.
         let outlined = self.state.keyboard.as_ref().and_then(|k| k.outlined());
         let rows = self.state.rows.borrow();
@@ -163,21 +118,19 @@ impl Widget for TableBody {
             }
 
             if let Some(painter) = painter_opt.as_mut() {
-                let mut x = 0.0;
-                for (col, &cw) in widths.iter().enumerate() {
+                for cell in columns.cells() {
                     let info = CellInfo {
                         row: i,
-                        col,
-                        rect: Rect::new(x, row_y_yup, cw, h),
+                        col: cell.col,
+                        rect: Rect::new(cell.x, row_y_yup, cell.width, h),
                         selected,
                         visuals: &v,
                         font: &self.font,
                     };
                     ctx.save();
-                    ctx.clip_rect(x, row_y_yup, cw, h);
+                    ctx.clip_rect(cell.clip_x, row_y_yup, cell.clip_width, h);
                     painter(&info, ctx);
                     ctx.restore();
-                    x += cw;
                 }
             }
 
@@ -188,29 +141,84 @@ impl Widget for TableBody {
             }
         }
 
-        if self.state.bands.is_some() {
-            return;
-        }
-        // Vertical column dividers spanning the visible band.
-        ctx.set_stroke_color(Color::rgba(
-            v.separator.r,
-            v.separator.g,
-            v.separator.b,
-            0.4,
-        ));
-        ctx.set_line_width(1.0);
+        // Vertical column dividers spanning the visible band. A banded table
+        // has none but the frozen edge, while columns are scrolled under it.
+        let line = |alpha: f32| Color::rgba(v.separator.r, v.separator.g, v.separator.b, alpha);
         let visible_top_yup = total_h - visible_bottom;
         let visible_bot_yup = total_h - visible_top;
-        let mut sx = 0.0;
-        for (c, &cw) in widths.iter().enumerate() {
-            sx += cw;
-            if c + 1 < widths.len() {
-                ctx.begin_path();
-                ctx.move_to(sx, visible_top_yup);
-                ctx.line_to(sx, visible_bot_yup);
-                ctx.stroke();
+        for edge in columns.edges() {
+            let covering = columns.covers_some() && columns.is_frozen_edge(edge);
+            if self.state.bands.is_some() && !covering {
+                continue;
             }
+            let (alpha, width) = if covering {
+                (COVERING_EDGE_ALPHA, COVERING_EDGE_WIDTH)
+            } else {
+                (0.4, 1.0)
+            };
+            ctx.set_stroke_color(line(alpha));
+            ctx.set_line_width(width);
+            ctx.begin_path();
+            ctx.move_to(edge.x, visible_top_yup);
+            ctx.line_to(edge.x, visible_bot_yup);
+            ctx.stroke();
         }
+    }
+}
+
+impl Widget for TableBody {
+    fn type_name(&self) -> &'static str {
+        "TableBody"
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, b: Rect) {
+        self.bounds = b;
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        &mut self.children
+    }
+
+    // The body, not the `Table`, takes focus: see `keyboard.rs`.
+    fn is_focusable(&self) -> bool {
+        self.keyboard.is_some()
+    }
+    fn focus_id(&self) -> Option<crate::focus::FocusId> {
+        self.keyboard.as_ref().and_then(|k| k.focus_id())
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        self.keyboard.as_ref().map(|k| &k.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        self.keyboard.as_mut().map(|k| &mut k.base)
+    }
+
+    fn layout(&mut self, available: Size) -> Size {
+        // Body content width = sum of column widths.  When that exceeds
+        // the viewport width, the ScrollView wrapping us turns on
+        // horizontal scrolling.  Falling back to `available.width` keeps
+        // the body sensible on the very first frame before
+        // `Table::layout` has had a chance to publish widths.
+        let widths = self.state.widths.borrow();
+        let sum_w: f64 = widths.iter().sum();
+        drop(widths);
+        let w = if sum_w > 0.0 { sum_w } else { available.width };
+        let w = self.state.drag.get().map_or(w, |d| w.max(d.content_w));
+        let total_h = self.state.rows.borrow().total_height().max(1.0);
+        self.bounds = Rect::new(0.0, 0.0, w, total_h);
+        Size::new(w, total_h)
+    }
+
+    fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+        let columns = self.state.columns();
+        ctx.save();
+        self.state.paint_scrolled_from(ctx);
+        self.paint_rows(ctx, &columns);
+        ctx.restore();
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {

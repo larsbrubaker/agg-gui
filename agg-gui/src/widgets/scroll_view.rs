@@ -416,6 +416,8 @@ pub struct ScrollView {
     edge: edge_scroll::EdgeScrollState,
     /// Focus kept across a press on the bars (`bar_focus.rs`).
     bar_focus: bar_focus::BarFocus,
+    /// Width of the view under fixed content (`covered_left.rs`).
+    covered_left: Option<Rc<Cell<f64>>>,
 }
 
 impl ScrollView {
@@ -454,6 +456,7 @@ impl ScrollView {
             fling: None,
             edge: edge_scroll::EdgeScrollState::new(),
             bar_focus: bar_focus::BarFocus::default(),
+            covered_left: None,
         }
     }
 
@@ -744,6 +747,7 @@ impl ScrollView {
 
 mod bar_focus;
 mod bar_properties;
+mod covered_left;
 pub mod edge_scroll;
 pub mod fling;
 mod widget_impl;

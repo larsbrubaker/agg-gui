@@ -493,10 +493,7 @@ impl Widget for ScrollView {
                         .begin_drag(*pos, vw, self.style, self.h_scrollbar_geometry())
                     {
                         // No tick — see v-axis thumb grab comment above.
-                    } else if self
-                        .h
-                        .page_at(*pos, vw, self.style, self.h_scrollbar_geometry())
-                    {
+                    } else if self.page_sideways(*pos) {
                         self.publish_offsets();
                         crate::animation::request_draw();
                     }
@@ -644,9 +641,11 @@ impl ScrollView {
             }
         }
         if self.h.enabled {
+            let [(left, left_size), (right, right_size)] = self.side_fades(size);
             if edges.left {
                 // Left edge.  Gradient transparent→opaque going left.
-                Self::fill_h_gradient(ctx, c, max_a, 0.0, self.bounds.height - vh, size, vh, true);
+                let y = self.bounds.height - vh;
+                Self::fill_h_gradient(ctx, c, max_a, left, y, left_size, vh, true);
             }
             if edges.right {
                 // Right edge.  Gradient transparent→opaque going right.
@@ -654,9 +653,9 @@ impl ScrollView {
                     ctx,
                     c,
                     max_a,
-                    vw - size,
+                    right,
                     self.bounds.height - vh,
-                    size,
+                    right_size,
                     vh,
                     false,
                 );

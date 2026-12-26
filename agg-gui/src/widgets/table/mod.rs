@@ -24,8 +24,13 @@
 //! right edge in the header (all but the last column's). A drag pins every
 //! column at its present width, so only the dragged one changes.
 //!
+//! The first columns can be frozen ([`TableBuilder::frozen_columns`]): they
+//! stay at the left edge while the others scroll sideways under them.
+//!
 //! Which row or column is at a position, and which rows are in view, comes
-//! from [`crate::grid`]; the scrolling is the inner `ScrollView`'s.
+//! from [`crate::grid`]; the scrolling is the inner `ScrollView`'s. Where each
+//! column is painted is worked out in `columns.rs` alone, for the header
+//! (`header.rs`), the rows (`body.rs`), and clicks and resizing (`resize.rs`).
 //!
 //! The table takes no focus and ignores keys unless it is given a
 //! [`TableKeyboard`] (`keyboard.rs`), which moves the app's current row.
@@ -39,8 +44,11 @@ struct RowBands {
     extend: bool,
 }
 
+mod columns;
 mod config;
+mod header;
 mod keyboard;
+mod resize;
 mod state;
 
 pub use config::{
@@ -56,9 +64,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::color::Color;
-use crate::cursor::{set_cursor_icon, CursorIcon};
 use crate::draw_ctx::DrawCtx;
-use crate::event::{Event, EventResult, MouseButton};
+use crate::event::{Event, EventResult};
 use crate::geometry::{Rect, Size};
 use crate::grid::LineSizes;
 use crate::layout_props::WidgetBase;
@@ -293,7 +300,8 @@ impl TableBuilder {
             .horizontal(true)
             .with_offset_cell(Rc::clone(&self.state.scroll_offset))
             .with_h_offset_cell(Rc::clone(&self.state.h_offset))
-            .with_viewport_cell(Rc::clone(&self.state.viewport_cell));
+            .with_viewport_cell(Rc::clone(&self.state.viewport_cell))
+            .with_covered_left_cell(Rc::clone(&self.state.covered_left));
         if let Some(c) = self.fade_color {
             scroll = scroll.with_fade_color(c);
         }
@@ -313,7 +321,7 @@ impl TableBuilder {
             header_height: self.header_height,
             header_painter: RefCell::new(self.header_painter),
             header_click: RefCell::new(self.header_click),
-            drag_resize: Cell::new(None),
+            thawed_by_drag: false,
         }
     }
 }
@@ -330,8 +338,8 @@ pub struct Table {
     header_height: f64,
     header_painter: RefCell<Option<HeaderPainter>>,
     header_click: RefCell<Option<HeaderClick>>,
-    /// Active column resize drag: (column_index, pointer_x_at_down, original_width).
-    drag_resize: Cell<Option<(usize, f64, f64)>>,
+    /// A drag of a table with columns frozen has ended since the last layout.
+    thawed_by_drag: bool,
 }
 
 impl Table {
@@ -422,15 +430,14 @@ impl Widget for Table {
         // body's ScrollView handles horizontal panning in that case.
         let overrides = self.state.column_overrides.borrow().clone();
         let widths = distribute_widths(&self.columns, w, &overrides);
-        let content_w: f64 = widths.iter().sum();
         *self.state.widths.borrow_mut() = widths;
-        self.state.content_w.set(content_w);
 
         // Body / scroll view fills the area below the header.
         let body_h = (h - self.header_height).max(0.0);
         let scroll = &mut self.children[0];
         scroll.layout(Size::new(w, body_h));
         scroll.set_bounds(Rect::new(0.0, 0.0, w, body_h));
+        self.settle_after_resize(Size::new(w, body_h));
         self.reveal_current_row(Size::new(w, body_h));
 
         Size::new(w, h)
@@ -438,231 +445,15 @@ impl Widget for Table {
 
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
         let v = ctx.visuals();
-        let widths = self.state.widths.borrow().clone();
-        let header_y = self.bounds.height - self.header_height;
-        let h = self.header_height;
-        let viewport_w = self.bounds.width;
-        let h_offset = self.state.h_offset.get();
-
-        // Empty bands belong to the viewport, outside the scrollable body.
-        if let Some(bands) = self.state.bands.filter(|b| b.extend) {
-            if let TableRows::Homogeneous { count, height } = *self.state.rows.borrow() {
-                let vp = self.state.viewport_cell.get();
-                let width = self.state.content_w.get();
-                if height >= 1. && width > 0. && height * (count as f64) < vp.height {
-                    ctx.save();
-                    ctx.clip_rect(0., header_y - vp.height, vp.width, vp.height);
-                    for i in count..(vp.height / height).ceil() as usize {
-                        ctx.begin_path();
-                        ctx.rounded_rect(
-                            -h_offset.round(),
-                            header_y - (i + 1) as f64 * height,
-                            width,
-                            height,
-                            bands.radius.min(width.min(height) * 0.5),
-                        );
-                        ctx.set_fill_color(bands.fills[i % 2]);
-                        ctx.fill();
-                    }
-                    ctx.restore();
-                }
-            }
-        }
-
-        // Header background spans the visible viewport width — the
-        // backdrop is always opaque even when the table content is
-        // wider than the viewport.
-        ctx.set_fill_color(Color::rgba(0.5, 0.5, 0.5, 0.10));
-        ctx.begin_path();
-        ctx.rect(0.0, header_y, viewport_w, h);
-        ctx.fill();
-
-        // Header bottom border.
-        ctx.set_stroke_color(v.separator);
-        ctx.set_line_width(1.0);
-        ctx.begin_path();
-        ctx.move_to(0.0, header_y);
-        ctx.line_to(viewport_w, header_y);
-        ctx.stroke();
-
-        // Clip and translate so column-cell painters and separators draw
-        // in CONTENT space (origin = leftmost column edge) but render
-        // only within the visible header strip.
-        ctx.save();
-        ctx.clip_rect(0.0, header_y, viewport_w, h);
-        ctx.translate(-h_offset, 0.0);
-
-        // Per-column header painters.
-        if let Some(painter) = self.header_painter.borrow_mut().as_mut() {
-            let mut x = 0.0;
-            for (col, &cw) in widths.iter().enumerate() {
-                let info = HeaderInfo {
-                    col,
-                    rect: Rect::new(x, header_y, cw, h),
-                    visuals: &v,
-                    font: &self.font,
-                };
-                ctx.save();
-                ctx.clip_rect(x, header_y, cw, h);
-                painter(&info, ctx);
-                ctx.restore();
-                x += cw;
-            }
-        }
-
-        // Vertical column separators across the header.  Resizable column
-        // edges get a slightly thicker line so users can see where to grab.
-        let mut sx = 0.0;
-        let dragging = self.drag_resize.get().map(|(c, _, _)| c);
-        for (i, &cw) in widths.iter().enumerate() {
-            sx += cw;
-            if i + 1 < widths.len() {
-                let is_resizable = self.columns.get(i).map(|c| c.resizable).unwrap_or(false)
-                    && self.state.resizable.get();
-                let is_active = dragging == Some(i);
-                let color = if is_active {
-                    v.accent
-                } else if is_resizable {
-                    Color::rgba(v.separator.r, v.separator.g, v.separator.b, 0.9)
-                } else {
-                    v.separator
-                };
-                ctx.set_stroke_color(color);
-                ctx.set_line_width(if is_active { 2.0 } else { 1.0 });
-                ctx.begin_path();
-                ctx.move_to(sx, header_y);
-                ctx.line_to(sx, header_y + h);
-                ctx.stroke();
-            }
-        }
-        ctx.restore();
+        self.state.note_paint_scale(ctx);
+        let columns = self.state.columns();
+        self.state.covered_left.set(columns.frozen_width());
+        self.paint_extended_bands(ctx, &columns);
+        self.paint_header(ctx, &columns, &v);
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {
-        let header_y = self.bounds.height - self.header_height;
-        let in_header = |y: f64| y >= header_y && y <= header_y + self.header_height;
-        let h_offset = self.state.h_offset.get();
-
-        // Helper: which (resizable) column edge — if any — is the pointer
-        // (in CONTENT space, i.e. with the horizontal scroll offset
-        // already added back) within `RESIZE_HIT_HALF` of?  Used both
-        // for cursor change on hover and for starting a drag.
-        let resize_target_at = |content_x: f64, y: f64| -> Option<(usize, f64)> {
-            if !in_header(y) || !self.state.resizable.get() {
-                return None;
-            }
-            let widths = self.state.widths.borrow().clone();
-            let mut acc = 0.0;
-            for (col, &cw) in widths.iter().enumerate() {
-                let edge = acc + cw;
-                let last = col + 1 == widths.len();
-                let resizable = self.columns.get(col).map(|c| c.resizable).unwrap_or(false);
-                if !last && resizable && (content_x - edge).abs() <= RESIZE_HIT_HALF {
-                    return Some((col, cw));
-                }
-                acc += cw;
-            }
-            None
-        };
-
-        // Active resize drag — must be checked first so MouseMove stays
-        // routed to us via the framework's mouse-capture path.
-        if let Some((col, content_x0, w0)) = self.drag_resize.get() {
-            match event {
-                Event::MouseMove { pos } => {
-                    set_cursor_icon(CursorIcon::ResizeHorizontal);
-                    let content_x = pos.x + h_offset;
-                    let dx = content_x - content_x0;
-                    let new_w = (w0 + dx).max(MIN_COL_W);
-                    let mut overs = self.state.column_overrides.borrow_mut();
-                    if overs.len() <= col {
-                        overs.resize(col + 1, None);
-                    }
-                    overs[col] = Some(new_w);
-                    crate::animation::request_draw();
-                    return EventResult::Consumed;
-                }
-                Event::MouseUp {
-                    button: MouseButton::Left,
-                    ..
-                } => {
-                    self.drag_resize.set(None);
-                    crate::animation::request_draw();
-                    return EventResult::Consumed;
-                }
-                _ => {}
-            }
-        }
-
-        // Hover affordance for resize handles — only meaningful when not
-        // already dragging (handled above).
-        if let Event::MouseMove { pos } = event {
-            let content_x = pos.x + h_offset;
-            if resize_target_at(content_x, pos.y).is_some() {
-                set_cursor_icon(CursorIcon::ResizeHorizontal);
-                // Quiet: this only sets the OS cursor, which is applied by the
-                // host outside the widget's backbuffer — nothing repaints, so
-                // consuming every hover move here must NOT schedule a frame.
-                return EventResult::ConsumedQuiet;
-            }
-        }
-
-        if let Event::MouseDown {
-            pos,
-            button: MouseButton::Left,
-            ..
-        } = event
-        {
-            let content_x = pos.x + h_offset;
-            if let Some((col, cw)) = resize_target_at(content_x, pos.y) {
-                // SNAPSHOT every column's current width into overrides at
-                // drag-start.  Without this, dragging one Remainder column
-                // would leak space taken/given into the other Remainder
-                // columns via re-distribution; the user expects only the
-                // dragged edge to move.  Sized columns already had their
-                // override (or are fixed) — pinning everything ensures
-                // distribute_widths returns the same vector after the
-                // drag for non-target columns.
-                {
-                    let widths = self.state.widths.borrow().clone();
-                    let mut overs = self.state.column_overrides.borrow_mut();
-                    overs.resize(widths.len(), None);
-                    for (j, &w) in widths.iter().enumerate() {
-                        if overs[j].is_none() {
-                            overs[j] = Some(w);
-                        }
-                    }
-                }
-                self.drag_resize.set(Some((col, content_x, cw)));
-                set_cursor_icon(CursorIcon::ResizeHorizontal);
-                crate::animation::request_draw();
-                return EventResult::Consumed;
-            }
-        }
-
-        if let Event::MouseUp {
-            pos,
-            button: MouseButton::Left,
-            ..
-        } = event
-        {
-            if in_header(pos.y) {
-                let content_x = pos.x + h_offset;
-                let hit = self.state.widths.borrow()[..].span_at(content_x);
-                if let Some(column) = hit {
-                    let local_x = content_x - column.start;
-                    let local_y = pos.y - header_y;
-                    if let Some(cb) = self.header_click.borrow_mut().as_mut() {
-                        let r = cb(column.line, local_x, local_y);
-                        if r.is_consumed() {
-                            crate::animation::request_draw();
-                        }
-                        return r;
-                    }
-                }
-            }
-        }
-        EventResult::Ignored
+        self.on_header_event(event)
     }
 }
 
