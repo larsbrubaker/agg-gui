@@ -46,16 +46,25 @@ impl TextArea {
     /// its first character. No filter installed, or an empty `s` (a plain
     /// deletion of the selection) → all of it.
     pub(super) fn text_filter_cut<'a>(&self, s: &'a str) -> Option<&'a str> {
+        let st = self.edit.borrow();
+        let (lo, hi) = super::caret_api::settled_range(&st);
+        self.text_filter_cut_between(&st.text[..lo], s, &st.text[hi..])
+    }
+
+    /// [`text_filter_cut`](Self::text_filter_cut) of `s` put between `head`
+    /// and `tail`, whatever the text and selection are now.
+    pub(super) fn text_filter_cut_between<'a>(
+        &self,
+        head: &str,
+        s: &'a str,
+        tail: &str,
+    ) -> Option<&'a str> {
         let Some(filter) = &self.text_filter else {
             return Some(s);
         };
         if s.is_empty() {
             return Some(s);
         }
-        let st = self.edit.borrow();
-        let lo = st.cursor.min(st.anchor).min(st.text.len());
-        let hi = st.cursor.max(st.anchor).min(st.text.len());
-        let (head, tail) = (&st.text[..lo], &st.text[hi..]);
         let accepts = |part: &str| {
             let mut result = String::with_capacity(head.len() + part.len() + tail.len());
             result.push_str(head);

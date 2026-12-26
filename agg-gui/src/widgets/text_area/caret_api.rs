@@ -13,6 +13,23 @@
 //! byte-offset ↔ widget-local mapping these build on).
 
 use super::*;
+use crate::widgets::text_field_core::floor_char_boundary;
+
+/// The `(anchor, caret)` of `st` as places in its text. The buffer is shared
+/// and its owner may put them anywhere, inside a character or past the end;
+/// either then counts as the place before. Whoever cuts the text at them takes
+/// them from here, and an edit writes them back first
+/// ([`TextArea::settle_caret`]).
+pub(super) fn settled_ends(st: &TextEditState) -> (usize, usize) {
+    let floor = |at| floor_char_boundary(&st.text, at);
+    (floor(st.anchor), floor(st.cursor))
+}
+
+/// The selection of `st` in order, by its [`settled_ends`].
+pub(super) fn settled_range(st: &TextEditState) -> (usize, usize) {
+    let (anchor, caret) = settled_ends(st);
+    (anchor.min(caret), anchor.max(caret))
+}
 
 /// Byte offset of character `char_index` in `text`, clamped to its end.
 pub(super) fn byte_of_char(text: &str, char_index: usize) -> usize {
@@ -23,7 +40,7 @@ pub(super) fn byte_of_char(text: &str, char_index: usize) -> usize {
 
 /// Character index of byte offset `byte` in `text`.
 fn char_of_byte(text: &str, byte: usize) -> usize {
-    text[..byte.min(text.len())].chars().count()
+    text[..floor_char_boundary(text, byte)].chars().count()
 }
 
 /// C#'s index setters take any `int`: below zero is the start, past the end
@@ -122,10 +139,16 @@ impl TextArea {
         self.clipboard_copy();
     }
 
-    /// The selection as `(anchor, caret)` byte offsets.
+    /// The selection as `(anchor, caret)` byte offsets ([`settled_ends`]).
     pub(super) fn anchor_and_caret(&self) -> (usize, usize) {
-        let st = self.edit.borrow();
-        (st.anchor, st.cursor)
+        settled_ends(&self.edit.borrow())
+    }
+
+    /// Put the anchor and caret where they count ([`settled_ends`]), before an
+    /// edit there.
+    pub(super) fn settle_caret(&self) {
+        let mut st = self.edit.borrow_mut();
+        (st.anchor, st.cursor) = settled_ends(&st);
     }
 
     /// Put the selection at `(anchor, caret)` byte offsets (clamped to the
@@ -134,8 +157,8 @@ impl TextArea {
     pub(super) fn set_anchor_and_caret(&mut self, anchor: usize, caret: usize) {
         let target = {
             let st = self.edit.borrow();
-            let floor = crate::widgets::text_field_core::floor_char_boundary;
-            (floor(&st.text, anchor), floor(&st.text, caret))
+            let floor = |at| floor_char_boundary(&st.text, at);
+            (floor(anchor), floor(caret))
         };
         if target == self.anchor_and_caret() {
             return;
@@ -153,16 +176,15 @@ impl TextArea {
     /// Current selection as a sorted `[start, end)` byte range, or `None` when
     /// nothing is selected.
     pub fn selection(&self) -> Option<(usize, usize)> {
-        self.edit.borrow().selection_range()
+        let (lo, hi) = settled_range(&self.edit.borrow());
+        (lo < hi).then_some((lo, hi))
     }
 
     /// The currently-selected substring (empty when there is no selection).
     pub fn selected_text(&self) -> String {
         let st = self.edit.borrow();
-        match st.selection_range() {
-            Some((lo, hi)) => st.text[lo..hi].to_string(),
-            None => String::new(),
-        }
+        let (lo, hi) = settled_range(&st);
+        st.text[lo..hi].to_string()
     }
 
     /// Collapse the selection and place the cursor at the very start.

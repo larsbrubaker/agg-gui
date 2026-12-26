@@ -36,11 +36,9 @@ impl TextArea {
     /// byte offset lives on.  Returns `(0, 0)` on empty content.
     ///
     /// The first row with `start <= byte_pos <= end` (a position at a soft
-    /// wrap is the end of the row before it), else the last row. Rows are in
-    /// text order with starts and ends that never decrease, so that row is
-    /// the first whose end reaches `byte_pos`, found in the line index
-    /// (`rows.rs`): the caret's row is looked up on every key and paint of a
-    /// file of millions.
+    /// wrap is the end of the row before it); in the spaces a wrap hides, the
+    /// row they follow. Found in the line index (`rows.rs`): the caret's row
+    /// is looked up on every key and paint of a file of millions.
     pub(super) fn line_for_cursor(&self, byte_pos: usize) -> usize {
         self.rows().row_for_byte(byte_pos)
     }

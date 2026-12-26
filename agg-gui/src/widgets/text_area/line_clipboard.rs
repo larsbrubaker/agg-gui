@@ -140,6 +140,7 @@ impl TextArea {
         // selection it displaced) before reading the caret or the selection,
         // as the ordinary paste the caller falls back to would.
         self.end_composition(true);
+        self.settle_caret();
         if self.selection().is_some_and(|(lo, hi)| lo != hi) {
             return false;
         }

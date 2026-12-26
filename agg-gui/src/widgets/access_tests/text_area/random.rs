@@ -40,12 +40,16 @@ const PIECES: [&str; 16] = [
 
 /// The lines told are those of an area made for the text as it is now.
 pub(super) fn assert_as_new(page: &Page, wrap: bool, what: &str) {
-    let text = page.text();
-    let lines = page.lines();
     let new = TextArea::new(sans())
-        .with_text(text.as_str())
+        .with_text(page.text())
         .with_word_wrap(wrap);
-    let new = Page::new(new).lines();
+    assert_like(page, &Page::new(new), what);
+}
+
+/// The lines told are those of `new`, scrolled or not.
+pub(super) fn assert_like(page: &Page, new: &Page, what: &str) {
+    let text = page.text();
+    let (lines, new) = (page.lines(), new.lines());
     let texts = |lines: &[Line]| lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&lines).concat(), text, "{what}");
     assert_eq!(texts(&lines), texts(&new), "{what}");

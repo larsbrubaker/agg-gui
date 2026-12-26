@@ -11,7 +11,8 @@
 //! `on_edit_complete` mirrors `TextField`'s `on_edit_complete`: it fires once
 //! when focus leaves after the text changed since focus was gained. Unlike
 //! `TextField`, no key commits — Enter (with or without modifiers) inserts a
-//! newline in a multi-line editor, so focus loss is the only commit point.
+//! newline in a multi-line editor, so focus loss is the only commit point,
+//! but for a text a screen reader sets where the focus is not.
 
 use super::*;
 
@@ -45,7 +46,8 @@ impl TextArea {
     ///
     /// Mirrors `TextField::on_edit_complete`, except that no key commits:
     /// Enter (including Ctrl/Cmd+Enter) inserts a newline in a `TextArea`, so
-    /// focus loss is the only trigger.
+    /// focus loss is the only trigger. A text a screen reader sets while the
+    /// area does not have the focus fires it at once.
     pub fn on_edit_complete(mut self, cb: impl FnMut(&str) + 'static) -> Self {
         self.on_edit_complete = Some(Box::new(cb));
         self
@@ -72,10 +74,20 @@ impl TextArea {
             return;
         }
         self.epoch_on_focus = epoch;
-        let t = self.text();
-        if self.text_on_focus.as_deref().unwrap_or("") == t {
+        if self.text_on_focus.as_deref().unwrap_or("") != self.edit.borrow().text {
+            self.notify_edit_complete();
+        }
+    }
+
+    /// Fire `on_edit_complete` and take the text as it is for the one the next
+    /// edit starts from. At once for a text a client sets while the area does
+    /// not have the focus, as no focus loss follows that (`access.rs`).
+    pub(super) fn notify_edit_complete(&mut self) {
+        if self.on_edit_complete.is_none() {
             return;
         }
+        self.epoch_on_focus = self.edit.borrow().epoch;
+        let t = self.text();
         self.text_on_focus = Some(t.clone());
         if let Some(mut cb) = self.on_edit_complete.take() {
             cb(&t);

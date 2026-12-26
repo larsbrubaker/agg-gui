@@ -152,7 +152,7 @@ fn bring_up(area: &TextArea, kept: &mut Option<Box<Told>>) -> Option<()> {
         }
     }
     let old = old.as_deref();
-    let span = old.and_then(|told| told.span_to(area, &st));
+    let (span, is_compared) = old.map_or((None, false), |told| told.span_to(area, &st));
     let part = match &wanted {
         Some(wanted) => {
             let followed = old.and_then(|told| told.part.clone().follow(span, told.len, lines));
@@ -166,6 +166,7 @@ fn bring_up(area: &TextArea, kept: &mut Option<Box<Told>>) -> Option<()> {
         part: part.range.clone(),
         old: old.filter(|told| told.look == look),
         span,
+        is_compared,
         made: Vec::new(),
         notes: Vec::new(),
         reused: None,
@@ -216,19 +217,20 @@ fn moved(span: Option<Span>, at: usize) -> usize {
 }
 
 impl Told {
-    /// The edit that made the text now of the one told; `None` when it is the
-    /// same.
-    fn span_to(&self, area: &TextArea, now: &TextEditState) -> Option<Span> {
+    /// The edit that made the text now of the one told, `None` when it is the
+    /// same; and whether that was found by comparing the two, which sees
+    /// nothing of what is before or after the part told.
+    fn span_to(&self, area: &TextArea, now: &TextEditState) -> (Option<Span>, bool) {
         if self.epoch == now.epoch {
-            return None;
+            return (None, false);
         }
         let history = area.history.try_inner();
         let chain = history
             .filter(|history| Rc::ptr_eq(&history.edit, &area.edit))
             .and_then(|history| history.undo.journal().chain(self.epoch, now.epoch));
         match chain {
-            Some(chain) => cover(&chain.spans),
-            None => Some(self.compared_with(&now.text)),
+            Some(chain) => (cover(&chain.spans), false),
+            None => (Some(self.compared_with(&now.text)), true),
         }
     }
 
@@ -315,6 +317,8 @@ struct Making<'a> {
     /// The lines told before, made for the same look.
     old: Option<&'a Told>,
     span: Option<Span>,
+    /// The `span` was found by comparing ([`Told::span_to`]).
+    is_compared: bool,
     /// The lines so far, not placed yet.
     made: Vec<AccessTextLine>,
     notes: Vec<Note>,
@@ -460,7 +464,11 @@ impl<'a> Making<'a> {
             text: text.get(whole.start..shown_end)?.trim_end(),
             pens: Some(&row.pens),
         };
-        let known = self.old.and_then(|old| old.long_at(whole.start));
+        // The places in a row told from its middle on depend on what is before
+        // that, of which a comparison knows nothing.
+        let is_seen = |old: &&Told| !self.is_compared || whole.start >= old.part.range.start;
+        let known = self.old.filter(is_seen);
+        let known = known.and_then(|old| old.long_at(whole.start));
         let known = known.map(|long| (long, self.span));
         let (mut xs, long) = boundaries(self.area, text, &row, range.clone(), known)?;
         self.long.extend(long);

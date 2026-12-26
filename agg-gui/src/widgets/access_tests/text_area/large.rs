@@ -197,6 +197,38 @@ fn typing_into_a_long_line_leaves_it_as_made_anew() {
     }
 }
 
+/// Of a line told from its middle on, a text loaded anew is compared from there
+/// only, and what differs before that moves everything after it.
+#[test]
+fn a_long_line_loaded_with_a_change_before_the_part_is_measured_anew() {
+    let text = "ill fill ".repeat(ACCESS_TEXT_LIMIT / 3);
+    let area = TextArea::new(sans())
+        .with_text(text.as_str())
+        .with_word_wrap(false);
+    let mut page = Page::focused(area);
+    page.put_caret(text.len() / 2);
+    page.screen.painted_frame();
+    let (from, told) = (page.told_from(), page.told());
+    assert!(from > 1_000);
+    let is_drawn_there = |page: &Page| {
+        let (line, character) = page.caret();
+        let drawn = page.screen.app.ime_cursor_area().expect("a caret").x;
+        let told = page.lines()[line].xs[character];
+        eprintln!(
+            "told {told} drawn {drawn} first {} caret {character}",
+            page.lines()[line].xs[0]
+        );
+        assert!((told - drawn).abs() < 0.1, "told {told}, drawn {drawn}");
+    };
+    is_drawn_there(&page);
+    let wider = format!("{}{}{}", &text[..100], "W".repeat(100), &text[200..]);
+    page.area()
+        .set_text_as_undo_baseline(&wider, text.len() / 2);
+    page.screen.painted_frame();
+    assert_eq!((page.told_from(), page.told()), (from, told));
+    is_drawn_there(&page);
+}
+
 /// What an update of the tree costs with a client, beside the layout and paint
 /// that are due without one. Run in release:
 /// `cargo test --release -p agg-gui --lib cost_of_a_text_area -- --ignored --nocapture`.
@@ -238,17 +270,25 @@ fn cost_of_a_text_area() {
             state.borrow_mut().cursor = middle;
             state.borrow_mut().anchor = middle;
             let mut pixels = crate::Framebuffer::new(400, 600);
-            let mut draw = |app: &mut App| {
+            let mut size = VIEW;
+            let mut draw = |app: &mut App, size: Size| {
                 let start = Instant::now();
-                app.layout(VIEW);
+                app.layout(size);
                 app.paint(&mut crate::GfxCtx::new(&mut pixels));
                 start.elapsed()
             };
-            draw(&mut app);
+            draw(&mut app, size);
             app.on_key_down(Key::ArrowLeft, Modifiers::default());
-            draw(&mut app);
+            draw(&mut app, size);
             let mut tree = AccessTree::new();
-            for what in ["first", "at rest", "a letter", "a caret move", "a scroll"] {
+            for what in [
+                "first",
+                "at rest",
+                "a letter",
+                "a caret move",
+                "a scroll",
+                "a resize",
+            ] {
                 let (mut frames, mut updates): (Vec<Duration>, Vec<Duration>) = Default::default();
                 for _ in 0..if what == "first" { 1 } else { 9 } {
                     let start = Instant::now();
@@ -256,10 +296,11 @@ fn cost_of_a_text_area() {
                         "a letter" => app.on_key_down(Key::Char('x'), Modifiers::default()),
                         "a caret move" => app.on_key_down(Key::ArrowDown, Modifiers::default()),
                         "a scroll" => app.on_mouse_wheel(200.0, 300.0, -1.0),
+                        "a resize" => size.width -= 3.0,
                         _ => {}
                     }
                     let event = start.elapsed();
-                    frames.push(event + draw(&mut app));
+                    frames.push(event + draw(&mut app, size));
                     let start = Instant::now();
                     tree.update(&app, "Test");
                     updates.push(start.elapsed());

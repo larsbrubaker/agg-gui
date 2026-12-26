@@ -203,14 +203,15 @@ impl<'a> Rows<'a> {
 
     /// The row the caret at byte `b` is drawn on: the first row with
     /// `start <= b <= end` (a position at a soft wrap is the end of the row
-    /// before it), else the last row. Rows are in text order with starts and
-    /// ends that never decrease, so it is the first row whose end reaches
-    /// `b`, when that row starts at or before `b`.
+    /// before it), else, in the spaces a wrap hides, the row they follow.
+    /// Rows are in text order with starts and ends that never decrease, so it
+    /// is the first row whose end reaches `b`, or the one before when that
+    /// starts past `b`. Past the end of the text it is the last row.
     pub(super) fn row_for_byte(&self, b: usize) -> usize {
         let i = self.first_ending_at_or_after(b);
         match self.get(i) {
             Some(r) if r.start <= b => i,
-            _ => self.len().saturating_sub(1),
+            _ => i.saturating_sub(1),
         }
     }
 }

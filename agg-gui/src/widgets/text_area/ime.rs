@@ -135,9 +135,17 @@ impl TextArea {
         let st = self.edit.borrow();
         let caret = match &self.composition {
             Some(c) => c.start,
-            None => st.cursor.min(st.anchor),
+            None => super::caret_api::settled_range(&st).0,
         };
         st.text.get(..caret.min(st.text.len())).map(str::to_string)
+    }
+
+    /// How long the [`committed_text`](Self::committed_text) is, in bytes.
+    pub(super) fn committed_len(&self) -> usize {
+        let len = self.edit.borrow().text.len();
+        self.composition
+            .as_ref()
+            .map_or(len, |c| (len + c.replaced.len()).saturating_sub(c.len))
     }
 
     /// Take over a dictation from the area this one replaced
@@ -237,8 +245,7 @@ impl TextArea {
                     }
                     None => {
                         let mut st = self.edit.borrow_mut();
-                        let lo = st.cursor.min(st.anchor).min(st.text.len());
-                        let hi = st.cursor.max(st.anchor).min(st.text.len());
+                        let (lo, hi) = super::caret_api::settled_range(&st);
                         let replaced = st.text[lo..hi].to_string();
                         st.text.replace_range(lo..hi, "");
                         (lo, replaced.clone(), replaced)

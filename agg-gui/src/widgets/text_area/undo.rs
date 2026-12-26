@@ -129,9 +129,11 @@ impl TextArea {
     /// through the shared state by someone else becomes a step of its own.
     /// Called by every edit funnel (and undo and redo) before it changes the
     /// text. A composition shown in the buffer is cancelled first, so the
-    /// preedit is never part of a step and its range is never left stale.
+    /// preedit is never part of a step and its range is never left stale. Then
+    /// the caret and anchor are put where an edit can cut the text.
     pub(super) fn begin_undoable_edit(&mut self) {
         self.end_composition(true);
+        self.settle_caret();
         let st = self.edit.borrow();
         let mut history = self.history.inner_mut();
         history.undo.catch_up(&st);

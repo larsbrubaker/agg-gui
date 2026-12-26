@@ -36,6 +36,12 @@
 //! the screen, and the user has to hear what is being composed. Setting the
 //! text cancels it first, which puts back what it replaced; selecting is
 //! refused, as it would cut the composition off from its caret.
+//!
+//! # Without the focus
+//!
+//! An area that does not have the focus has been left already, so a text a
+//! client sets there is also the end of the edit: `on_edit_complete` is told
+//! at once.
 
 mod lines;
 mod measure;
@@ -49,7 +55,7 @@ pub(super) use lines::AccessCache;
 
 impl TextArea {
     /// The [`Widget::access_node`] of the area, holding its right-click menu
-    /// while that is open.
+    /// or its suggestion list while that is open.
     pub(super) fn describe_for_access(&self) -> AccessNode {
         let mut node = AccessNode::new(AccessRole::MultilineTextInput)
             .with_disabled(!self.enabled_now())
@@ -67,19 +73,31 @@ impl TextArea {
             for part in menu.virtual_children {
                 node = node.with_virtual_child(part);
             }
+        } else if let Some(list) = self.suggest_told() {
+            node = list.describe_access(node);
         }
         node
     }
 
     /// The [`Widget::perform_access_action`] of the area. While its menu is
-    /// open only the menu acts, as with the keys.
+    /// open only the menu acts, as with the keys; then its suggestion list
+    /// takes what is its own.
     pub(super) fn perform_for_access(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
-        if part.is_some() || self.context_menu.is_open() {
+        if self.context_menu.is_open() {
             let (done, chosen) = self.context_menu.perform_access_action(action, part);
             if let Some(chosen) = chosen {
                 self.apply_text_menu_action(chosen);
             }
             return done;
+        }
+        if !self.enabled_now() {
+            return false;
+        }
+        if self.suggest_access(action, part) {
+            return true;
+        }
+        if part.is_some() {
+            return false;
         }
         match action {
             AccessAction::SetText(text) => self.replace_text_for_access(text),
@@ -107,29 +125,34 @@ impl TextArea {
     }
 
     /// Put `text` in place of all the text, as selecting all and pasting
-    /// does. Refused when nothing of it passes the text filter.
+    /// does. `false`, with all as it was, when the text is too long to be told
+    /// whole or nothing of the new one passes the text filter. Both are asked
+    /// of the text without a composition, which can hide a long selection.
     fn replace_text_for_access(&mut self, text: &str) -> bool {
-        let whole = self.edit.borrow().text.len() <= ACCESS_TEXT_LIMIT;
-        if self.read_only || !self.enabled_now() || !whole || !self.is_laid_out() {
+        self.drop_stale_composition();
+        let is_whole = self.committed_len() <= ACCESS_TEXT_LIMIT;
+        if self.read_only || !is_whole || !self.is_laid_out() {
             return false;
         }
+        let (text, _) = normalize_line_endings(text, 0);
+        let Some(text) = self.text_filter_cut_between("", &text, "") else {
+            return false;
+        };
+        let was = (!self.focused).then(|| self.committed_text());
         self.end_composition(true);
-        let epoch = self.edit.borrow().epoch;
-        let (anchor, caret) = self.anchor_and_caret();
         self.select_all_text();
         self.insert_str(text);
-        let done = self.edit.borrow().epoch != epoch;
-        if !done {
-            self.set_caret_anchor(caret, anchor);
+        if was.is_some_and(|was| was != self.edit.borrow().text) {
+            self.notify_edit_complete();
         }
         self.after_access_request();
-        done
+        true
     }
 
     /// Select from `anchor` to `caret`, as the arrow keys do.
     fn select_for_access(&mut self, anchor: usize, caret: usize) -> bool {
         self.drop_stale_composition();
-        if !self.enabled_now() || self.composition.is_some() || !self.is_laid_out() {
+        if self.composition.is_some() || !self.is_laid_out() {
             return false;
         }
         let (anchor, caret) = {
@@ -143,8 +166,10 @@ impl TextArea {
     }
 
     /// What follows a key that edited or moved the caret (`event_impl.rs`).
-    /// A suggestion list and touch handles belong to the caret as it was.
+    /// A suggestion list, touch handles and a drag of the mouse belong to the
+    /// text and caret as they were.
     fn after_access_request(&mut self) {
+        self.selecting_drag = false;
         self.suggest_close();
         self.touch_selection.hide();
         self.ensure_cursor_visible();

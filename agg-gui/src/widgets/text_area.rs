@@ -65,9 +65,13 @@
 //!     [`TextAreaHistory`] handle ([`with_history`](TextArea::with_history),
 //!     `history.rs`), so an area rebuilt on it continues both.
 //!
-//! Deferred (known gaps, filed for later polish):
-//!   * input-method composition;
-//!   * BiDi and RTL layout.
+//!   * input-method composition, shown in the text while it is composed
+//!     (`ime.rs`).
+//!
+//!   * for a screen reader, the text by visual lines, the selection and the
+//!     requests of both (`access.rs`).
+//!
+//! Deferred (a known gap, filed for later polish): BiDi and RTL layout.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -641,6 +645,8 @@ mod baseline_tests;
 #[cfg(test)]
 mod caret_api_tests;
 #[cfg(test)]
+mod caret_inside_tests;
+#[cfg(test)]
 mod caret_move_tests;
 #[cfg(test)]
 mod click_pen_tests;
@@ -654,6 +660,8 @@ mod edit_strip_tests;
 mod frame_tests;
 #[cfg(test)]
 mod frameless_band_tests;
+#[cfg(test)]
+mod hidden_space_tests;
 #[cfg(test)]
 mod highlight_cache_tests;
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! What a [`TextArea`] tells a screen reader of its text and does with one's
-//! requests, by real keys, clicks and paints. Texts told in part, and what an
-//! update costs, are in `text_area/large.rs`; random edits in
-//! `text_area/random.rs`.
+//! requests, by real keys, clicks and paints. In `text_area/`: texts told in
+//! part, and what an update costs (`large.rs`); an area that looks otherwise
+//! than it did (`look.rs`); random edits (`random.rs`); requests that come at a
+//! bad moment (`requests.rs`); and the suggestion list (`suggestions.rs`).
 
 use super::menu::{click_with, desktop, key, press};
 use super::*;
@@ -9,7 +10,10 @@ use crate::widgets::text_field_core::TextEditState;
 use crate::{Key, Modifiers, MouseButton, Point};
 
 mod large;
+mod look;
 mod random;
+mod requests;
+mod suggestions;
 
 const SANS: &[u8] = include_bytes!("../../../../demo/assets/LiberationSans-Regular.ttf");
 
@@ -281,7 +285,11 @@ fn an_empty_area_and_a_line_break_at_the_end_have_an_empty_line() {
 #[test]
 fn every_character_is_told_where_the_caret_is_drawn() {
     let words = "AVAWA fi ffl office. Tä\u{308}st, \t two  spaces  \nend";
-    let text = format!("{LONG_WORDS}\n{words}\nx{}y", "W".repeat(90));
+    // Among them rows so full that the wrap hides the spaces after them.
+    let spaces: String = (36..56)
+        .map(|n| format!("{}   b\n", "x".repeat(n)))
+        .collect();
+    let text = format!("{LONG_WORDS}\n{words}\n{spaces}x{}y", "W".repeat(90));
     for (font, wrap) in [(font(), true), (sans(), true), (sans(), false)] {
         for align in [TextHAlign::Left, TextHAlign::Center, TextHAlign::Right] {
             let area = TextArea::new(Arc::clone(&font))
