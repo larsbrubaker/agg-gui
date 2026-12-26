@@ -76,7 +76,11 @@ impl Widget for Popup {
         self.state.open.get()
     }
     fn access_node(&self) -> Option<AccessNode> {
-        let node = AccessNode::new(self.role).with_name("popup");
+        let node = AccessNode::new(self.role)
+            .with_name("popup")
+            .with_popup(AccessPopup::Menu)
+            .with_action(AccessActionKind::Click)
+            .with_action(AccessActionKind::Expand);
         if !self.state.open.get() {
             return Some(node);
         }
@@ -258,6 +262,23 @@ fn a_combo_box_open_in_a_dialog_has_the_focus_in_its_list() {
     assert_eq!(focused(&app), "Copy");
     state.open.set(false);
     assert_eq!(focused(&app), "popup");
+}
+
+/// Whatever is told to open its popup takes the focus first, as a press gives
+/// it; the menu bar leaves it where it is.
+#[test]
+fn opening_a_popup_focuses_what_takes_the_focus() {
+    for (role, focus) in [(AccessRole::ComboBox, 1), (AccessRole::MenuBar, 0)] {
+        for action in [AccessAction::Click, AccessAction::Expand] {
+            let (widget, state) = popup(role);
+            let mut app = field_and(widget);
+            let mut tree = AccessTree::new();
+            let id = named(&tree.update(&app, "Test"), "popup").id;
+            assert!(tree.perform(&mut app, id, &action));
+            assert_eq!(app.focused_path(), Some(&[focus][..]), "{role:?}");
+            assert_eq!(*state.asked.borrow(), [format!("{action:?} None")]);
+        }
+    }
 }
 
 /// Ask for the focus on the part `name`; whether it was done.

@@ -43,18 +43,7 @@ impl ComboBox {
                     // (`combo_box/item_enabled.rs`).
                     return EventResult::Consumed;
                 }
-                // Route through `set_selected` so the closed
-                // combo's preview label is rebuilt with the
-                // newly-selected per-item font (when item_fonts
-                // is set).  Direct `self.selected = i` would
-                // change the index without swapping the face,
-                // leaving the closed combo showing the new
-                // name in the OLD typeface — the bug visible
-                // when the System window's font picker showed
-                // e.g. "Bangers" in Cascadia Code.
-                self.set_selected(i);
-                self.close_list();
-                self.fire();
+                self.pick(i, true);
                 return EventResult::Consumed;
             }
             // Press outside the dropdown — close it, and consume the
@@ -64,6 +53,26 @@ impl ComboBox {
             return EventResult::Consumed;
         }
         EventResult::Ignored
+    }
+
+    /// Choose row `i` of the open list, close it and tell the app; of the row
+    /// that is selected already only when `again`, as a press does and Enter
+    /// does not. `false` when the list was replaced behind the open one: it
+    /// only closes then, since the row's number would mean another option.
+    pub(super) fn pick(&mut self, i: usize, again: bool) -> bool {
+        if self.is_replaced() {
+            self.close_list();
+            return false;
+        }
+        let tell = again || self.selected_index() != Some(i);
+        // Not `self.selected = i`: `set_selected` also gives the closed box the
+        // row's own font, where it has one.
+        self.set_selected(i);
+        self.close_list();
+        if tell {
+            self.fire();
+        }
+        true
     }
 
     /// A middle or right press.  Middle in the open list starts a drag-scroll;

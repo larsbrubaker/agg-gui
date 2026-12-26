@@ -7,7 +7,9 @@
 //! list with [`ComboBox::with_options_cell`], which `layout()` reads every
 //! frame (the same pattern as `with_selected_cell`; the options are applied
 //! before the selected cell, so an index written with a new list means a row
-//! of that list).
+//! of that list).  An open list keeps its rows until it closes; picking one of
+//! them after the cell changed only closes it, since its index would name a row
+//! of the new list.
 //!
 //! Split out of `combo_box.rs` to keep that file under the 800-line limit.
 
@@ -96,6 +98,13 @@ impl ComboBox {
         self.options.get(self.selected).map(String::as_str)
     }
 
+    /// The bound options cell holds another list than the one shown.
+    pub(super) fn is_replaced(&self) -> bool {
+        self.options_cell
+            .as_ref()
+            .is_some_and(|cell| *cell.borrow() != self.options)
+    }
+
     /// Take the bound options cell's list when it changed (`layout()`).
     pub(super) fn sync_options_cell(&mut self) {
         let Some(cell) = &self.options_cell else {
@@ -158,5 +167,43 @@ mod tests {
         combo.layout(Size::new(200.0, 40.0));
         assert_eq!(combo.options(), ["A", "B", "C"]);
         assert_eq!(combo.selected_text(), Some("B"));
+    }
+    /// The rows still shown are the old list's; their numbers mean other
+    /// options to the host by now.
+    #[test]
+    fn a_list_replaced_while_open_closes_without_picking() {
+        let modifiers = crate::event::Modifiers::default();
+        let press = Event::MouseDown {
+            pos: Point::new(20.0, -1.5 * ITEM_H),
+            button: MouseButton::Left,
+            modifiers,
+        };
+        let enter = Event::KeyDown {
+            key: Key::Enter,
+            modifiers,
+        };
+        for (pick, replaced) in [(&press, true), (&enter, true), (&press, false)] {
+            let options = Rc::new(RefCell::new(Vec::new()));
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let log = Rc::clone(&picked);
+            let mut combo = ComboBox::new(vec!["A", "B", "C"], 0, font())
+                .with_options_cell(Rc::clone(&options))
+                .on_change(move |i| log.borrow_mut().push(i));
+            combo.layout(Size::new(200.0, 40.0));
+            combo.open_list(true);
+            combo.on_event(&Event::KeyDown {
+                key: Key::ArrowDown,
+                modifiers,
+            });
+            if replaced {
+                options.borrow_mut().insert(0, "New".into());
+            }
+            combo.on_event(pick);
+            assert!(!combo.is_open());
+            let expected: &[usize] = if replaced { &[] } else { &[1] };
+            assert_eq!(*picked.borrow(), expected, "{pick:?}");
+            combo.layout(Size::new(200.0, 40.0));
+            assert_eq!(combo.options().len(), 3 + usize::from(replaced));
+        }
     }
 }

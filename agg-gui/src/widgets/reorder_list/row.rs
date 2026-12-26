@@ -12,11 +12,21 @@
 //!
 //! Events pass straight through: the wrapper hits where its row's bounds
 //! are and handles nothing itself.
+//!
+//! To a screen reader the wrapper is the list item, which holds what the
+//! caller's row reports. A tap on it is the list's, so the wrapper shares the
+//! list's callback ([`TapSlot`]) and is told its place whenever rows move.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::TapCallback;
+use crate::access::{AccessAction, AccessActionKind, AccessNode, AccessPosition, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult};
 use crate::geometry::{Rect, Size};
+use crate::layout_props::WidgetBase;
 use crate::widget::Widget;
 
 /// Corner radius of the lifted row's card.
@@ -28,8 +38,39 @@ const SHADOW_DROP: f64 = 3.0;
 /// Rings the soft shadow is drawn with.
 const SHADOW_RINGS: usize = 5;
 
+/// The list's `on_tap`, run for a tap by the list and for one a screen reader
+/// asks for by the row.
+#[derive(Default)]
+pub(super) struct TapSlot(RefCell<Option<TapCallback>>);
+
+impl TapSlot {
+    pub(super) fn set(&self, cb: TapCallback) {
+        *self.0.borrow_mut() = Some(cb);
+    }
+
+    pub(super) fn is_set(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
+    /// Tell the app row `row` was tapped; `false` when it does not listen.
+    pub(super) fn run(&self, row: usize) -> bool {
+        // Not borrowed across the call: the callback is the app's code.
+        let Some(mut cb) = self.0.take() else {
+            return false;
+        };
+        cb(row);
+        self.0.borrow_mut().get_or_insert(cb);
+        true
+    }
+}
+
 pub(super) struct ReorderRow {
     bounds: Rect,
+    /// Tells this row from the others when they move.
+    base: WidgetBase,
+    on_tap: Rc<TapSlot>,
+    /// Its place in the list, kept by the list.
+    pub(super) place: AccessPosition,
     /// Always exactly one: the caller's row.
     children: Vec<Box<dyn Widget>>,
     /// The row's shown top, measured down from the list's top; `None` until
@@ -42,9 +83,12 @@ pub(super) struct ReorderRow {
 }
 
 impl ReorderRow {
-    pub(super) fn new(row: Box<dyn Widget>) -> Self {
+    pub(super) fn new(row: Box<dyn Widget>, on_tap: Rc<TapSlot>) -> Self {
         Self {
             bounds: Rect::default(),
+            base: WidgetBase::new(),
+            on_tap,
+            place: AccessPosition::new(0, 1),
             children: vec![row],
             shown_top: None,
             raised: false,
@@ -80,6 +124,27 @@ impl Widget for ReorderRow {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        let node = AccessNode::new(AccessRole::ListItem).with_position(self.place);
+        Some(match self.on_tap.is_set() {
+            // What can be clicked needs a name of its own.
+            true => node
+                .with_name_from_descendants()
+                .with_action(AccessActionKind::Click),
+            false => node,
+        })
+    }
+    fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
+        *action == AccessAction::Click && self.on_tap.run(self.place.index)
     }
 
     /// The row at the offered width and its own height.

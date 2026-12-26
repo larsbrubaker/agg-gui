@@ -18,8 +18,10 @@
 //! Module map: `node.rs` (data types), `flat.rs` (row cache), `row.rs`
 //! (row widgets), `input.rs` (mouse / keyboard handling), `api.rs` (public
 //! programmatic API and change events), `drag.rs` (drag and drop),
-//! `widget_impl.rs` (the `Widget` impl: layout, paint, dispatch).
+//! `widget_impl.rs` (the `Widget` impl: layout, paint, dispatch), `access.rs`
+//! (what a screen reader is told and can ask).
 
+mod access;
 mod api;
 mod drag;
 mod flat;
@@ -398,6 +400,18 @@ impl TreeView {
         self.flat.rows.get(flat_i).copied()
     }
 
+    /// The display rows inside the viewport, in part too: first and end.
+    fn rows_in_view(&self) -> (usize, usize) {
+        let (h, rh) = (self.viewport_h, self.row_height);
+        if rh <= 0.0 || h <= 0.0 {
+            return (0, 0);
+        }
+        let len = self.display_len();
+        let first = (self.scroll_offset / rh).floor().max(0.0) as usize;
+        let end = ((self.scroll_offset + h) / rh).ceil().max(0.0) as usize;
+        (first.min(len), end.min(len))
+    }
+
     /// Bottom edge (Y-up, TreeView-local) of display row `i`.
     fn row_y(&self, i: usize) -> f64 {
         self.viewport_h - (i as f64 + 1.0) * self.row_height + self.scroll_offset
@@ -479,10 +493,17 @@ impl TreeView {
             .and_then(|ni| self.flat.position_of(ni))
             .unwrap_or(0);
         let new_flat = (cur_flat as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize;
-        let ni = rows[new_flat].node_idx;
-        let changed = self.set_single_selection(ni);
-        // Scroll to keep the new row visible.
-        self.reveal_row_now(new_flat);
+        self.move_cursor_to(new_flat)
+    }
+
+    /// Move the cursor to visible row `flat_idx`, selecting it and keeping it
+    /// in view.  Returns whether the selection changed.
+    fn move_cursor_to(&mut self, flat_idx: usize) -> bool {
+        let Some(row) = self.flat.rows.get(flat_idx) else {
+            return false;
+        };
+        let changed = self.set_single_selection(row.node_idx);
+        self.reveal_row_now(flat_idx);
         changed
     }
 

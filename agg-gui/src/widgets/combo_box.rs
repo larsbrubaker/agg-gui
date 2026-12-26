@@ -7,7 +7,8 @@
 //! down by the dropdown.  While open the combo
 //! is modal: a press outside the list closes it and goes no further
 //! (`combo_box/press.rs`).  The keyboard follows agg-sharp's `DropDownList`
-//! (`combo_box/keyboard.rs`).
+//! (`combo_box/keyboard.rs`).  What a screen reader is told and can ask is in
+//! `combo_box/access.rs`.
 //!
 //! Text for the selected value and dropdown items is rendered through
 //! backbuffered [`Label`] children maintained in `selected_label` and
@@ -437,6 +438,7 @@ impl ComboBox {
     }
 }
 
+mod access;
 mod enabled;
 mod fit;
 mod geometry;
@@ -733,6 +735,17 @@ impl Widget for ComboBox {
             }
             _ => EventResult::Ignored,
         }
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
     }
 
     fn properties(&self) -> Vec<(&'static str, String)> {

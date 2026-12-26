@@ -125,7 +125,7 @@ impl ComboBox {
     }
 
     /// Move the highlight to row `idx` and scroll it into view.
-    fn highlight(&mut self, idx: usize) {
+    pub(super) fn highlight(&mut self, idx: usize) {
         self.key_highlight = idx;
         self.hovered_item = Some(idx);
         self.ensure_index_visible(idx);
@@ -140,14 +140,7 @@ impl ComboBox {
             return;
         }
         if idx < self.options.len() {
-            let changed = !self.has_selection || self.selected != idx;
-            if changed {
-                self.set_selected(idx);
-            }
-            self.close_list();
-            if changed {
-                self.fire();
-            }
+            self.pick(idx, false);
         } else {
             self.close_list();
         }

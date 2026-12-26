@@ -326,6 +326,7 @@ impl Walker<'_> {
     ) -> usize {
         let local = node.bounds.take().unwrap_or(local);
         node.description = node.description.as_deref().and_then(clean);
+        node.value = node.value.as_deref().and_then(clean);
         node.children_folded = false;
         node.name_from_descendants = false;
         node.active_child = None;

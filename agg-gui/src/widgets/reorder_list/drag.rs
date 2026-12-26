@@ -108,7 +108,7 @@ impl ReorderList {
         let touch = crate::touch_emulation::last_press_was_touch();
         let on_handle = self.handle_width.map_or(true, |w| pos.x <= w);
         let can_drag = !touch && on_handle;
-        if !can_drag && self.on_tap.is_none() {
+        if !can_drag && !self.on_tap.is_set() {
             return EventResult::Ignored;
         }
         self.press = Some(Press {
@@ -195,9 +195,7 @@ impl ReorderList {
         }
         // A click: the release must still be on the pressed row.
         if self.row_at_depth(self.depth_of(pos)) == Some(press.row) {
-            if let Some(cb) = self.on_tap.as_mut() {
-                cb(press.row);
-            }
+            self.on_tap.run(press.row);
         }
         EventResult::Consumed
     }
@@ -286,6 +284,7 @@ impl ReorderList {
         }
         let child = self.children.remove(from);
         self.children.insert(to, child);
+        self.number_rows();
         if from < self.heights.len() && to < self.heights.len() {
             let h = self.heights.remove(from);
             self.heights.insert(to, h);

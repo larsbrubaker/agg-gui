@@ -50,6 +50,9 @@ impl App {
     /// asked only to go on to a part that is not its active one. A part of an
     /// open popup is only highlighted by its widget: the focus stays on the
     /// field a menu left it on, unless the widget has it already.
+    ///
+    /// A widget told to open its popup takes the focus first, as a press gives
+    /// it, so that it is there when the popup closes.
     pub(crate) fn run_access_action(
         &mut self,
         path: &[usize],
@@ -76,6 +79,13 @@ impl App {
                 return true;
             }
         }
+        if virtual_child.is_none()
+            && matches!(action, AccessAction::Click | AccessAction::Expand)
+            && self.focuses_to_open(path)
+            && !self.focus_for_access(path)
+        {
+            return false;
+        }
         let done = deliver_action_from(self.root.as_mut(), path, action, virtual_child);
         self.remember_told_selection();
         done
@@ -90,6 +100,17 @@ impl App {
         self.set_focus(Some(path.to_vec()));
         crate::animation::request_draw();
         widget_at_path_ref(self.root.as_ref(), path).map(Identity::of) == asked
+    }
+
+    /// The widget at `path` opens a popup and takes the focus when pressed.
+    fn focuses_to_open(&self, path: &[usize]) -> bool {
+        widget_at_path_ref(self.root.as_ref(), path).is_some_and(|widget| {
+            widget.is_focusable()
+                && !widget.keeps_focus_on_press()
+                && widget
+                    .access_node()
+                    .is_some_and(|node| node.popup.is_some())
+        })
     }
 
     /// The part the widget at `path` names as its active one.

@@ -193,14 +193,7 @@ impl Widget for TreeView {
             .clamp(0.0, (self.content_height - h).max(0.0));
 
         // Only the rows inside the viewport get a widget.
-        let display_len = self.display_len();
-        let (first, end) = if rh > 0.0 && h > 0.0 {
-            let first = (self.scroll_offset / rh).floor().max(0.0) as usize;
-            let end = ((self.scroll_offset + h) / rh).ceil().max(0.0) as usize;
-            (first.min(display_len), end.min(display_len))
-        } else {
-            (0, 0)
-        };
+        let (first, end) = self.rows_in_view();
 
         // Keep each row widget whose content is unchanged (its labels keep
         // their rasters); build the rest.
@@ -340,6 +333,17 @@ impl Widget for TreeView {
                 paint_ghost(ctx, &label, pos, content_w, rh, &font, fs, ic);
             }
         }
+    }
+
+    fn access_node(&self) -> Option<crate::access::AccessNode> {
+        Some(self.describe_access())
+    }
+    fn perform_access_action(
+        &mut self,
+        action: &crate::access::AccessAction,
+        part: Option<u64>,
+    ) -> bool {
+        self.run_access_action(action, part)
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {
