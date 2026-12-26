@@ -17,7 +17,7 @@ use super::{TreeView, TreeViewEvent, DRAG_THRESHOLD};
 
 impl TreeView {
     /// Flip `node_idx`'s expansion on the user's behalf and report it.
-    fn toggle_expanded_by_user(&mut self, node_idx: usize) {
+    pub(super) fn toggle_expanded_by_user(&mut self, node_idx: usize) {
         let expanded = !self.nodes[node_idx].is_expanded;
         self.nodes[node_idx].is_expanded = expanded;
         self.emit(if expanded {
@@ -27,7 +27,7 @@ impl TreeView {
         });
     }
 
-    fn emit_selection_changed(&mut self) {
+    pub(super) fn emit_selection_changed(&mut self) {
         let cursor = self.cursor_node;
         self.emit(TreeViewEvent::SelectionChanged { cursor });
     }

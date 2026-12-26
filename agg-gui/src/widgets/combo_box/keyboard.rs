@@ -125,7 +125,7 @@ impl ComboBox {
     }
 
     /// Move the highlight to row `idx` and scroll it into view.
-    fn highlight(&mut self, idx: usize) {
+    pub(super) fn highlight(&mut self, idx: usize) {
         self.key_highlight = idx;
         self.hovered_item = Some(idx);
         self.ensure_index_visible(idx);

@@ -1,8 +1,8 @@
 //! What the basic controls tell a screen reader and do for one, tested as a
 //! shell uses them: real widgets in an [`App`], laid out, read and operated
 //! through an [`AccessTree`]. This file holds the harness, the simple controls
-//! and the audit that every control has a name; `access_tests/slider.rs`,
-//! `access_tests/radio.rs` and `access_tests/window.rs` hold the rest.
+//! and the audit that every control has a name; the files in `access_tests/`
+//! hold the rest.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,8 +13,11 @@ use crate::access::*;
 use crate::text::Font;
 use crate::{App, Rect, Size, Widget};
 
+mod combo;
+mod list;
 mod radio;
 mod slider;
+mod tree;
 mod window;
 
 const FONT_BYTES: &[u8] = include_bytes!("../../../demo/assets/CascadiaCode.ttf");

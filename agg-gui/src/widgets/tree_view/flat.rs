@@ -100,6 +100,16 @@ impl FlatCache {
         }
     }
 
+    /// `idx` and its siblings in display order, and their parent, as of the last
+    /// [`refresh`](Self::refresh).
+    pub fn siblings(&self, idx: usize) -> (Option<usize>, &[usize]) {
+        match self.keys.get(idx) {
+            Some(key) if key.parent != usize::MAX => (Some(key.parent), self.children(key.parent)),
+            Some(_) => (None, &self.roots),
+            None => (None, &[]),
+        }
+    }
+
     /// Display position of `node_idx` among the visible rows, if visible.
     pub fn position_of(&self, node_idx: usize) -> Option<usize> {
         self.rows.iter().position(|r| r.node_idx == node_idx)

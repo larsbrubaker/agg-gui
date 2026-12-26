@@ -53,11 +53,19 @@
 //! pointer and its landing slot follows the moving content. The request is a
 //! framework capability rather than list code because any drag inside a
 //! scrolling page needs it, and only the `ScrollView` knows its viewport.
+//!
+//! # For a screen reader
+//!
+//! A list, and each row an item of it that says its place and holds what the
+//! row reports. With [`ReorderList::on_tap`] an item is called by its row's
+//! labels and a click on it is a tap (`row.rs`).
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use web_time::Instant;
 
+use crate::access::{AccessNode, AccessPosition, AccessRole};
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult, Key, Modifiers};
@@ -72,7 +80,7 @@ use crate::widgets::reorder_slots::{
 mod drag;
 mod row;
 
-use row::ReorderRow;
+use row::{ReorderRow, TapSlot};
 
 /// Logical px a mouse press must travel before it lifts the row.
 pub const DRAG_THRESHOLD: f64 = 4.0;
@@ -128,7 +136,8 @@ pub struct ReorderList {
     handle_width: Option<f64>,
     lift_fill: Option<Color>,
     on_reorder: Option<ReorderCallback>,
-    on_tap: Option<TapCallback>,
+    /// Shared with the rows, which a screen reader taps.
+    on_tap: Rc<TapSlot>,
 
     /// Each row's height and natural top (down from the list's top), and the
     /// list's height, from the last layout.
@@ -149,18 +158,19 @@ pub struct ReorderList {
 
 impl ReorderList {
     pub fn new(rows: Vec<Box<dyn Widget>>) -> Self {
-        Self {
+        let on_tap = Rc::<TapSlot>::default();
+        let mut list = Self {
             bounds: Rect::default(),
             base: WidgetBase::new(),
             children: rows
                 .into_iter()
-                .map(|r| Box::new(ReorderRow::new(r)) as Box<dyn Widget>)
+                .map(|r| Box::new(ReorderRow::new(r, Rc::clone(&on_tap))) as Box<dyn Widget>)
                 .collect(),
             gap: DEFAULT_REORDER_GAP,
             handle_width: None,
             lift_fill: None,
             on_reorder: None,
-            on_tap: None,
+            on_tap,
             heights: Vec::new(),
             tops: Vec::new(),
             content_h: 0.0,
@@ -169,7 +179,9 @@ impl ReorderList {
             settling: false,
             last_slide: None,
             key_row: Cell::new(None),
-        }
+        };
+        list.number_rows();
+        list
     }
 
     /// Space between rows (logical px).
@@ -203,8 +215,8 @@ impl ReorderList {
 
     /// Called when a row is tapped or clicked without being dragged (and
     /// none of its own controls took the press).
-    pub fn on_tap(mut self, cb: impl FnMut(usize) + 'static) -> Self {
-        self.on_tap = Some(Box::new(cb));
+    pub fn on_tap(self, cb: impl FnMut(usize) + 'static) -> Self {
+        self.on_tap.set(Box::new(cb));
         self
     }
 
@@ -253,6 +265,16 @@ impl ReorderList {
             .get_mut(index)?
             .as_any_mut()?
             .downcast_mut::<ReorderRow>()
+    }
+
+    /// Tell each row its place, after any change of the rows.
+    fn number_rows(&mut self) {
+        let count = self.children.len();
+        for index in 0..count {
+            if let Some(w) = self.wrapper_mut(index) {
+                w.place = AccessPosition::new(index, count);
+            }
+        }
     }
 
     /// A local Y-up position's depth below the list's top.
@@ -377,6 +399,7 @@ impl Widget for ReorderList {
 
     fn layout(&mut self, available: Size) -> Size {
         let width = available.width;
+        self.number_rows();
         self.heights.clear();
         self.tops.clear();
         let mut cursor = 0.0;
@@ -432,6 +455,10 @@ impl Widget for ReorderList {
             return EventResult::Consumed;
         }
         EventResult::Ignored
+    }
+
+    fn access_node(&self) -> Option<AccessNode> {
+        Some(AccessNode::new(AccessRole::List))
     }
 
     fn properties(&self) -> Vec<(&'static str, String)> {
