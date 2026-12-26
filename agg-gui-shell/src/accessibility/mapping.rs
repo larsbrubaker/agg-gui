@@ -24,9 +24,10 @@
 //! - a password: AccessKit masks one itself, but only when its characters
 //!   differ, so agg-gui's bullets go through as they are.
 //!
-//! AccessKit has one `SetValue` for numbers and texts. What it carries decides:
-//! a number is agg-gui's `SetValue`, for a slider, and a string its `SetText`,
-//! so a slider refuses a string and a text a number.
+//! AccessKit has one `SetValue` for numbers and texts, and Windows sets a slider
+//! by a string too (its Value pattern). So a string is agg-gui's `SetText` for a
+//! node that has a text, and for any other its `SetValue`, if it is a number. A
+//! number is always `SetValue`, never made a text.
 
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Orientation, Rect, Role,
@@ -280,11 +281,16 @@ pub(super) enum Asked {
 }
 
 /// What `request` asks of which node; `None` for a request agg-gui has no
-/// action for, or one about another tree than the window's.
-pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Asked)> {
+/// action for, or one about another tree than the window's. `has_text` says
+/// whether a node was told of with a text, which decides what a string means.
+pub(super) fn asked_action(
+    request: &ActionRequest,
+    has_text: impl FnOnce(AccessNodeId) -> bool,
+) -> Option<(AccessNodeId, Asked)> {
     if request.target_tree != TreeId::ROOT {
         return None;
     }
+    let node = AccessNodeId::from_raw(request.target_node.0)?;
     let action = match request.action {
         Action::Click => AccessAction::Click,
         Action::Focus => AccessAction::Focus,
@@ -295,9 +301,15 @@ pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Ask
         // Where it should come to lie is only a hint.
         Action::ScrollIntoView => AccessAction::ScrollIntoView,
         Action::SetValue => match request.data.as_ref()? {
-            ActionData::NumericValue(value) if value.is_finite() => AccessAction::SetValue(*value),
-            ActionData::Value(text) => AccessAction::SetText(text.to_string()),
-            _ => return None,
+            ActionData::Value(text) if has_text(node) => AccessAction::SetText(text.to_string()),
+            data => {
+                let value = match data {
+                    ActionData::NumericValue(value) => *value,
+                    ActionData::Value(text) => text.trim().parse().ok()?,
+                    _ => return None,
+                };
+                AccessAction::SetValue(Some(value).filter(|value| value.is_finite())?)
+            }
         },
         Action::SetTextSelection => {
             let Some(ActionData::SetTextSelection(selection)) = &request.data else {
@@ -307,11 +319,10 @@ pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Ask
                 anchor: asked_position(selection.anchor)?,
                 caret: asked_position(selection.focus)?,
             };
-            return Some((AccessNodeId::from_raw(request.target_node.0)?, asked));
+            return Some((node, asked));
         }
         _ => return None,
     };
-    let node = AccessNodeId::from_raw(request.target_node.0)?;
     Some((node, Asked::Action(action)))
 }
 

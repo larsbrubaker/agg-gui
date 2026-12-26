@@ -279,7 +279,10 @@ fn every_action_goes_there_and_back() {
     ] {
         let node = described_node(&AccessNode::new(AccessRole::Slider).with_action(kind));
         assert!(node.supports_action(theirs));
-        assert_eq!(asked(theirs, data), Some(ours));
+        assert_eq!(
+            asked_of(kind == AccessActionKind::SetText, theirs, data),
+            Some(ours)
+        );
     }
     assert!(!described_node(&AccessNode::new(AccessRole::Slider)).supports_action(Action::Click));
 }
@@ -293,9 +296,14 @@ fn request(action: Action, data: Option<ActionData>) -> ActionRequest {
     }
 }
 
-/// What a request on node 7 asks for.
+/// What a request on node 7, which has no text, asks for.
 fn asked(action: Action, data: Option<ActionData>) -> Option<AccessAction> {
-    let (id, asked) = asked_action(&request(action, data))?;
+    asked_of(false, action, data)
+}
+
+/// What a request on node 7 asks for.
+fn asked_of(has_text: bool, action: Action, data: Option<ActionData>) -> Option<AccessAction> {
+    let (id, asked) = asked_action(&request(action, data), |_| has_text)?;
     assert_eq!(Some(id), AccessNodeId::from_raw(7));
     match asked {
         Asked::Action(action) => Some(action),
@@ -303,18 +311,63 @@ fn asked(action: Action, data: Option<ActionData>) -> Option<AccessAction> {
     }
 }
 
-/// The number is for a slider, the string for a text: neither is taken for the
-/// other, so the node asked refuses the wrong one.
 #[test]
-fn a_value_is_a_number_or_a_text() {
+fn a_value_is_taken_as_a_number_or_as_its_text() {
     let set = |data| asked(Action::SetValue, data);
-    let number = |value| set(Some(ActionData::NumericValue(value)));
     let text = |text: &str| set(Some(ActionData::Value(text.into())));
-    assert_eq!(number(12.5), Some(AccessAction::SetValue(12.5)));
-    assert_eq!(text(" 12.5 "), Some(AccessAction::SetText(" 12.5 ".into())));
-    assert_eq!(text(""), Some(AccessAction::SetText(String::new())));
-    assert_eq!(number(f64::NAN), None);
+    assert_eq!(text(" 12.5 "), Some(AccessAction::SetValue(12.5)));
+    assert_eq!(text("loud"), None);
+    assert_eq!(text("inf"), None);
+    assert_eq!(set(Some(ActionData::NumericValue(f64::NAN))), None);
     assert_eq!(set(None), None);
+}
+
+#[test]
+fn a_string_for_a_text_stays_as_it_is_and_a_number_never_becomes_one() {
+    let set = |data| asked_of(true, Action::SetValue, Some(data));
+    for text in [" 12.5 ", "loud", ""] {
+        let asked = set(ActionData::Value(text.into()));
+        assert!(
+            asked == Some(AccessAction::SetText(text.into())),
+            "{text:?}"
+        );
+    }
+    let number = set(ActionData::NumericValue(12.5));
+    assert_eq!(number, Some(AccessAction::SetValue(12.5)));
+}
+
+/// Windows sets a slider through its Value pattern, by a string.
+#[test]
+fn a_slider_takes_a_string_through_the_publisher() {
+    use super::super::publisher::{Publisher, Request};
+    let set = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let slider = AccessNode::new(AccessRole::Slider).with_action(AccessActionKind::SetValue);
+    let mut probe = Probe::new(Some(slider));
+    probe.values = std::rc::Rc::clone(&set);
+    let mut app = App::new(Box::new(probe));
+    app.layout(VIEW);
+    let (requests, inbox) = std::sync::mpsc::channel();
+    let mut publisher = Publisher::new(inbox);
+    let mut id = None;
+    requests.send(Request::Activate).expect("it listens");
+    let title = || "Title".to_owned();
+    publisher.serve(&mut app, true, title, |make| {
+        let update = make();
+        id = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Slider)
+            .map(|(id, _)| *id);
+    });
+    for (text, done) in [("70", true), ("loud", false)] {
+        let asked = ActionRequest {
+            target_node: id.expect("the slider"),
+            ..request(Action::SetValue, Some(ActionData::Value(text.into())))
+        };
+        requests.send(Request::Action(asked)).expect("it listens");
+        assert_eq!(publisher.serve(&mut app, true, title, |_| {}), done);
+    }
+    assert_eq!(*set.borrow(), [70.0]);
 }
 
 #[test]
@@ -333,7 +386,7 @@ fn a_selection_is_asked_for_in_runs() {
             focus: place(focus),
         };
         let data = ActionData::SetTextSelection(selection);
-        asked_action(&request(Action::SetTextSelection, Some(data)))
+        asked_action(&request(Action::SetTextSelection, Some(data)), |_| true)
     };
     let place = |run, character| AccessTextPosition {
         run: AccessNodeId::from_raw(run).expect("not 0"),
@@ -346,7 +399,10 @@ fn a_selection_is_asked_for_in_runs() {
     let node = AccessNodeId::from_raw(7).expect("not 0");
     assert_eq!(ask((8, 3), (9, usize::MAX)), Some((node, asked)));
     assert_eq!(ask((0, 3), (9, 0)), None);
-    assert_eq!(asked_action(&request(Action::SetTextSelection, None)), None);
+    assert_eq!(
+        asked_action(&request(Action::SetTextSelection, None), |_| true),
+        None
+    );
 }
 
 #[test]
@@ -365,12 +421,12 @@ fn requests_agg_gui_cannot_do_are_ignored() {
         target_tree: TreeId(accesskit::Uuid::from_u128(1)),
         ..request(Action::Click, None)
     };
-    assert_eq!(asked_action(&elsewhere), None);
+    assert_eq!(asked_action(&elsewhere, |_| false), None);
     let no_node = ActionRequest {
         target_node: NodeId(0),
         ..request(Action::Click, None)
     };
-    assert_eq!(asked_action(&no_node), None);
+    assert_eq!(asked_action(&no_node, |_| false), None);
 }
 
 #[test]

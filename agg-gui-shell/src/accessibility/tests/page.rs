@@ -210,7 +210,8 @@ impl Client {
             target_node,
             data: Some(data),
         };
-        match asked_action(&request) {
+        let has_text = |id| self.ours.node(id).is_some_and(|node| node.text.is_some());
+        match asked_action(&request, has_text) {
             Some((id, Asked::Action(action))) => self.ours.perform(&mut self.app, id, &action),
             Some((id, Asked::Selection { anchor, caret })) => {
                 self.ours.select_text(&mut self.app, id, anchor, caret)

@@ -27,6 +27,8 @@ struct Probe {
     children: Vec<Box<dyn Widget>>,
     node: Rc<RefCell<Option<AccessNode>>>,
     clicks: Rc<Cell<u32>>,
+    /// The numbers it was set to.
+    values: Rc<RefCell<Vec<f64>>>,
     /// How often it was asked what it is: once per walk of the tree.
     walks: Rc<Cell<u32>>,
     layouts: Rc<Cell<u32>>,
@@ -39,6 +41,7 @@ impl Probe {
             children: Vec::new(),
             node: Rc::new(RefCell::new(node)),
             clicks: Rc::default(),
+            values: Rc::default(),
             walks: Rc::default(),
             layouts: Rc::default(),
         }
@@ -73,6 +76,10 @@ impl Widget for Probe {
     fn perform_access_action(&mut self, action: &AccessAction, _part: Option<u64>) -> bool {
         let click = *action == AccessAction::Click;
         self.clicks.set(self.clicks.get() + u32::from(click));
+        if let AccessAction::SetValue(value) = action {
+            self.values.borrow_mut().push(*value);
+            return true;
+        }
         click
     }
 }
