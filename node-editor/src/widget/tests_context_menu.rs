@@ -217,20 +217,52 @@ fn right_click_outside_the_selection_selects_only_that_node() {
     assert_eq!(memory.nodes[0].id, NodeId(1));
 }
 
+/// The menu is read and its row clicked as a shell does it, and the reported
+/// focus stays off it, since the editor takes no keys for it.
 #[test]
 fn a_screen_reader_reads_the_open_menu_and_runs_its_row() {
-    use agg_gui::{AccessAction, AccessRole};
-    let (mut editor, typed) = editor_with_two_nodes();
-    assert!(editor.access_node().is_none(), "nothing while it is closed");
-    right_click(&mut editor, 60.0, 240.0);
-    let node = editor.access_node().expect("the open menu");
-    let menu = &node.virtual_children[0];
-    assert_eq!(menu.node.role, AccessRole::Menu);
-    assert_eq!(node.active_child, Some(menu.key));
-    let delete = &menu.node.virtual_children[0];
-    assert_eq!(delete.node.name.as_deref(), Some("Delete"));
-    assert!(!editor.perform_access_action(&AccessAction::Click, Some(menu.key)));
-    assert!(editor.perform_access_action(&AccessAction::Click, Some(delete.key)));
-    assert_eq!(typed.lock().unwrap().nodes.len(), 1);
-    assert!(editor.access_node().is_none());
+    use agg_gui::{AccessAction, AccessRole, AccessTree, App};
+    let (editor, typed) = editor_with_two_nodes();
+    let mut app = App::new(Box::new(editor));
+    let pane = Size::new(400.0, 300.0);
+    app.layout(pane);
+    let mut tree = AccessTree::new();
+    let roles = |tree: &AccessTree| -> Vec<AccessRole> {
+        let nodes = tree.full().expect("updated").nodes;
+        nodes.iter().map(|n| n.node.role).collect()
+    };
+    tree.update(&app, "Nodes");
+    let closed = [AccessRole::Window, AccessRole::Group];
+    assert_eq!(roles(&tree), closed);
+    let before = tree.full().expect("updated");
+
+    // The app counts from the top of the window.
+    let (x, y, right) = (60.0, pane.height - 240.0, MouseButton::Right);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(x, y, right, Modifiers::default());
+    app.on_mouse_up(x, y, right, Modifiers::default());
+    app.layout(pane);
+    tree.update(&app, "Nodes");
+    let open = tree.full().expect("updated");
+    let named = |name: &str| {
+        let found = open
+            .nodes
+            .iter()
+            .find(|n| n.node.name.as_deref() == Some(name));
+        found.unwrap_or_else(|| panic!("no {name}: {open:?}"))
+    };
+    assert_eq!(
+        roles(&tree),
+        [closed[0], closed[1], AccessRole::Menu, AccessRole::MenuItem]
+    );
+    assert_eq!(open.nodes[1].id, before.nodes[1].id, "the same editor");
+    assert_eq!(open.focus, before.focus, "the menu is not the focus");
+    let menu = open.nodes[2].id;
+    assert!(!tree.perform(&mut app, menu, &AccessAction::Click));
+    assert!(tree.perform(&mut app, named("Delete").id, &AccessAction::Click));
+    let left: Vec<_> = typed.lock().unwrap().nodes.iter().map(|n| n.id).collect();
+    assert_eq!(left, [NodeId(2)]);
+    app.layout(pane);
+    tree.update(&app, "Nodes");
+    assert_eq!(roles(&tree), closed);
 }

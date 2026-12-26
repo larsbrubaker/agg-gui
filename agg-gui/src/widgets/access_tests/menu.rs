@@ -43,6 +43,8 @@ pub(super) fn press(screen: &mut Screen, at: Point) {
 struct Host {
     menu: PopupMenu,
     told: Log,
+    /// The open menu takes every event, as an app's should.
+    modal: bool,
 }
 
 type Shared = Rc<RefCell<Host>>;
@@ -72,7 +74,12 @@ impl Widget for HostWidget {
         &mut self.2
     }
     fn layout(&mut self, available: Size) -> Size {
-        Size::new(available.width, 40.0)
+        let size = Size::new(available.width, 40.0);
+        for child in &mut self.2 {
+            child.layout(size);
+            child.set_bounds(Rect::new(0.0, 0.0, size.width, size.height));
+        }
+        size
     }
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
         self.0.borrow_mut().menu.sync_root_origin(ctx);
@@ -82,7 +89,8 @@ impl Widget for HostWidget {
         menu.paint_local(ctx, font(), 14.0, current_viewport());
     }
     fn has_active_modal(&self) -> bool {
-        self.0.borrow().menu.is_open()
+        let host = self.0.borrow();
+        host.modal && host.menu.is_open()
     }
     fn hit_test_global_overlay(&self, _pos: Point) -> bool {
         self.has_active_modal()
@@ -95,7 +103,7 @@ impl Widget for HostWidget {
     }
     fn access_node(&self) -> Option<AccessNode> {
         let menu = &self.0.borrow().menu;
-        menu.host_access_node(AccessRole::Group, current_viewport())
+        Some(menu.host_access_node(AccessRole::Group, current_viewport()))
     }
     fn perform_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
         let mut host = self.0.borrow_mut();
@@ -110,12 +118,18 @@ impl Widget for HostWidget {
 
 /// `menu` hosted between two buttons, not open yet.
 fn hosting(menu: PopupMenu) -> (Screen, Shared, Log) {
+    hosting_around(menu, Vec::new())
+}
+
+/// [`hosting`], the host having `children`.
+fn hosting_around(menu: PopupMenu, children: Vec<Box<dyn Widget>>) -> (Screen, Shared, Log) {
     let told = Log::default();
     let host = Rc::new(RefCell::new(Host {
         menu,
         told: Rc::clone(&told),
+        modal: true,
     }));
-    let widget = HostWidget(Rc::clone(&host), Rect::default(), Vec::new());
+    let widget = HostWidget(Rc::clone(&host), Rect::default(), children);
     let mut screen = Screen::column(vec![
         Box::new(Button::new("above", font())),
         Box::new(widget),
@@ -146,10 +160,10 @@ fn ask(screen: &mut Screen, name: &str, action: AccessAction) -> bool {
 }
 
 #[test]
-fn a_host_is_reported_only_while_its_menu_is_open() {
+fn a_hosts_menu_is_reported_only_while_it_is_open() {
     let _desktop = desktop();
     let (mut screen, host, told) = hosting(PopupMenu::new(actions(&["Cut", "Copy"])));
-    let closed = ["Button above", "Button below"];
+    let closed = ["Button above", "Group -", "Button below"];
     assert_eq!(screen.outline(), closed);
     host.borrow_mut().menu.open_at_local(Point::new(30.0, 10.0));
     screen.painted_frame();
@@ -169,6 +183,34 @@ fn a_host_is_reported_only_while_its_menu_is_open() {
     assert!(ask(&mut screen, "Copy", AccessAction::Click));
     assert_eq!(*told.borrow(), ["Copy"]);
     assert_eq!(screen.outline(), closed);
+}
+
+/// A client keeps its place in a host's child by its id, which goes by the
+/// nodes above it.
+#[test]
+fn what_is_inside_a_host_stays_the_same_as_its_menu_opens_and_closes() {
+    let _desktop = desktop();
+    let field = TextField::new(font()).with_access_name("field");
+    let menu = PopupMenu::new(actions(&["Cut", "Copy"]));
+    let (mut screen, host, _) = hosting_around(menu, vec![Box::new(field)]);
+    // One that is not modal leaves the focus and the rest of the window.
+    host.borrow_mut().modal = false;
+    key(&mut screen, Key::Tab);
+    key(&mut screen, Key::Tab);
+    assert_eq!(screen.focused(), "field");
+    let id = screen.named("field").id;
+    let focus = |screen: &Screen| screen.tree.full().expect("updated").focus;
+    for _ in 0..2 {
+        let at = Point::new(30.0, 10.0);
+        host.borrow_mut().menu.open_at_local(at);
+        screen.painted_frame();
+        assert!(screen.find("Copy").is_some());
+        assert_eq!((screen.named("field").id, focus(&screen)), (id, id));
+        host.borrow_mut().menu.close();
+        screen.painted_frame();
+        assert!(screen.find("Copy").is_none());
+        assert_eq!((screen.named("field").id, focus(&screen)), (id, id));
+    }
 }
 
 /// The first frame after the menu opened already places it.
@@ -341,6 +383,36 @@ fn the_text_entry_is_the_active_part_while_the_highlight_is_on_it() {
     assert_eq!(*told.borrow(), ["Pear"]);
 }
 
+/// The pointer leaving the rows takes the highlight, not the typing.
+#[test]
+fn the_text_entry_stays_the_active_part_when_nothing_is_highlighted() {
+    let _desktop = desktop();
+    let mut items: Vec<MenuEntry> = vec![MenuItem::widget_row(0, 30.0).takes_text().into()];
+    items.extend(actions(&["Apple"]));
+    items.push(MenuItem::submenu("More", actions(&["Pear"])).into());
+    let mut menu = PopupMenu::new(items);
+    let field = TextField::new(font()).with_access_name("Search");
+    menu.set_row_widget(0, Box::new(field));
+    let (mut screen, host, _) = open(menu);
+    let apple = screen.named("Apple").bounds.center();
+    screen.app.on_mouse_move(apple.x, apple.y);
+    screen.painted_frame();
+    assert_eq!(screen.focused(), "Apple");
+    screen.app.on_mouse_move(395.0, 595.0);
+    screen.painted_frame();
+    assert_eq!(host.borrow().menu.state.hover_path, None);
+    assert!(host.borrow().menu.text_entry_focused());
+    assert_eq!(screen.focused(), "Search");
+    // The keys act on a submenu that has opened.
+    assert!(ask(&mut screen, "More", AccessAction::Expand));
+    let focus = screen.tree.full().expect("updated").focus;
+    let node = screen.tree.node(focus).expect("reported").node.clone();
+    assert_eq!(
+        (node.role, node.name.as_deref()),
+        (AccessRole::Menu, Some("More"))
+    );
+}
+
 /// A field with `text` in it, focused, with its menu open.
 fn field_menu(field: TextField) -> Screen {
     let mut screen = Screen::one(field.with_access_name("field"));
@@ -416,6 +488,35 @@ fn every_text_widget_has_its_menu_read() {
 }
 
 #[test]
+fn the_menu_of_an_image_in_markdown_is_read() {
+    let _desktop = desktop();
+    let (opened, mut open) = log::<String>();
+    let view = MarkdownView::new("![hero](hero.png)", font())
+        .with_image_provider(|_| Some((vec![255; 96 * 48 * 4], 96, 48)))
+        .on_image_open(move |url| open(url.to_owned()));
+    let mut screen = Screen::one(view);
+    screen.painted_frame();
+    assert_eq!(screen.outline(), ["Unknown -"]);
+    let view = screen.role(AccessRole::Unknown);
+    let at = Point::new(view.bounds.x + 20.0, view.bounds.y + 20.0);
+    click_with(&mut screen, at, MouseButton::Right);
+    assert_eq!(
+        screen.outline(),
+        [
+            "Unknown -",
+            "Menu -",
+            "MenuItem Copy Image",
+            "MenuItem Copy Image URL",
+            "MenuItem Open Image"
+        ]
+    );
+    assert_eq!(screen.role(AccessRole::Unknown).id, view.id);
+    assert!(ask(&mut screen, "Open Image", AccessAction::Click));
+    assert_eq!(*opened.borrow(), ["hero.png"]);
+    assert_eq!(screen.outline(), ["Unknown -"]);
+}
+
+#[test]
 fn the_menu_of_a_document_tab_is_read() {
     let _desktop = desktop();
     let (told, tell) = log::<DocumentTabsEvent>();
@@ -424,7 +525,7 @@ fn the_menu_of_a_document_tab_is_read() {
         .with_context_menu(|_, _| actions(&["Close", "Close others"]));
     let mut screen = Screen::one(strip);
     screen.painted_frame();
-    assert!(screen.outline().is_empty());
+    assert_eq!(screen.outline(), ["Group -"]);
     click_with(&mut screen, Point::new(20.0, 15.0), MouseButton::Right);
     assert!(ask(&mut screen, "Close others", AccessAction::Click));
     let event = told.borrow().last().cloned().expect("told");
@@ -432,5 +533,5 @@ fn the_menu_of_a_document_tab_is_read() {
         panic!("{event:?}");
     };
     assert_eq!((index, id, action.as_str()), (0, 7, "Close others"));
-    assert!(screen.outline().is_empty());
+    assert_eq!(screen.outline(), ["Group -"]);
 }

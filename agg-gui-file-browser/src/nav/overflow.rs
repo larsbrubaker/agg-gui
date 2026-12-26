@@ -20,6 +20,7 @@ use agg_gui::widgets::menu::MenuEntry;
 use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget, WidgetBase};
 
 use super::buttons::NAV_BUTTON_SIDE;
+use super::menu_button::{asks_to_toggle, menu_button_node};
 use crate::actions::BrowserAction;
 use crate::icon_button::BrowserIconButton;
 use crate::list::list_menu::{menu_actions, ListMenu, MenuScope};
@@ -94,6 +95,12 @@ impl OverflowButton {
         }
     }
 
+    /// Opens the menu below the button; answers whether it had rows to open with.
+    fn open(&mut self) -> bool {
+        let at = Point::new(0.0, 0.0);
+        self.menu.open(&self.state, MenuScope::Overflow, at)
+    }
+
     /// Whether the menu is open.
     pub fn menu_is_open(&self) -> bool {
         self.menu.is_open()
@@ -154,11 +161,25 @@ impl Widget for OverflowButton {
     fn has_active_modal(&self) -> bool {
         self.menu.is_open()
     }
-    /// The open menu, for a screen reader.
+    /// A button called by its name, holding the open menu.
     fn access_node(&self) -> Option<agg_gui::AccessNode> {
-        self.menu.access_node(agg_gui::AccessRole::Group)
+        let node = self.menu.access_node(agg_gui::AccessRole::Button);
+        let node = node.with_name(self.name.as_str());
+        Some(menu_button_node(node, &self.face, self.menu.is_open()))
     }
     fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {
+        if part.is_none() {
+            let open = self.menu.is_open();
+            if !asks_to_toggle(action, &self.face, open) {
+                return false;
+            }
+            if open {
+                self.menu.close();
+                agg_gui::animation::request_draw();
+                return true;
+            }
+            return self.open();
+        }
         self.menu.perform_access_action(action, part)
     }
     fn claims_pointer_exclusively(&self, _local_pos: Point) -> bool {
@@ -170,8 +191,7 @@ impl Widget for OverflowButton {
         }
         let result = self.face.on_event(event);
         if self.asked.replace(false) {
-            self.menu
-                .open(&self.state, MenuScope::Overflow, Point::new(0.0, 0.0));
+            self.open();
             return EventResult::Consumed;
         }
         result

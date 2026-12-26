@@ -11,9 +11,9 @@ published versions, which [Getting started](getting-started.md) uses, do not hav
 A screen reader tells its user what is in a window and operates it for them. agg-gui draws its own
 pixels, so the system sees one blank window unless the app says what is there.
 
-Most of that is done for you. Labels, buttons, checkboxes and the other simple controls say what
-they are, what state they are in and where they are, and they can be operated. A control that shows
-text is called by that text. Your part is to name the ones that show none.
+Most of that is done for you. Labels, buttons, checkboxes, menus, lists and most other controls say
+what they are, what state they are in and where they are, and they can be operated. A control that
+shows text is called by that text. Your part is to name the ones that show none.
 
 In a native app there is nothing to switch on. It is the `accessibility` feature of
 `agg-gui-shell`, on by default. If you set `default-features = false` on that crate, add
@@ -50,8 +50,9 @@ fn main() {
 }
 ```
 
-- Name text fields and combo boxes too. They are not fully covered yet, and the name is all that
-  says what they are for.
+- Name combo boxes, trees and reorderable lists too. The user hears a combo box's current choice,
+  but only the name says what the choice is about.
+- Name text fields. They are not fully covered yet, and the name is all that says what they are for.
 - A `Label` beside a switch does not name it. agg-gui does not know that the two belong together,
   so name the switch as well.
 - Say what the control is for, not what it is or how it is set. The screen reader adds "switch" and
@@ -150,13 +151,33 @@ examples, including a widget that draws several controls itself.
 
 A widget that only arranges others needs neither.
 
+If your widget opens a `PopupMenu` of its own, pass the menu on: return
+`Some(menu.host_access_node(...))` from `access_node`, and give the actions to
+`PopupMenu::perform_access_action`. If your widget has child widgets, return the node while the menu
+is closed too, or a screen reader loses its place in them when the menu opens. Menu bars and the
+right-click menus of text fields do all this for you.
+
+If your widget wraps one of agg-gui's, such as a `TreeView`, and forwards its calls by hand, forward
+these two methods as well.
+
+## Trees and long lists
+
+A `TreeView` reads each row's secondary text and tooltip after its name, for every row the user
+moves to. Keep them short.
+
+Moving to a row selects it, and Enter opens it, as with the keyboard. A click from a screen reader
+only selects.
+
 ## What is not covered yet
 
 - **Editing text.** A text field is reported with the name you give it, but not as a text field.
   Its text can't be read or changed through the screen reader.
-- **Menus and combo boxes.** Their rows are not reported.
-- **Lists, trees, tables and tabs.** The labels and buttons inside them are reported. Rows, columns
-  and which one is selected are not.
+- **Tables, tabs and segmented controls.** The labels and buttons inside them are reported. Rows,
+  columns and which one is selected are not.
+- **The file browser's files and folders.** Its menus are reported.
+- **Some details, depending on the system.** On macOS and Linux the user does not hear whether a
+  tree row is open or how deep it is, and on macOS not its place in the list ("5 of 1,000"). The
+  library agg-gui uses to reach the system does not pass these on there yet.
 - **The browser.** Only the native shell passes the information on.
 
 Testing so far has been through the macOS accessibility API, the interface that screen readers use

@@ -6,7 +6,7 @@
 //!
 //! ```ignore
 //! fn access_node(&self) -> Option<AccessNode> {
-//!     self.menu.host_access_node(AccessRole::Group, current_viewport())
+//!     Some(self.menu.host_access_node(AccessRole::Group, current_viewport()))
 //! }
 //! fn perform_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
 //!     let response = self.menu.perform_access_action(action, part, current_viewport());
@@ -15,6 +15,12 @@
 //!     done
 //! }
 //! ```
+//!
+//! A host with child widgets returns the node always, not only while the menu
+//! is open: the ids of all that is inside it go by the nodes above them, and a
+//! node that came and went would give every one a new id each time. The role is
+//! [`AccessRole::Unknown`] for a host that takes the focus, as it is reported
+//! when it says nothing, else [`AccessRole::Group`].
 //!
 //! `run_menu_response` is what the host does with the response to an event, so
 //! a row chosen here does exactly what a click on it does. One that has a node
@@ -46,21 +52,24 @@ use crate::widgets::access_toggled;
 
 use super::super::geometry::{item_at, item_at_path, PopupLayout};
 use super::super::model::{MenuEntry, MenuItem, MenuSelection};
+use super::super::row_widgets::text_row;
 use super::super::state::MenuResponse;
 use super::super::style::ShortcutFormat;
 use super::PopupMenu;
 
 impl PopupMenu {
     /// The node of a host widget that says nothing else of itself: one of
-    /// `role` holding the open menu, or `None` while it is closed, which leaves
-    /// the host reported as if it had no menu. For a host that takes the focus
-    /// that is [`AccessRole::Unknown`], which it is while the menu is closed.
-    pub fn host_access_node(&self, role: AccessRole, viewport: Size) -> Option<AccessNode> {
-        let menu = self.access_menu(None, viewport)?;
-        let node = AccessNode::new(role)
-            .with_virtual_child(menu)
-            .with_active_child(self.access_active_part());
-        Some(node)
+    /// `role`, holding the menu while it is open. A host with child widgets
+    /// returns it always, so they keep their ids as the menu comes and goes
+    /// (see the file's header).
+    pub fn host_access_node(&self, role: AccessRole, viewport: Size) -> AccessNode {
+        let node = AccessNode::new(role);
+        match self.access_menu(None, viewport) {
+            Some(menu) => node
+                .with_virtual_child(menu)
+                .with_active_child(self.access_active_part()),
+            None => node,
+        }
     }
 
     /// The open menu with its rows and open submenus, called `name` if given;
@@ -73,7 +82,8 @@ impl PopupMenu {
     }
 
     /// The key of the part the menu's keys act on: the highlighted row, else
-    /// the deepest open menu. `None` while the menu is closed.
+    /// the text entry that is typed into, unless a submenu is open, else the
+    /// deepest open menu. `None` while the menu is closed.
     pub fn access_active_part(&self) -> Option<u64> {
         if !self.is_open() {
             return None;
@@ -85,8 +95,14 @@ impl PopupMenu {
                 .is_some_and(|(_, level)| self.state.open_path.starts_with(level))
                 && self.describe_row(path).is_some()
         });
-        Some(match highlighted {
-            Some(path) => self.row_key(path),
+        if let Some(path) = highlighted {
+            return Some(self.row_key(path));
+        }
+        // The pointer leaving the rows takes the highlight, not the typing.
+        let typed_into = text_row(&self.items)
+            .filter(|_| self.state.open_path.is_empty() && self.text_entry_focused());
+        Some(match typed_into {
+            Some((index, _)) => self.row_key(&[index]),
             None => self.menu_key(&self.state.open_path),
         })
     }
@@ -103,6 +119,7 @@ impl PopupMenu {
         let path = self.shown_row(part?)?;
         let item = item_at_path(&self.items, &path)?;
         let hosted = item.widget_row;
+        let open_before = self.state.open_path.clone();
         let response = match action {
             AccessAction::ScrollIntoView => {
                 self.state.reveal_row(&self.items, &path, viewport);
@@ -133,7 +150,11 @@ impl PopupMenu {
                 _ => return None,
             },
         };
-        self.state.forget_press();
+        // A button held since the menu opened still chooses where it is let
+        // go, unless this chose a row or changed which menus are open.
+        if *action == AccessAction::Click || self.state.open_path != open_before {
+            self.state.forget_press();
+        }
         self.sync_row_focus();
         Some(response)
     }

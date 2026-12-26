@@ -5,20 +5,23 @@
 //! host runs act as the browser's own menu's do (the tree's on the folder clicked); a host that
 //! declines leaves the browser opening its own menu; and Delete or Backspace, in the list and in
 //! the tree, run the app's command marked `as_remove` when it can run, and nothing when it can't.
-//! A screen reader reads the browser's own open menus and runs their rows.
+//! A screen reader reads the browser's own open menus and runs their rows, and opens the
+//! navigation bar's menus from their buttons.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use agg_gui::text::Font;
 use agg_gui::{
-    AccessAction, AccessRole, AccessTree, App, Key, Modifiers, MouseButton, Point, Rect, Size,
-    Widget,
+    AccessAction, AccessPopup, AccessRole, AccessSnapshotNode, AccessTree, App, Key, Modifiers,
+    MouseButton, Point, Rect, Size, Widget,
 };
 use agg_gui_file_browser::{
-    ActionScope, BrowserAction, BrowserActions, BrowserCommand, BrowserConfig, BrowserList,
-    BrowserMenus, BrowserRef, BrowserState, BrowserTree, Builtins, MenuScope, MenuSource,
+    ActionScope, BrowserAction, BrowserActions, BrowserCommand, BrowserConfig, BrowserIcon,
+    BrowserIconButton, BrowserList, BrowserMenus, BrowserOptions, BrowserRef, BrowserState,
+    BrowserTree, Builtins, DefaultLook, MenuScope, MenuSource, NavMenuButton, NavMenuRow,
+    NavMenuRows, OverflowButton,
 };
 use agg_gui_files::MemoryFolder;
 
@@ -337,4 +340,121 @@ fn a_screen_reader_reads_the_open_menu_and_runs_its_row() {
     click_at(&mut app, at, MouseButton::Right);
     assert_eq!(read_menu_and_click(&mut app), ["Erase"]);
     assert_eq!(*ran.borrow(), ["Erase Projects"]);
+}
+
+/// The one node called `name` a screen reader is told of.
+fn node_named(tree: &AccessTree, name: &str) -> AccessSnapshotNode {
+    let nodes = tree.full().expect("updated").nodes;
+    let mut found = nodes
+        .into_iter()
+        .filter(|n| n.node.name.as_deref() == Some(name));
+    let node = found.next().unwrap_or_else(|| panic!("no {name}"));
+    assert!(found.next().is_none(), "one {name}");
+    node
+}
+
+/// Opens and closes the menu of the button called `name` by each action that does, ending with
+/// it open, then clicks its row `row`.
+fn work_menu_button(app: &mut App, name: &str, row: &str) {
+    let mut tree = AccessTree::new();
+    let mut ask = |app: &mut App, name: &str, action: AccessAction| {
+        tree.update(app, "Files");
+        let button = node_named(&tree, name);
+        let done = tree.perform(app, button.id, &action);
+        app.layout(Size::new(WIDTH, HEIGHT));
+        tree.update(app, "Files");
+        let rows = tree.full().expect("updated").nodes;
+        let open = rows.iter().any(|n| n.node.role == AccessRole::Menu);
+        (button, done, open)
+    };
+    use AccessAction::{Click, Collapse, Expand};
+    for (action, was_open, done) in [
+        (Collapse, false, false),
+        (Click, false, true),
+        (Click, true, true),
+        (Expand, false, true),
+        (Expand, true, false),
+        (Collapse, true, true),
+        (Click, false, true),
+    ] {
+        let (button, did, open) = ask(app, name, action.clone());
+        assert_eq!(button.node.role, AccessRole::Button);
+        assert_eq!(button.node.popup, Some(AccessPopup::Menu));
+        assert_eq!(button.node.expanded, Some(was_open), "before {action:?}");
+        assert_eq!((did, open), (done, was_open != done), "{action:?}");
+    }
+    let (_, done, open) = ask(app, row, Click);
+    assert!(done && !open, "{row} ran and the menu closed");
+}
+
+#[test]
+fn a_screen_reader_opens_a_navigation_buttons_menu_and_picks_a_row() {
+    let picked = Rc::new(Cell::new(0));
+    let button = |enabled: bool| {
+        let run = Rc::clone(&picked);
+        let rows: NavMenuRows = Rc::new(move || {
+            let run = Rc::clone(&run);
+            vec![NavMenuRow::Check {
+                title: "Name".into(),
+                checked: false,
+                run: Rc::new(move || run.set(run.get() + 1)),
+            }]
+        });
+        let look = Rc::new(DefaultLook::default());
+        let face = BrowserIconButton::new(look, BrowserIcon::Sort, 32.0).with_enabled(enabled);
+        NavMenuButton::new(face, "Sort Button", "Sorting", rows, (font(), 13.0))
+    };
+    let mut app = App::new(Box::new(button(true)));
+    app.layout(Size::new(WIDTH, HEIGHT));
+    work_menu_button(&mut app, "Sorting", "Name");
+    assert_eq!(picked.get(), 1);
+
+    let mut app = App::new(Box::new(button(false)));
+    app.layout(Size::new(WIDTH, HEIGHT));
+    let mut tree = AccessTree::new();
+    tree.update(&app, "Files");
+    let greyed = node_named(&tree, "Sorting");
+    assert!(greyed.node.disabled);
+    assert!(!tree.perform(&mut app, greyed.id, &AccessAction::Click));
+}
+
+#[test]
+fn a_screen_reader_opens_the_overflow_menu_and_picks_a_row() {
+    let (mut app, state, ran) = browser_app(None, true, |state| {
+        Box::new(OverflowButton::new(state, font()))
+    });
+    let name = state.borrow().config().look.names().overflow_menu.clone();
+    work_menu_button(&mut app, &name, "Tidy");
+    assert_eq!(*ran.borrow(), ["Tidy "]);
+}
+
+#[test]
+fn a_list_that_takes_no_keys_is_the_same_group_while_its_menu_is_open() {
+    let options = BrowserOptions {
+        list_takes_keys: false,
+        ..BrowserOptions::default()
+    };
+    let config = BrowserConfig::builder()
+        .options(options)
+        .actions(Rc::new(EraseMenu {
+            ran: Rc::default(),
+            erasable: true,
+        }))
+        .build();
+    let state = BrowserState::new(Box::new(home()), config);
+    let mut app = App::new(Box::new(BrowserList::new(&state, font())));
+    app.layout(Size::new(WIDTH, HEIGHT));
+    let mut tree = AccessTree::new();
+    let group = |tree: &mut AccessTree, app: &App| {
+        tree.update(app, "Files");
+        let nodes = tree.full().expect("updated").nodes;
+        let menu = nodes.iter().any(|n| n.node.role == AccessRole::Menu);
+        assert_eq!(nodes[1].node.role, AccessRole::Group);
+        (nodes[1].id, menu)
+    };
+    let (id, open) = group(&mut tree, &app);
+    assert!(!open);
+    let at = centre_of(&app, "Row Item a.txt");
+    click_at(&mut app, at, MouseButton::Right);
+    assert_eq!(group(&mut tree, &app), (id, true));
 }

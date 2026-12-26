@@ -191,8 +191,11 @@ impl NodeEditor {
         }
     }
 
-    /// The open menu for a screen reader; the canvas itself is not described.
-    pub(super) fn popup_access_node(&self) -> Option<AccessNode> {
+    /// The editor for a screen reader, holding the open menu; the canvas
+    /// itself is not described. The menu is read and its rows can be clicked,
+    /// but none of it is ever the reported focus: the editor takes no keys
+    /// for its menu, so it does not claim to be modal while one is open.
+    pub(super) fn popup_access_node(&self) -> AccessNode {
         self.popup
             .host_access_node(AccessRole::Group, self.popup_viewport())
     }

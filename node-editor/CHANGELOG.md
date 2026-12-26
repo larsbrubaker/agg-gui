@@ -10,6 +10,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- Screen readers can read the editor's right-click menus and choose from them. Moving through one
+  from the keyboard is not announced, because the editor takes no keys for its menus.
 - Pointing at a card's `!` badge shows why it is there: the node's `error`, or its `warning`, as the
   badge's tooltip, on hosted cards and on the editor's own nodes. Hosts need no change.
 

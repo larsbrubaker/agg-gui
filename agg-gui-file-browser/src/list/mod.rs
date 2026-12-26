@@ -493,12 +493,12 @@ impl Widget for BrowserList {
     fn claims_pointer_exclusively(&self, _local_pos: Point) -> bool {
         self.menu.is_open()
     }
-    /// The open menu, for a screen reader.
+    /// The list, holding its open menu, for a screen reader; its rows are not described.
     fn access_node(&self) -> Option<agg_gui::AccessNode> {
-        self.menu.access_node(match self.takes_keys() {
+        Some(self.menu.access_node(match self.takes_keys() {
             true => agg_gui::AccessRole::Unknown,
             false => agg_gui::AccessRole::Group,
-        })
+        }))
     }
     fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {
         self.menu.perform_access_action(action, part)

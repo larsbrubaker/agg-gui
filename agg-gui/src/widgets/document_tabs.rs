@@ -526,7 +526,7 @@ impl Widget for DocumentTabs {
     }
 
     fn access_node(&self) -> Option<crate::AccessNode> {
-        self.menu_access_node()
+        Some(self.menu_access_node())
     }
 
     fn perform_access_action(&mut self, action: &crate::AccessAction, part: Option<u64>) -> bool {

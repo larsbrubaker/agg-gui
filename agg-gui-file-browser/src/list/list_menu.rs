@@ -240,11 +240,13 @@ impl ListMenu {
         Some(result)
     }
 
-    /// The opening widget's `Widget::access_node`: a node of `role` holding the open menu, `None`
-    /// while none is open.
-    pub fn access_node(&self, role: AccessRole) -> Option<AccessNode> {
-        let menu = self.menu.as_ref()?;
-        menu.host_access_node(role, current_viewport())
+    /// The opening widget's `Widget::access_node`: a node of `role`, holding the menu while it is
+    /// open.
+    pub fn access_node(&self, role: AccessRole) -> AccessNode {
+        match &self.menu {
+            Some(menu) => menu.host_access_node(role, current_viewport()),
+            None => AccessNode::new(role),
+        }
     }
 
     /// The opening widget's `Widget::perform_access_action`: does `action` on the open menu's row

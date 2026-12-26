@@ -29,7 +29,8 @@
 //!    (unless the host takes focus itself), so the presses that open the
 //!    menu and choose a row leave keyboard focus where it was.
 //! 6. let a screen reader have the menu: return
-//!    [`PopupMenu::host_access_node`] from `access_node` and pass
+//!    [`PopupMenu::host_access_node`] from `access_node`, whether or not the
+//!    menu is open when the host has child widgets, and pass
 //!    `perform_access_action` to [`PopupMenu::perform_access_action`], doing
 //!    with its response what the host does after an event (`popup_access.rs`).
 //!

@@ -194,7 +194,7 @@ impl MarkdownView {
     /// the view is to one (`menu/widget/popup_access.rs`).
     pub(super) fn context_menu_access_node(&self) -> Option<AccessNode> {
         let menu = &self.context_menu.as_ref()?.menu;
-        menu.host_access_node(AccessRole::Unknown, current_viewport())
+        Some(menu.host_access_node(AccessRole::Unknown, current_viewport()))
     }
 
     /// Do a screen reader's `action` on the open menu's row `part`.

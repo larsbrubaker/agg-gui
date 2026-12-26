@@ -155,7 +155,7 @@ impl TextContextMenu {
     /// (`menu/widget/popup_access.rs`). It says nothing of the host's text.
     pub fn access_node(&self) -> Option<AccessNode> {
         let menu = self.menu.as_ref()?;
-        menu.host_access_node(AccessRole::Unknown, current_viewport())
+        Some(menu.host_access_node(AccessRole::Unknown, current_viewport()))
     }
 
     /// Do an assistive technology's `action` on the row `part`; returns

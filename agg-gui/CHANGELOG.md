@@ -29,6 +29,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   themselves and act as they do for the mouse and keyboard. A switch, slider, radio group, progress
   bar or sheet shows no name of its own: give it one with `with_access_name`. Any other focusable
   widget is reported as an unknown control.
+- Screen readers can also read and operate menus, combo boxes, trees and lists. `MenuBar`, the text
+  widgets' and Markdown's right-click menus, `ComboBox`, `TreeView` and `ReorderList` need no change
+  in an app, except that a combo box, tree or list needs a name (`with_access_name`). While a menu
+  or a combo box's list is open, its highlighted row is what has the focus for a screen reader. A
+  click on a tree row is one click of the mouse; Enter activates the row.
+  - A widget that hosts its own `PopupMenu` hands the rows on with `PopupMenu::host_access_node`
+    and `PopupMenu::perform_access_action`; one that hosts a `TextContextMenu` has the same two
+    steps there. A widget that wraps one of these widgets and forwards calls by hand forwards
+    `access_node` and `perform_access_action` too.
+  - For widgets of your own there are the roles, states and actions these use (`AccessRole::Menu`,
+    `ListBox`, `Tree`, ...; `expanded`, `selected`, `position`; `AccessAction::Expand`, ...).
 
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
@@ -169,6 +180,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A `ComboBox` whose `with_options_cell` list is replaced while it is open no longer reports the
+  picked row's index into the new list, where it means another option. A click or Enter on an old
+  row closes the list without calling `on_change`.
 - Enter follows a focused `Hyperlink`, which Tab could reach but no key could activate. Space does
   not, as in browsers.
 

@@ -5,7 +5,7 @@
 use super::menu::{desktop, key, press, Log};
 use super::*;
 use crate::widgets::menu::{MenuBar, MenuBarStrip, MenuItemsUpdate, MenuOrientation, TopMenu};
-use crate::{Key, MenuEntry, MenuItem, Point};
+use crate::{Key, MenuEntry, MenuItem, Modifiers, MouseButton, Point};
 
 fn file_items() -> Vec<MenuEntry> {
     vec![
@@ -241,6 +241,76 @@ fn an_empty_menu_declines() {
     assert!(!ask(&mut screen, "Empty", AccessAction::Expand));
     assert_eq!(screen.named("Empty").node.expanded, Some(false));
     assert_eq!(screen.focused(), "field");
+}
+
+/// As a press on it does: that menu closes, and no title is left tinted.
+#[test]
+fn a_click_on_an_empty_title_closes_the_open_menu() {
+    let _desktop = desktop();
+    let (mut screen, _) = bar_and_field(menus());
+    let pixels = |screen: &mut Screen| {
+        let mut pixels = crate::Framebuffer::new(VIEW.width as u32, VIEW.height as u32);
+        screen.app.layout(VIEW);
+        screen.app.paint(&mut crate::GfxCtx::new(&mut pixels));
+        // The bar's strip, above the field and its caret.
+        let bar = screen.role(AccessRole::MenuBar).bounds;
+        let below = (VIEW.height - bar.y - bar.height) as usize;
+        let row = VIEW.width as usize * 4;
+        let rows = below * row..(below + bar.height as usize) * row;
+        pixels.pixels()[rows].to_vec()
+    };
+    let before = pixels(&mut screen);
+    assert!(click(&mut screen, "File"));
+    assert_ne!(pixels(&mut screen), before, "the open title is tinted");
+    assert!(!ask(&mut screen, "Empty", AccessAction::Expand));
+    assert!(screen.find("New").is_some(), "to expand it closes nothing");
+    assert!(click(&mut screen, "Empty"));
+    assert!(screen.find("New").is_none());
+    assert_eq!(screen.focused(), "field");
+    assert!(pixels(&mut screen) == before, "a title is still tinted");
+    assert!(!click(&mut screen, "Empty"), "nothing left to close");
+}
+
+/// A client scrolling to a row or stepping onto it while the user drags from
+/// the title leaves the release to choose.
+#[test]
+fn a_drag_from_the_title_still_chooses_after_a_client_looked_around() {
+    let _desktop = desktop();
+    for action in [AccessAction::ScrollIntoView, AccessAction::Focus] {
+        let (mut screen, log) = bar_and_field(menus());
+        let (left, mods) = (MouseButton::Left, Modifiers::default());
+        let file = screen.named("File").bounds.center();
+        screen.app.on_mouse_move(file.x, file.y);
+        screen.app.on_mouse_down(file.x, file.y, left, mods);
+        screen.painted_frame();
+        assert!(ask(&mut screen, "New", action.clone()));
+        let save = screen.named("Save").bounds.center();
+        screen.app.on_mouse_move(save.x, save.y);
+        screen.painted_frame();
+        screen.app.on_mouse_up(save.x, save.y, left, mods);
+        screen.painted_frame();
+        assert_eq!(*log.borrow(), ["save"], "after {action:?}");
+        assert!(screen.find("New").is_none());
+    }
+}
+
+/// A row chosen by a client is the end of the press: its release chooses
+/// nothing more.
+#[test]
+fn a_release_after_a_client_chose_a_row_chooses_nothing() {
+    let _desktop = desktop();
+    let (mut screen, log) = bar_and_field(menus());
+    let (left, mods) = (MouseButton::Left, Modifiers::default());
+    let view = screen.named("View").bounds.center();
+    screen.app.on_mouse_move(view.x, view.y);
+    screen.app.on_mouse_down(view.x, view.y, left, mods);
+    screen.painted_frame();
+    assert!(click(&mut screen, "Grid"));
+    let large = screen.named("Large").bounds.center();
+    screen.app.on_mouse_move(large.x, large.y);
+    screen.app.on_mouse_up(large.x, large.y, left, mods);
+    screen.painted_frame();
+    assert_eq!(*log.borrow(), ["grid"]);
 }
 
 #[test]

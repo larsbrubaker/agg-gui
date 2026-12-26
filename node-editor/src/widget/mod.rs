@@ -525,7 +525,7 @@ impl Widget for NodeEditor {
     }
 
     fn access_node(&self) -> Option<agg_gui::AccessNode> {
-        self.popup_access_node()
+        Some(self.popup_access_node())
     }
 
     fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {

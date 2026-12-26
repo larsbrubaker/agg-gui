@@ -316,12 +316,12 @@ impl Widget for PopupsDemo {
         self.popup.is_open() || self.context_menu.is_open()
     }
 
-    /// The open context menu, for a screen reader.
+    /// The demo, holding its open context menu, for a screen reader.
     fn access_node(&self) -> Option<agg_gui::AccessNode> {
-        self.context_menu.host_access_node(
+        Some(self.context_menu.host_access_node(
             agg_gui::AccessRole::Group,
             agg_gui::widget::current_viewport(),
-        )
+        ))
     }
 
     fn perform_access_action(&mut self, action: &agg_gui::AccessAction, part: Option<u64>) -> bool {

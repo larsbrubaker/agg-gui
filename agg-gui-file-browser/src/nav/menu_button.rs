@@ -16,11 +16,39 @@ use std::sync::Arc;
 use agg_gui::text::Font;
 use agg_gui::widgets::menu::{MenuEntry, MenuItem, MenuResponse, MenuSelection};
 use agg_gui::{
-    current_viewport, AccessAction, AccessNode, AccessRole, DrawCtx, Event, EventResult, Point,
-    PopupMenu, Rect, Size, Widget, WidgetBase,
+    current_viewport, AccessAction, AccessActionKind, AccessNode, AccessPopup, AccessRole, DrawCtx,
+    Event, EventResult, Point, PopupMenu, Rect, Size, Widget, WidgetBase,
 };
 
 use crate::icon_button::BrowserIconButton;
+
+/// What a button with `face` that opens a menu says of itself to a screen reader: `node`, which
+/// holds the menu while it is `open`, with the press `asks_to_toggle` answers to.
+pub(super) fn menu_button_node(
+    node: AccessNode,
+    face: &BrowserIconButton,
+    open: bool,
+) -> AccessNode {
+    node.with_popup(AccessPopup::Menu)
+        .with_expanded(open)
+        .with_disabled(!face.enabled())
+        .with_action(AccessActionKind::Click)
+        .with_action(match open {
+            true => AccessActionKind::Collapse,
+            false => AccessActionKind::Expand,
+        })
+}
+
+/// Whether `action` on the button itself opens its menu, or closes it when it is `open`.
+pub(super) fn asks_to_toggle(action: &AccessAction, face: &BrowserIconButton, open: bool) -> bool {
+    face.enabled()
+        && match action {
+            AccessAction::Click => true,
+            AccessAction::Expand => !open,
+            AccessAction::Collapse => open,
+            _ => false,
+        }
+}
 
 /// One row of a navigation menu.
 pub enum NavMenuRow {
@@ -233,12 +261,26 @@ impl Widget for NavMenuButton {
     fn has_active_modal(&self) -> bool {
         self.menu_is_open()
     }
-    /// The open menu, for a screen reader.
+    /// A button, called by its tooltip, holding the open menu.
     fn access_node(&self) -> Option<AccessNode> {
-        let menu = self.menu.as_ref()?;
-        menu.host_access_node(AccessRole::Group, current_viewport())
+        let role = AccessRole::Button;
+        let node = match &self.menu {
+            Some(menu) => menu.host_access_node(role, current_viewport()),
+            None => AccessNode::new(role),
+        };
+        Some(menu_button_node(node, &self.face, self.menu_is_open()))
     }
     fn perform_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
+        if part.is_none() {
+            let open = self.menu_is_open();
+            let done = asks_to_toggle(action, &self.face, open);
+            match (done, open) {
+                (true, true) => self.run_menu_response(MenuResponse::Closed),
+                (true, false) => self.open(),
+                _ => {}
+            }
+            return done;
+        }
         let Some(response) = self
             .menu
             .as_mut()

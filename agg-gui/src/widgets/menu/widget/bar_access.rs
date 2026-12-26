@@ -119,8 +119,9 @@ impl MenuBar {
         done
     }
 
-    /// Open or close the menu of title `idx`. One whose menu is empty declines,
-    /// and a click on it closes the menu another has open, as a press does.
+    /// Open or close the menu of title `idx`; whether anything was done. One
+    /// whose menu is empty declines, but a click on it closes the menu another
+    /// has open, as a press does.
     fn run_title_action(&mut self, idx: usize, action: &AccessAction) -> bool {
         match (action, self.is_menu_open(idx)) {
             (AccessAction::Click | AccessAction::Collapse, true) => {
@@ -129,11 +130,14 @@ impl MenuBar {
                 true
             }
             (AccessAction::Click | AccessAction::Expand, false) => {
-                let opened = self.open_menu_without_press(idx);
-                if !opened && *action == AccessAction::Click && self.popup.is_open() {
+                if self.open_menu_without_press(idx) {
+                    return true;
+                }
+                let closes = *action == AccessAction::Click && self.popup.is_open();
+                if closes {
                     self.close_open_menu();
                 }
-                opened
+                closes
             }
             _ => false,
         }

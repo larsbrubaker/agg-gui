@@ -147,6 +147,25 @@
 //! }
 //! ```
 //!
+//! # Lists, trees and menus of your own
+//!
+//! `ListBox` holds `ListBoxOption`s, of which the user selects some; `List`
+//! holds `ListItem`s, which are only read, with their own controls inside.
+//! `TreeView`, `ReorderList`, `ComboBox` and `MenuBar` need nothing from you.
+//! For yours:
+//! - say [`selected`](AccessNode::selected) and
+//!   [`expanded`](AccessNode::expanded) wherever they apply, and offer `Click`
+//!   beside `Expand` and `Collapse`: macOS and Linux ask only for a click;
+//! - the row the keys act on is the [`active_child`](AccessNode::active_child);
+//! - with thousands of rows, report those around the view and give each its
+//!   [`position`](AccessNode::position) among all of them;
+//! - a widget that opens a [`PopupMenu`](crate::widgets::PopupMenu) hands its
+//!   rows on with
+//!   [`host_access_node`](crate::widgets::PopupMenu::host_access_node) and
+//!   [`perform_access_action`](crate::widgets::PopupMenu::perform_access_action);
+//! - a widget that wraps another and forwards its events by hand forwards
+//!   both hooks too.
+//!
 //! # Testing it
 //!
 //! An [`AccessTree`] needs no window and no screen reader:
@@ -173,10 +192,12 @@
 //!
 //! - Editing text. A text field is reported as an unknown control with its
 //!   given name; its text is not read and can't be set.
-//! - Menus and combo boxes: their rows are not reported.
-//! - Lists, trees and tables as such, and tabs: labels and buttons that are
-//!   widgets inside them are reported, but not rows, columns, or which one is
-//!   selected.
+//! - Tables, tabs and segmented controls: labels and buttons that are widgets
+//!   inside them are reported, but not rows, columns, or which one is selected.
+//! - A widget hosted in a menu's row is reported itself, not what is inside it.
+//! - What AccessKit does not pass on: macOS and Linux are not told whether
+//!   something is expanded or how deep a tree row is, and macOS not a row's
+//!   position either.
 //! - The browser: only the native shell passes this on.
 //!
 //! # How it works
