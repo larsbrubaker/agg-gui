@@ -7,7 +7,9 @@
 //!
 //! Wrapped text breaks at word boundaries to the available width, and through
 //! words wider than that when asked to (`label/wrap.rs`); its lines advance by
-//! the label's line spacing (`label/line_spacing.rs`), and the ellipsis modes for clipped single lines live in `label/ellipsis.rs`.
+//! the label's line spacing (`label/line_spacing.rs`), each runs the way its
+//! first letter does or always left to right (`label/direction.rs`), and the
+//! ellipsis modes for clipped single lines live in `label/ellipsis.rs`.
 //! The face and size each layout and paint use — the system font, its bold
 //! companion for a bold label, and the text-size scale — are resolved in
 //! `label/font_choice.rs`.
@@ -37,6 +39,7 @@ use crate::layout_props::{HAnchor, Insets, VAnchor, WidgetBase};
 use crate::text::{EllipsisMode, Font};
 use crate::widget::Widget;
 
+pub(crate) mod direction;
 mod ellipsis;
 mod font_choice;
 mod line_box;
@@ -106,6 +109,9 @@ pub struct Label {
     /// Whether a wrapped label breaks words wider than itself
     /// ([`with_break_long_words`](Self::with_break_long_words)).
     break_long_words: bool,
+    /// Whether every line runs left to right, whatever it starts with; see
+    /// `label/direction.rs`.
+    left_to_right: bool,
     /// How a single line wider than the label's bounds is shortened instead
     /// of being cut mid-glyph by the clip: `Some(End)` is agg-sharp's
     /// `TextWidget.EllipsisIfClipped` ("..." at the end), `Some(Middle)` /
@@ -186,6 +192,7 @@ impl Label {
             cache: crate::widget::BackbufferCache::new(),
             wrap: false,
             break_long_words: false,
+            left_to_right: false,
             ellipsis: None,
             ignore_system_font: false,
             bold: false,
@@ -550,8 +557,9 @@ impl Widget for Label {
         } else {
             // Single-line path: tight bounds matching rendered text width.
             if self.layout_text != self.text || size_changed || font_changed {
-                let metrics = crate::text::measure_text_metrics(&font, &self.text, size);
-                self.layout_width = metrics.width;
+                let hints = self.line_hints(&self.text);
+                self.layout_width =
+                    crate::text::measure_advance_with(&font, &self.text, size, &hints);
                 self.layout_text = self.text.clone();
                 self.layout_font_size = size;
                 self.layout_font_id = font.id();
@@ -625,7 +633,8 @@ impl Widget for Label {
                 if line.is_empty() {
                     continue;
                 }
-                if let Some(m) = ctx.measure_text(line) {
+                let hints = self.line_hints(line);
+                if let Some(m) = direction::measure_line(ctx, line, &hints) {
                     let line_center_y = total_h - self.line_offset(i, line_h);
                     let ty = line_center_y - line_h * 0.5 + self.text_baseline(&m, line_h);
                     let tx = match self.align {
@@ -633,28 +642,30 @@ impl Widget for Label {
                         LabelAlign::Center => (w - m.width) * 0.5,
                         LabelAlign::Right => w - m.width,
                     };
-                    ctx.fill_text(line, tx, ty);
+                    direction::draw_line(ctx, line, tx, ty, &hints);
                 }
             }
         } else {
             // Ellipsis is measured with the paint context, the same metrics the
             // line is drawn with, so the shortened line lands inside the box.
-            let text = match (self.ellipsis, ctx.measure_text(&self.text)) {
+            let measure = |s: &str| direction::measure_line(ctx, s, &self.line_hints(s));
+            let text = match (self.ellipsis, measure(&self.text)) {
                 (Some(mode), Some(full)) if full.width > w => {
                     crate::text::elide_text(&self.text, w, mode, |s| {
-                        ctx.measure_text(s).map_or(0.0, |m| m.width)
+                        measure(s).map_or(0.0, |m| m.width)
                     })
                 }
                 _ => self.text.clone(),
             };
-            if let Some(m) = ctx.measure_text(&text) {
+            let hints = self.line_hints(&text);
+            if let Some(m) = direction::measure_line(ctx, &text, &hints) {
                 let ty = self.text_baseline(&m, h);
                 let tx = match self.align {
                     LabelAlign::Left => 0.0,
                     LabelAlign::Center => (w - m.width) * 0.5,
                     LabelAlign::Right => w - m.width,
                 };
-                ctx.fill_text(&text, tx, ty);
+                direction::draw_line(ctx, &text, tx, ty, &hints);
             }
         }
 

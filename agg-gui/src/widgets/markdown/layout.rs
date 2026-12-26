@@ -5,7 +5,7 @@
 //! [`MarkdownView::max_line_width`].
 
 use crate::geometry::Size;
-use crate::text::measure_text_metrics;
+use crate::text::{measure_advance_with, measure_text_metrics};
 
 use super::alignment::{self, MarkdownAlign};
 use super::cell_images;
@@ -378,7 +378,8 @@ impl MarkdownView {
         run_style: MarkdownRunStyle,
     ) -> f64 {
         let font_size = style.font_size(self.font_size);
-        let width = measure_text_metrics(&self.run_face(code, run_style), text, font_size).width;
+        let face = self.run_face(code, run_style);
+        let width = measure_advance_with(&face, text, font_size, &self.text_hints(text, code));
         if code {
             width + self.font_size * 0.75
         } else {
@@ -547,7 +548,10 @@ impl MarkdownView {
         let line_h = metrics.line_height * 1.35;
         let max_line_w = lines
             .iter()
-            .map(|line| measure_text_metrics(&code_font, line, font_size).width)
+            .map(|line| {
+                let hints = self.text_hints(line, true);
+                measure_advance_with(&code_font, line, font_size, &hints)
+            })
             .fold(0.0_f64, f64::max);
         let pad_x = self.font_size;
         let pad_y = self.font_size * 0.75;

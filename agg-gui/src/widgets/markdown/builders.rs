@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use crate::layout_props::{HAnchor, Insets, VAnchor};
-use crate::text::Font;
+use crate::text::{Font, TextShapeHints};
 
 use super::{HtmlStyleTheme, MarkdownView};
 
@@ -42,6 +42,35 @@ impl MarkdownView {
         match &self.code_font {
             Some(font) => Arc::clone(font),
             None => self.active_font(),
+        }
+    }
+
+    /// Lay every line of a code block, and every inline code span, out left to
+    /// right whatever it starts with, as
+    /// [`Label::with_left_to_right`](crate::Label::with_left_to_right) does a
+    /// label's lines. Without this a line of code whose first letter is Hebrew
+    /// or Arabic runs right to left as a whole, its Latin words backwards.
+    /// Other text is not affected.
+    pub fn with_left_to_right_code(mut self, on: bool) -> Self {
+        self.set_left_to_right_code(on);
+        self
+    }
+
+    /// Setter form of [`with_left_to_right_code`](Self::with_left_to_right_code).
+    pub fn set_left_to_right_code(&mut self, on: bool) {
+        if self.left_to_right_code != on {
+            self.left_to_right_code = on;
+            crate::animation::request_layout();
+        }
+    }
+
+    /// The hints `text`, a line or run of code when `code`, is measured and
+    /// drawn with.
+    pub(super) fn text_hints(&self, text: &str, code: bool) -> TextShapeHints {
+        if code && self.left_to_right_code {
+            TextShapeHints::left_to_right(text)
+        } else {
+            TextShapeHints::default()
         }
     }
 

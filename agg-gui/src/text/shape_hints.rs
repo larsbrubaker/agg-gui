@@ -12,6 +12,13 @@
 //! piece with the hints of the whole ([`TextShapeHints::of_text`]) shapes it
 //! as the whole is.
 //!
+//! A shaping runs in one direction: agg-gui does not split a line into runs
+//! of one direction each (the Unicode bidirectional algorithm), so a line
+//! that starts in right-to-left text is drawn right to left as a whole, its
+//! Latin words and digits backwards. Text whose characters must be seen in
+//! the order they are written, whatever it holds (a command, a path, an
+//! address), is shaped with [`TextShapeHints::left_to_right`] instead.
+//!
 //! The hints reach the shaper through the hinted entry points:
 //! [`DrawCtx::fill_text_with`](crate::DrawCtx::fill_text_with) and
 //! [`DrawCtx::measure_text_with`](crate::DrawCtx::measure_text_with),
@@ -136,20 +143,43 @@ impl TextShapeHints {
     /// it (`None` when `text` has none): hints of a text an edit leaves alone
     /// up to that byte stand.
     pub(crate) fn of_text_decided(text: &str) -> (Self, Option<usize>) {
-        match first_strong(text) {
+        match first_strong(text, |_| true) {
             Some((at, script)) => {
-                let mut buffer = UnicodeBuffer::new();
-                buffer.set_script(script);
-                buffer.guess_segment_properties();
-                let direction = match buffer.direction() {
-                    Direction::RightToLeft => TextDirection::RightToLeft,
-                    _ => TextDirection::LeftToRight,
-                };
-                let hints = Self::new(Some(TextScript::from_rustybuzz(script)), Some(direction));
+                let hints = Self::new(
+                    Some(TextScript::from_rustybuzz(script)),
+                    Some(direction_of(script)),
+                );
                 (hints, Some(at))
             }
             None => (Self::new(None, Some(TextDirection::LeftToRight)), None),
         }
+    }
+
+    /// Hints that draw all of `text` from left to right in the order its
+    /// characters are written, whatever it starts with.
+    ///
+    /// Text that runs left to right anyway gets the default hints, and is
+    /// shaped exactly as it is without any. Text that would run right to left
+    /// is shaped left to right under the script of its first letter that is
+    /// written that way (`rm` in `\u{5D0} rm -rf`), or as text of no script
+    /// when it has none, so the letters, digits and punctuation in it read as
+    /// they do on their own. Right-to-left letters in it are drawn the way
+    /// they already are in a line that starts with a Latin letter: in written
+    /// order too, first letter leftmost, and Arabic ones unjoined. That shows
+    /// what the text consists of; it is not how such a word is typeset.
+    ///
+    /// Reads `text` up to the letter that decides. The hints are those of a
+    /// line: take them of each line of a longer text.
+    pub fn left_to_right(text: &str) -> Self {
+        if Self::of_text(text).direction != Some(TextDirection::RightToLeft) {
+            return Self::default();
+        }
+        let ltr = |script| direction_of(script) == TextDirection::LeftToRight;
+        let script = first_strong(text, ltr).map_or(rustybuzz::script::COMMON, |(_, s)| s);
+        Self::new(
+            Some(TextScript::from_rustybuzz(script)),
+            Some(TextDirection::LeftToRight),
+        )
     }
 
     /// Whether a shaping under these hints is certainly left to right under
@@ -190,19 +220,33 @@ impl TextShapeHints {
     }
 }
 
-/// The byte and script of the first character of `text` whose script is
-/// not Common, Inherited or Unknown: the one rustybuzz takes a shaping's
-/// script from. ASCII is decided here (letters are Latin, everything else
-/// Common); other characters a chunk at a time through rustybuzz's own
-/// guess, then one at a time within the chunk that has one.
-fn first_strong(text: &str) -> Option<(usize, Script)> {
+/// The direction rustybuzz shapes text of `script` in.
+fn direction_of(script: Script) -> TextDirection {
     let mut buffer = UnicodeBuffer::new();
+    buffer.set_script(script);
+    buffer.guess_segment_properties();
+    match buffer.direction() {
+        Direction::RightToLeft => TextDirection::RightToLeft,
+        _ => TextDirection::LeftToRight,
+    }
+}
+
+/// The byte and script of the first character of `text` whose script is
+/// not Common, Inherited or Unknown and is one `accept` takes: with any
+/// taken, the one rustybuzz takes a shaping's script from. ASCII is decided
+/// here (letters are Latin, everything else Common); other characters a chunk
+/// at a time through rustybuzz's own guess, then one at a time within the
+/// chunk that has one.
+fn first_strong(text: &str, accept: impl Fn(Script) -> bool) -> Option<(usize, Script)> {
+    let mut buffer = UnicodeBuffer::new();
+    // The script `accept` last turned down: a run of it is asked about once.
+    let mut refused = rustybuzz::script::UNKNOWN;
     let mut chars = text.char_indices().peekable();
     while let Some(&(at, c)) = chars.peek() {
         if c.is_ascii() {
             chars.next();
             note_scanned(1);
-            if c.is_ascii_alphabetic() {
+            if c.is_ascii_alphabetic() && accept(rustybuzz::script::LATIN) {
                 return Some((at, rustybuzz::script::LATIN));
             }
             continue;
@@ -222,9 +266,13 @@ fn first_strong(text: &str) -> Option<(usize, Script)> {
             buffer.add(c, 0);
             buffer.guess_segment_properties();
             let script = buffer.script();
-            if script != rustybuzz::script::UNKNOWN {
+            if script == rustybuzz::script::UNKNOWN || script == refused {
+                continue;
+            }
+            if accept(script) {
                 return Some((at, script));
             }
+            refused = script;
         }
     }
     None

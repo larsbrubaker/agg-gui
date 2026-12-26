@@ -243,8 +243,13 @@ fn a_long_description_in_a_narrow_window_wraps_and_its_row_grows_by_its_lines() 
     let room = row.rect.width
         - super::super::style::row_label_x(style.label_x, style.selection_column, &item)
         - super::super::style::row_label_right(style.shortcut_right, &item);
-    let lines =
-        crate::widgets::label::wrap_text(&test_font(), LONG, 14.0 * DESCRIPTION_SCALE, room);
+    let lines = crate::widgets::label::wrap_text(
+        &test_font(),
+        LONG,
+        14.0 * DESCRIPTION_SCALE,
+        room,
+        |_| Default::default(),
+    );
     assert!(lines.len() >= 3, "the words wrap: {lines:?}");
     // The band holds every line: N one-line heights, not one.
     let one_line = description_label("Takes", &test_font(), 14.0).measure_min_height(1000.0);

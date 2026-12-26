@@ -103,6 +103,7 @@ mod label_descenders;
 mod label_ellipsis;
 mod label_ellipsis_mode;
 mod label_hidpi_backbuffer;
+mod label_left_to_right;
 mod label_theme;
 mod layer_compositing;
 mod layout_lcd;

@@ -56,13 +56,12 @@ impl Label {
     /// [`Self::ellipsis_active`].
     pub fn shown_text(&self) -> String {
         match self.ellipsis {
-            Some(mode) if self.ellipsis_active() => crate::text::elide_to_width(
-                &self.active_font(),
-                &self.text,
-                self.active_font_size(),
-                self.bounds.width,
-                mode,
-            ),
+            Some(mode) if self.ellipsis_active() => {
+                let (font, size) = (self.active_font(), self.active_font_size());
+                crate::text::elide_text(&self.text, self.bounds.width, mode, |s| {
+                    crate::text::measure_advance_with(&font, s, size, &self.line_hints(s))
+                })
+            }
             _ => self.text.clone(),
         }
     }

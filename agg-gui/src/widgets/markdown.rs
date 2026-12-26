@@ -116,6 +116,8 @@ pub(crate) mod image_loader;
 mod introspect;
 mod layout;
 #[cfg(test)]
+mod left_to_right_code_tests;
+#[cfg(test)]
 mod line_width_tests;
 mod matching;
 mod paint;
@@ -401,6 +403,9 @@ pub struct MarkdownView {
     bold_font: Option<Arc<Font>>,
     /// The monospace face code blocks draw with ([`MarkdownView::with_code_font`]).
     code_font: Option<Arc<Font>>,
+    /// Whether code runs left to right whatever it starts with
+    /// ([`MarkdownView::with_left_to_right_code`]).
+    left_to_right_code: bool,
     /// The regular, italic, bold and bold-italic faces, built on first use.
     styled_fonts: emphasis::StyledFontCache,
     font_size: f64,
@@ -472,6 +477,7 @@ impl MarkdownView {
             font,
             bold_font: None,
             code_font: None,
+            left_to_right_code: false,
             styled_fonts: Default::default(),
             font_size: 14.0,
             padding: 8.0,

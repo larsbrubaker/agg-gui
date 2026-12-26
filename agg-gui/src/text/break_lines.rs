@@ -9,7 +9,7 @@
 //! (`widgets/label/wrap.rs`).
 //!
 //! The paragraph is shaped once and its lines are first cut from the pens of
-//! that one shaping ([`PenShaper::pen_positions`]), so the cost grows with the
+//! that one shaping ([`PenShaper::pen_positions_with`]), so the cost grows with the
 //! length of the text, not with its square. A line is drawn on its own,
 //! though, and can come out a little wider than its stretch of the paragraph
 //! (kerning with the character after the break is gone), so each line is then
@@ -24,7 +24,7 @@
 use std::ops::Range;
 
 use super::elide::{cluster_bounds, extends_cluster};
-use super::{PenRun, PenShaper};
+use super::{PenRun, PenShaper, TextShapeHints};
 
 /// What a stretch of pens may exceed the width by and still be tried: the
 /// pens are running sums, whose differences carry rounding noise. The line's
@@ -40,10 +40,13 @@ const PEN_NOISE: f64 = 1e-6;
 /// alone is wider than `max_width`. So the one line that can be wider is a
 /// single character's, with what follows it at no width of its own (an
 /// accent). There is always at least one range, empty for blank text.
+///
+/// `hints_of` gives the hints a line, or all of `para`, is drawn with.
 pub(crate) fn break_paragraph(
     para: &str,
     max_width: f64,
     shaper: &mut PenShaper,
+    hints_of: impl Fn(&str) -> TextShapeHints,
 ) -> Vec<Range<usize>> {
     let para = para.trim_end();
     let whole = || std::iter::once(0..para.len()).collect();
@@ -51,9 +54,10 @@ pub(crate) fn break_paragraph(
         return whole();
     }
     let room = max_width + PEN_NOISE;
+    let hints = hints_of(para);
     let mut pens = PenRun::default();
-    shaper.pen_positions(para, &mut pens);
-    if pens.x[para.len()] <= room && shaper.advance(para) <= max_width {
+    shaper.pen_positions_with(para, &hints, &mut pens);
+    if pens.x[para.len()] <= room && shaper.advance_with(para, &hints) <= max_width {
         return whole();
     }
     let stops: Vec<usize> = stops_of(para)
@@ -95,7 +99,7 @@ pub(crate) fn break_paragraph(
         };
         let mut fits = |end: usize| {
             let line = para[stops[at]..stops[end]].trim_end();
-            shaper.advance(line) <= max_width
+            shaper.advance_with(line, &hints_of(line)) <= max_width
         };
         let mut end = break_for(fit);
         if end > at + 1 && !fits(end) {
@@ -105,7 +109,7 @@ pub(crate) fn break_paragraph(
         }
         let (from, to) = (stops[at], stops[end]);
         if end == at + 1 && para[from..to].chars().nth(1).is_some() && !fits(end) {
-            let pieces = break_cluster(&para[from..to], max_width, shaper);
+            let pieces = break_cluster(&para[from..to], max_width, shaper, &hints_of);
             lines.extend(pieces.into_iter().map(|p| from + p.start..from + p.end));
         } else {
             let line = para[from..to].trim_end();
@@ -122,7 +126,12 @@ pub(crate) fn break_paragraph(
 /// Break `cluster`, which is wider than a line by itself, between its
 /// characters: each piece as long as fits `max_width`, or no wider than its
 /// first character where that alone does not fit.
-fn break_cluster(cluster: &str, max_width: f64, shaper: &mut PenShaper) -> Vec<Range<usize>> {
+fn break_cluster(
+    cluster: &str,
+    max_width: f64,
+    shaper: &mut PenShaper,
+    hints_of: impl Fn(&str) -> TextShapeHints,
+) -> Vec<Range<usize>> {
     let ends = cluster.char_indices().map(|(i, _)| i).skip(1);
     let bounds: Vec<usize> = std::iter::once(0)
         .chain(ends)
@@ -130,7 +139,7 @@ fn break_cluster(cluster: &str, max_width: f64, shaper: &mut PenShaper) -> Vec<R
         .collect();
     let mut width = |piece: &str| {
         let piece = piece.trim_end();
-        shaper.advance(piece)
+        shaper.advance_with(piece, &hints_of(piece))
     };
     let mut pieces = Vec::new();
     let (mut at, mut taken) = (0, 1);

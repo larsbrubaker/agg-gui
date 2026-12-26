@@ -62,6 +62,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   where it was cut off at the label's edge. Lines still break at spaces first. It also keeps the
   spaces inside a line as they were written. Off by default.
 
+- `Label::with_left_to_right(true)` draws every line in the order its characters are written, for
+  commands, paths and addresses: a line whose first letter is Hebrew or Arabic ran right to left as
+  a whole, its Latin words and digits backwards. `MarkdownView::with_left_to_right_code(true)` does
+  the same for code blocks and inline code. Both are off by default. `TextShapeHints::left_to_right`
+  is the same for text an app draws itself with `DrawCtx::fill_text_with`.
+
 - A `ComboBox` list too long to show whole fades at each end that has more rows past it, as a
   `ScrollView` does, while scroll bars are `ScrollBarVisibility::AlwaysVisible` and three or more
   rows show. The selected and highlighted rows stay at full strength. The installed

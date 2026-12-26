@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::color::Color;
 use crate::draw_ctx::DrawCtx;
 use crate::text::measure_text_metrics;
+use crate::widgets::label::direction::draw_line;
 
 use super::cell_images::{self, LaidCellImage};
 use super::table_style;
@@ -141,7 +142,8 @@ impl MarkdownView {
                                         };
                                         let face = self.run_face(*code, *run_style);
                                         ctx.set_font(Arc::clone(&face));
-                                        ctx.fill_text(text, text_x, text_y);
+                                        let hints = self.text_hints(text, *code);
+                                        draw_line(ctx, text, text_x, text_y, &hints);
                                         if run_style.strikethrough {
                                             // Past the run's lead space, as C# strikes
                                             // each word's own text.
@@ -345,7 +347,8 @@ impl MarkdownView {
                     for line in lines {
                         let ty = line_top + line_h * 0.5;
                         let text_y = ty - (metrics.ascent - metrics.descent) * 0.5;
-                        ctx.fill_text(line, pad + code_pad_x, text_y);
+                        let hints = self.text_hints(line, true);
+                        draw_line(ctx, line, pad + code_pad_x, text_y, &hints);
                         line_top -= line_h;
                     }
                     ctx.set_font(Arc::clone(&font));

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crate::clipboard;
 use crate::draw_ctx::DrawCtx;
 use crate::geometry::{Point, Rect};
-use crate::text::{measure_advance, Font};
+use crate::text::{measure_advance, measure_advance_with, Font, TextShapeHints};
 
 use super::cell_images::{images_of, LaidCellImage};
 use super::styled_html::{style_html_fragment, to_styled_html};
@@ -98,6 +98,15 @@ impl MarkdownView {
             SelectableKind::Text { code, .. } => self.run_face(code, fragment.run_style),
             _ => self.run_font(fragment.run_style),
         }
+    }
+
+    /// The hints a fragment is drawn with, so selection measures it as drawn.
+    fn fragment_hints(&self, fragment: &SelectableFragment) -> TextShapeHints {
+        let code = matches!(
+            fragment.kind,
+            SelectableKind::CodeBlock | SelectableKind::Text { code: true, .. }
+        );
+        self.text_hints(&fragment.text, code)
     }
 
     pub(super) fn rebuild_selection_model(&mut self) {
@@ -276,10 +285,11 @@ impl MarkdownView {
                             text_x: pad + code_pad_x - scroll_x,
                             y: line_top,
                             height: *line_h,
-                            width: measure_advance(
+                            width: measure_advance_with(
                                 &self.code_font(),
                                 line,
                                 LineStyle::Code.font_size(self.font_size),
+                                &self.text_hints(line, true),
                             ),
                             font_size: LineStyle::Code.font_size(self.font_size),
                             run_style: MarkdownRunStyle::default(),
@@ -525,6 +535,7 @@ impl MarkdownView {
                             &self.fragment_font(fragment),
                             &fragment.text,
                             fragment.font_size,
+                            &self.fragment_hints(fragment),
                             pos.x - x0,
                         ),
                 )
@@ -630,10 +641,10 @@ impl MarkdownView {
                 let before = &fragment.text[..start];
                 let selected = &fragment.text[start..end];
                 let face = self.fragment_font(fragment);
-                (
-                    fragment.text_x + measure_advance(&face, before, fragment.font_size),
-                    measure_advance(&face, selected, fragment.font_size),
-                )
+                let hints = self.fragment_hints(fragment);
+                let width =
+                    |text: &str| measure_advance_with(&face, text, fragment.font_size, &hints);
+                (fragment.text_x + width(before), width(selected))
             };
 
             if w <= 0.0 {
@@ -676,15 +687,21 @@ impl MarkdownView {
     }
 }
 
-fn byte_at_x(font: &Arc<Font>, text: &str, font_size: f64, x: f64) -> usize {
+fn byte_at_x(
+    font: &Arc<Font>,
+    text: &str,
+    font_size: f64,
+    hints: &TextShapeHints,
+    x: f64,
+) -> usize {
     if x <= 0.0 {
         return 0;
     }
     let mut last = 0;
     for (idx, ch) in text.char_indices() {
         let next = idx + ch.len_utf8();
-        let left = measure_advance(font, &text[..idx], font_size);
-        let right = measure_advance(font, &text[..next], font_size);
+        let left = measure_advance_with(font, &text[..idx], font_size, hints);
+        let right = measure_advance_with(font, &text[..next], font_size, hints);
         if x < (left + right) * 0.5 {
             return idx;
         }

@@ -133,7 +133,7 @@ it receives from its own bottom left.
 
 | Widget | Use it for |
 |---|---|
-| [`Label`](https://docs.rs/agg-gui/latest/agg_gui/widgets/label/struct.Label.html) | Text. `with_wrap(true)` breaks long lines at spaces; add `with_break_long_words(true)` to show long paths and commands in full. |
+| [`Label`](https://docs.rs/agg-gui/latest/agg_gui/widgets/label/struct.Label.html) | Text. `with_wrap(true)` breaks long lines at spaces; add `with_break_long_words(true)` to show long paths and commands in full, and `with_left_to_right(true)` to show them in the order they are written whatever they start with. |
 | [`Button`](https://docs.rs/agg-gui/latest/agg_gui/widgets/button/struct.Button.html) | An action, given to `on_click`. |
 | [`TextField`](https://docs.rs/agg-gui/latest/agg_gui/widgets/text_field/struct.TextField.html) | One line of text. `TextArea` holds several. |
 | [`Checkbox`](https://docs.rs/agg-gui/latest/agg_gui/widgets/checkbox/struct.Checkbox.html) | A setting that is on or off. |

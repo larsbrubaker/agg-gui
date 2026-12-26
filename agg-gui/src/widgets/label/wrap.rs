@@ -9,18 +9,20 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::Label;
-use crate::text::{break_paragraph, with_pen_shaper, Font};
+use crate::text::{break_paragraph, with_pen_shaper, Font, TextShapeHints};
 
 /// Break `text` into lines that each fit within `max_width` pixels at the given
 /// font size.  Explicit `\n` characters always produce a new line.  Returns at
-/// least one entry (possibly an empty string for blank text).
+/// least one entry (possibly an empty string for blank text).  A line is
+/// measured under the hints `hints_of` gives for it.
 pub(crate) fn wrap_text(
     font: &Arc<Font>,
     text: &str,
     font_size: f64,
     max_width: f64,
+    hints_of: impl Fn(&str) -> TextShapeHints,
 ) -> Vec<String> {
-    use crate::text::measure_text_metrics;
+    use crate::text::measure_advance_with;
     let mut result = Vec::new();
     for paragraph in text.split('\n') {
         if paragraph.trim().is_empty() {
@@ -34,7 +36,7 @@ pub(crate) fn wrap_text(
                 current.push_str(word);
             } else {
                 let candidate = format!("{current} {word}");
-                let w = measure_text_metrics(font, &candidate, font_size).width;
+                let w = measure_advance_with(font, &candidate, font_size, &hints_of(&candidate));
                 if w <= max_width {
                     current = candidate;
                 } else {
@@ -59,12 +61,13 @@ fn wrap_text_breaking_words(
     text: &str,
     font_size: f64,
     max_width: f64,
+    hints_of: impl Fn(&str) -> TextShapeHints,
 ) -> Vec<String> {
     with_pen_shaper(font, font_size, |shaper| {
         text.split('\n')
             .flat_map(|paragraph| {
                 let paragraph = spaces_for_controls(paragraph.trim_end());
-                break_paragraph(&paragraph, max_width, shaper)
+                break_paragraph(&paragraph, max_width, shaper, &hints_of)
                     .into_iter()
                     .map(|line| paragraph[line].to_string())
                     .collect::<Vec<_>>()
@@ -167,10 +170,11 @@ impl Label {
     /// The label's text cut into lines for `available` width.
     pub(super) fn wrap_lines(&self, font: &Arc<Font>, size: f64, available: f64) -> Vec<String> {
         let width = self.wrap_width(available);
+        let hints_of = |line: &str| self.line_hints(line);
         if self.break_long_words {
-            wrap_text_breaking_words(font, &self.text, size, width)
+            wrap_text_breaking_words(font, &self.text, size, width, hints_of)
         } else {
-            wrap_text(font, &self.text, size, width)
+            wrap_text(font, &self.text, size, width, hints_of)
         }
     }
 
