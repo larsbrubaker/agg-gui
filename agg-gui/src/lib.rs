@@ -215,8 +215,9 @@ pub use web_key_policy::{
 
 // Re-export the most commonly used types at the crate root.
 pub use access::{
-    AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessRange, AccessRole,
-    AccessSnapshotNode, AccessToggled, AccessTree, AccessUpdate, AccessVirtualChild,
+    AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessPopup,
+    AccessPosition, AccessRange, AccessRole, AccessSnapshotNode, AccessToggled, AccessTree,
+    AccessUpdate, AccessVirtualChild,
 };
 pub use app_state::{OsWindowHandle, OsWindowState};
 pub use color::Color;

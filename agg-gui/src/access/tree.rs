@@ -33,6 +33,9 @@ pub struct AccessSnapshotNode {
     pub node: AccessNode,
     /// Its children in reading order.
     pub children: Vec<AccessNodeId>,
+    /// How many items it holds, when those reported say so by their
+    /// [`position`](AccessNode::position) and agree.
+    pub item_count: Option<usize>,
     /// It can take the keyboard focus.
     pub focusable: bool,
     /// Where it is, in physical pixels from the window's top-left corner, y
@@ -279,10 +282,12 @@ impl AccessTree {
     }
 }
 
-/// It offers an action that does something: taking the focus does not.
-fn can_be_operated(node: &AccessSnapshotNode) -> bool {
+/// It offers an action that does something: taking the focus and coming into
+/// view do not.
+pub(super) fn can_be_operated(node: &AccessSnapshotNode) -> bool {
     let actions = &node.node.actions;
-    actions.iter().any(|a| *a != AccessActionKind::Focus)
+    let does_nothing = [AccessActionKind::Focus, AccessActionKind::ScrollIntoView];
+    actions.iter().any(|a| !does_nothing.contains(a))
 }
 
 /// `node`, standing for `source`, as matching sees it.

@@ -256,7 +256,7 @@ fn a_press_reaches_the_widget_and_its_result_the_client() {
 
     // Refused: not offered, not asked of agg-gui, or behind the closed gate.
     platform.ask(Action::Increment, button);
-    platform.ask(Action::ScrollIntoView, button);
+    platform.ask(Action::ShowContextMenu, button);
     platform.ask(Action::Click, NodeId(999));
     assert!(!platform.serve(&mut scene, true).0);
     platform.ask(Action::Click, button);

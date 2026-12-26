@@ -17,6 +17,12 @@
 //!   describes itself as modal is reported: a combo box open in a dialog
 //!   leaves the dialog, and nothing behind it.
 //!
+//! The focus is the app's, on the widget's active part where it names one. A
+//! popup takes the keys while the app's focus stays elsewhere, though: a menu
+//! bar leaves it on the field being edited. So the active part of the widget
+//! `active_modal_path` leads to goes first. `App::run_access_action` moves such
+//! a popup's highlight, not the app's focus.
+//!
 //! `ColorPicker` clips its children away and paints them itself, so its buttons
 //! are not reached here: describing it means reporting them as virtual
 //! children.
@@ -77,12 +83,15 @@ pub(super) fn walk(app: &App, window_title: &str) -> Walked {
     let mut walker = Walker {
         app,
         path: Vec::new(),
+        modal: active_modal_path(app.root()),
+        popup_focus: None,
         out: Walked {
             nodes: vec![Reported {
                 node: AccessSnapshotNode {
                     id: UNSET,
                     node: window,
                     children: Vec::new(),
+                    item_count: None,
                     focusable: false,
                     bounds: app.access_window_bounds(),
                 },
@@ -93,10 +102,27 @@ pub(super) fn walk(app: &App, window_title: &str) -> Walked {
         },
     };
     let root = app.root();
-    let mut start = active_modal_path(root).unwrap_or_default();
+    let mut start = walker.modal.clone().unwrap_or_default();
     start.truncate(deepest_modal(root, &start));
     walker.from(start);
-    walker.out
+    let mut out = walker.out;
+    out.focus = walker.popup_focus.unwrap_or(out.focus);
+    count_items(&mut out.nodes);
+    out
+}
+
+/// Tell each node how many items it holds, going by what its children say:
+/// platforms ask the container.
+fn count_items(nodes: &mut [Reported]) {
+    for place in 0..nodes.len() {
+        let children = &nodes[place].children;
+        let mut counts = children
+            .iter()
+            .filter_map(|&at| nodes[at].node.node.position)
+            .map(|position| position.count);
+        let first = counts.next();
+        nodes[place].node.item_count = first.filter(|first| counts.all(|c| c == *first));
+    }
 }
 
 /// How far down `path` the deepest widget is that describes itself as modal;
@@ -133,6 +159,10 @@ struct Walker<'a> {
     app: &'a App,
     /// The path of the widget being visited.
     path: Vec<usize>,
+    /// The path of the active modal.
+    modal: Option<Vec<usize>>,
+    /// The place of the active part of the active modal, once reported.
+    popup_focus: Option<usize>,
     out: Walked,
 }
 
@@ -220,6 +250,8 @@ impl Walker<'_> {
             focusable,
             active: node.active_child,
             has_focus: scope.focus.is_some_and(|rest| rest.is_empty()),
+            in_popup: node.active_child.is_some()
+                && self.modal.as_deref() == Some(self.path.as_slice()),
         };
         let source = Source::Widget {
             path: self.path.clone(),
@@ -251,7 +283,7 @@ impl Walker<'_> {
             }
             node.disabled |= parts.disabled;
             let is_active = parts.active == Some(child.key);
-            let focusable = parts.focusable
+            let focusable = (parts.focusable || parts.in_popup)
                 && !node.disabled
                 && (is_active || node.actions.contains(&AccessActionKind::Focus));
             node.actions.retain(|a| *a != AccessActionKind::Focus);
@@ -273,6 +305,9 @@ impl Walker<'_> {
             );
             if is_active && parts.has_focus {
                 self.out.focus = place;
+            }
+            if is_active && parts.in_popup {
+                self.popup_focus = Some(place);
             }
             self.report_parts(place, below, parts);
         }
@@ -303,6 +338,7 @@ impl Walker<'_> {
                 id: UNSET,
                 node,
                 children: Vec::new(),
+                item_count: None,
                 focusable,
                 bounds: self.app.access_window_rect(screen_aabb(to_screen, local)),
             },
@@ -322,6 +358,8 @@ struct Parts {
     active: Option<u64>,
     /// The widget itself has the focus.
     has_focus: bool,
+    /// The widget is the active modal and names an active part.
+    in_popup: bool,
 }
 
 fn is_painted(widget: &dyn Widget) -> bool {

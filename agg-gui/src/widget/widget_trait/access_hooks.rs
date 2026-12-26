@@ -34,7 +34,9 @@ macro_rules! widget_access_hooks {
         ///
         /// A widget taking the focus is the [`App`](crate::App)'s work;
         /// [`Focus`](crate::access::AccessAction::Focus) comes here only to
-        /// move on to a part that lists it, once the widget has the focus.
+        /// move on to a part that lists it: once the widget has the focus, or,
+        /// while it is the active modal and names an active part, to move that
+        /// highlight with the app's focus left where it is.
         /// A redraw is requested when this returns `true`.
         fn perform_access_action(
             &mut self,

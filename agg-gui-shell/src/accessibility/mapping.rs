@@ -3,14 +3,23 @@
 //!
 //! agg-gui's enums can grow; what this module does not know yet is reported as
 //! an unknown control, or as an action left out.
+//!
+//! Not all of it arrives. AccessKit's adapters pass on, of what is mapped here:
+//! - `expanded`, the popup kind and `Expand`/`Collapse`: Windows only. So what
+//!   opens must also take a `Click`, which macOS and Linux ask for;
+//! - position and count: Windows and Linux; level: Windows only;
+//! - the shortcut: none of them yet;
+//! - `selected`: all of them, for list and tree items. Windows clicks such an
+//!   item only while it is not selected, and a radio menu item only while it is
+//!   off.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Node, NodeId, Orientation, Rect, Role, Toggled, TreeId,
-    TreeInfo, TreeUpdate,
+    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Orientation, Rect, Role, Toggled,
+    TreeId, TreeInfo, TreeUpdate,
 };
 use agg_gui::access::{
-    AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessRole, AccessSnapshotNode,
-    AccessToggled, AccessUpdate,
+    AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessPopup, AccessRole,
+    AccessSnapshotNode, AccessToggled, AccessUpdate,
 };
 
 /// `update` for the platform. `whole` says it holds every node, for a client
@@ -46,6 +55,11 @@ fn placed_node(snapshot: &AccessSnapshotNode) -> Node {
             .map(|&id| node_id(id))
             .collect::<Vec<_>>(),
     );
+    // AccessKit's items give their place, and their container how many there
+    // are: its adapters look for the count above the item, not on it.
+    if let Some(count) = snapshot.item_count {
+        node.set_size_of_set(count);
+    }
     let b = snapshot.bounds;
     if [b.x, b.y, b.width, b.height].iter().all(|v| v.is_finite()) {
         node.set_bounds(Rect {
@@ -100,6 +114,25 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
             AccessToggled::Mixed => Toggled::Mixed,
         });
     }
+    if let Some(expanded) = from.expanded {
+        node.set_expanded(expanded);
+    }
+    if let Some(selected) = from.selected {
+        node.set_selected(selected);
+    }
+    if let Some(popup) = from.popup.and_then(popup_kind) {
+        node.set_has_popup(popup);
+    }
+    if let Some(shortcut) = &from.shortcut {
+        node.set_keyboard_shortcut(shortcut.as_str());
+    }
+    if let Some(position) = from.position {
+        node.set_position_in_set(position.index);
+    }
+    // AccessKit counts levels from 0.
+    if let Some(level) = from.level.and_then(|level| level.checked_sub(1)) {
+        node.set_level(level);
+    }
     if from.disabled {
         node.set_disabled();
     }
@@ -131,10 +164,30 @@ fn role(role: AccessRole) -> Role {
         AccessRole::Slider => Role::Slider,
         AccessRole::Link => Role::Link,
         AccessRole::ProgressBar => Role::ProgressIndicator,
+        AccessRole::MenuBar => Role::MenuBar,
+        AccessRole::Menu => Role::Menu,
+        AccessRole::MenuItem => Role::MenuItem,
+        AccessRole::MenuItemCheckBox => Role::MenuItemCheckBox,
+        AccessRole::MenuItemRadio => Role::MenuItemRadio,
+        AccessRole::ComboBox => Role::ComboBox,
+        AccessRole::ListBox => Role::ListBox,
+        AccessRole::ListBoxOption => Role::ListBoxOption,
+        AccessRole::List => Role::List,
+        AccessRole::ListItem => Role::ListItem,
+        AccessRole::Tree => Role::Tree,
+        AccessRole::TreeItem => Role::TreeItem,
         // Not `GenericContainer`, which AccessKit hides from clients: an
         // unknown control takes the keyboard, so they must find it.
         _ => Role::Unknown,
     }
+}
+
+fn popup_kind(popup: AccessPopup) -> Option<HasPopup> {
+    Some(match popup {
+        AccessPopup::Menu => HasPopup::Menu,
+        AccessPopup::ListBox => HasPopup::Listbox,
+        _ => return None,
+    })
 }
 
 fn offered_action(kind: AccessActionKind) -> Option<Action> {
@@ -144,6 +197,9 @@ fn offered_action(kind: AccessActionKind) -> Option<Action> {
         AccessActionKind::Increment => Action::Increment,
         AccessActionKind::Decrement => Action::Decrement,
         AccessActionKind::SetValue => Action::SetValue,
+        AccessActionKind::Expand => Action::Expand,
+        AccessActionKind::Collapse => Action::Collapse,
+        AccessActionKind::ScrollIntoView => Action::ScrollIntoView,
         _ => return None,
     })
 }
@@ -159,6 +215,10 @@ pub(super) fn asked_action(request: &ActionRequest) -> Option<(AccessNodeId, Acc
         Action::Focus => AccessAction::Focus,
         Action::Increment => AccessAction::Increment,
         Action::Decrement => AccessAction::Decrement,
+        Action::Expand => AccessAction::Expand,
+        Action::Collapse => AccessAction::Collapse,
+        // Where it should come to lie is only a hint.
+        Action::ScrollIntoView => AccessAction::ScrollIntoView,
         Action::SetValue => AccessAction::SetValue(
             match request.data.as_ref()? {
                 ActionData::NumericValue(value) => Some(*value),

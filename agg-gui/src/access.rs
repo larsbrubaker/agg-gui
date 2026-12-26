@@ -187,6 +187,14 @@
 //! sends on what it returns, sends [`AccessTree::full`] to a client that
 //! connects, and hands requests to [`AccessTree::perform`].
 //!
+//! The reported focus is the app's, with one exception. A popup takes the keys
+//! while the app's focus stays where it was: a menu bar leaves it on the field
+//! being edited. So while a widget is the active modal
+//! ([`Widget::has_active_modal`](crate::Widget::has_active_modal)) and names an
+//! [`active_child`](AccessNode::active_child), that part is the focus. Asked to
+//! focus another part, such a widget moves its highlight, and the app's focus
+//! stays.
+//!
 //! - `access/node.rs`: the vocabulary. The hooks are in
 //!   `widget/widget_trait/access_hooks.rs`.
 //! - `access/walk.rs`: one walk over the widgets, deciding which are reported,
@@ -204,8 +212,8 @@ mod tree;
 mod walk;
 
 pub use node::{
-    AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessRange, AccessRole,
-    AccessToggled, AccessVirtualChild,
+    AccessAction, AccessActionKind, AccessExt, AccessNode, AccessNodeId, AccessPopup,
+    AccessPosition, AccessRange, AccessRole, AccessToggled, AccessVirtualChild,
 };
 pub use stamp::AccessStamp;
 pub(crate) use stamp::Identity;

@@ -1,15 +1,18 @@
 //! The vocabulary, both ways (`mapping.rs`).
 
 use accesskit::{
-    Action, ActionData, ActionRequest, NodeId, Orientation, Rect, Role, Toggled, TreeId,
+    Action, ActionData, ActionRequest, HasPopup, NodeId, Orientation, Rect, Role, ScrollHint,
+    Toggled, TreeId,
 };
+use accesskit_consumer::{common_filter, Tree};
 use agg_gui::access::{
-    AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessRange, AccessRole,
-    AccessToggled, AccessTree,
+    AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessPopup, AccessPosition,
+    AccessRange, AccessRole, AccessToggled, AccessTree, AccessVirtualChild,
 };
+use agg_gui::App;
 
 use super::super::mapping::{asked_action, described_node, tree_update};
-use super::scene;
+use super::{scene, Probe, VIEW};
 
 #[test]
 fn every_role_has_its_accesskit_role() {
@@ -26,6 +29,18 @@ fn every_role_has_its_accesskit_role() {
         (AccessRole::Slider, Role::Slider),
         (AccessRole::Link, Role::Link),
         (AccessRole::ProgressBar, Role::ProgressIndicator),
+        (AccessRole::MenuBar, Role::MenuBar),
+        (AccessRole::Menu, Role::Menu),
+        (AccessRole::MenuItem, Role::MenuItem),
+        (AccessRole::MenuItemCheckBox, Role::MenuItemCheckBox),
+        (AccessRole::MenuItemRadio, Role::MenuItemRadio),
+        (AccessRole::ComboBox, Role::ComboBox),
+        (AccessRole::ListBox, Role::ListBox),
+        (AccessRole::ListBoxOption, Role::ListBoxOption),
+        (AccessRole::List, Role::List),
+        (AccessRole::ListItem, Role::ListItem),
+        (AccessRole::Tree, Role::Tree),
+        (AccessRole::TreeItem, Role::TreeItem),
         (AccessRole::Unknown, Role::Unknown),
     ] {
         assert_eq!(described_node(&AccessNode::new(ours)).role(), theirs);
@@ -92,6 +107,92 @@ fn states_carry_over() {
     assert_eq!(slider(false), Some(Orientation::Horizontal));
 }
 
+#[test]
+fn what_opens_and_what_is_chosen_carries_over() {
+    let plain = described_node(&AccessNode::new(AccessRole::MenuItem));
+    assert_eq!((plain.is_expanded(), plain.is_selected()), (None, None));
+    assert_eq!((plain.has_popup(), plain.keyboard_shortcut()), (None, None));
+    assert_eq!((plain.position_in_set(), plain.level()), (None, None));
+
+    let node = |on, popup| {
+        described_node(
+            &AccessNode::new(AccessRole::TreeItem)
+                .with_expanded(on)
+                .with_selected(!on)
+                .with_popup(popup)
+                .with_shortcut("Ctrl+S")
+                .with_position(AccessPosition::new(4, 9))
+                .with_level(1),
+        )
+    };
+    let open = node(true, AccessPopup::Menu);
+    assert_eq!(
+        (open.is_expanded(), open.is_selected()),
+        (Some(true), Some(false))
+    );
+    assert_eq!(open.has_popup(), Some(HasPopup::Menu));
+    assert_eq!(open.keyboard_shortcut(), Some("Ctrl+S"));
+    assert_eq!(open.position_in_set(), Some(4));
+    assert_eq!(open.size_of_set(), None, "the container's to say");
+    assert_eq!(open.level(), Some(0), "counted from 0");
+    let shut = node(false, AccessPopup::ListBox);
+    assert_eq!(
+        (shut.is_expanded(), shut.is_selected()),
+        (Some(false), Some(true))
+    );
+    assert_eq!(shut.has_popup(), Some(HasPopup::Listbox));
+    let nowhere = described_node(&AccessNode::new(AccessRole::TreeItem).with_level(0));
+    assert_eq!(nowhere.level(), None);
+}
+
+/// As the platform adapters ask: an item's count is looked up above it, a
+/// combo box is opened by `Expand`, a chosen option is found in its list.
+#[test]
+fn a_platform_finds_the_items_of_an_open_list() {
+    let option = |index: usize| {
+        let node = AccessNode::new(AccessRole::ListBoxOption)
+            .with_name(format!("option {index}"))
+            .with_selected(index == 41)
+            .with_position(AccessPosition::new(index, 1000))
+            .with_action(AccessActionKind::Click);
+        AccessVirtualChild::new(index as u64, agg_gui::Rect::new(0.0, 0.0, 9.0, 9.0), node)
+    };
+    let list = AccessNode::new(AccessRole::ListBox)
+        .with_virtual_child(option(40))
+        .with_virtual_child(option(41));
+    let list = AccessVirtualChild::new(1, agg_gui::Rect::new(0.0, 0.0, 9.0, 18.0), list);
+    let combo = AccessNode::new(AccessRole::ComboBox)
+        .with_name("Font")
+        .with_value("option 41")
+        .with_popup(AccessPopup::ListBox)
+        .with_expanded(true)
+        .with_action(AccessActionKind::Click)
+        .with_action(AccessActionKind::Collapse)
+        .with_virtual_child(list);
+    let mut app = App::new(Box::new(Probe::new(Some(combo))));
+    app.layout(VIEW);
+    let update = AccessTree::new().update(&app, "Title");
+    let tree = Tree::new(tree_update(&update, true), true);
+
+    let combo = tree.state().root().children().next().expect("a combo box");
+    assert_eq!(combo.role(), Role::ComboBox);
+    assert!(combo.supports_expand_collapse());
+    assert!(combo.supports_action(Action::Collapse, &common_filter));
+    assert!(!combo.supports_action(Action::Expand, &common_filter));
+    let list = combo.children().next().expect("its list");
+    assert_eq!(list.size_of_set(), Some(1000));
+    let items: Vec<_> = list.items(common_filter).collect();
+    assert_eq!(items.len(), 2);
+    for (item, index) in items.iter().zip([40, 41]) {
+        assert_eq!(item.label(), Some(format!("option {index}")));
+        assert_eq!(item.position_in_set(), Some(index));
+        assert_eq!(item.size_of_set_from_container(&common_filter), Some(1000));
+        assert_eq!(item.is_selected(), Some(index == 41));
+        let container = item.selection_container(&common_filter);
+        assert_eq!(container.map(|c| c.id()), Some(list.id()));
+    }
+}
+
 /// Each action offered comes back as the action it stands for.
 #[test]
 fn every_action_goes_there_and_back() {
@@ -125,6 +226,24 @@ fn every_action_goes_there_and_back() {
             Action::SetValue,
             Some(ActionData::NumericValue(2.5)),
             AccessAction::SetValue(2.5),
+        ),
+        (
+            AccessActionKind::Expand,
+            Action::Expand,
+            None,
+            AccessAction::Expand,
+        ),
+        (
+            AccessActionKind::Collapse,
+            Action::Collapse,
+            None,
+            AccessAction::Collapse,
+        ),
+        (
+            AccessActionKind::ScrollIntoView,
+            Action::ScrollIntoView,
+            None,
+            AccessAction::ScrollIntoView,
         ),
     ] {
         let node = described_node(&AccessNode::new(AccessRole::Slider).with_action(kind));
@@ -162,8 +281,17 @@ fn a_value_is_taken_as_a_number_or_as_its_text() {
 }
 
 #[test]
+fn a_hint_at_where_to_scroll_is_ignored() {
+    let hint = Some(ActionData::ScrollHint(ScrollHint::TopEdge));
+    assert_eq!(
+        asked(Action::ScrollIntoView, hint),
+        Some(AccessAction::ScrollIntoView)
+    );
+}
+
+#[test]
 fn requests_agg_gui_cannot_do_are_ignored() {
-    assert_eq!(asked(Action::ScrollIntoView, None), None);
+    assert_eq!(asked(Action::ShowContextMenu, None), None);
     let elsewhere = ActionRequest {
         target_tree: TreeId(accesskit::Uuid::from_u128(1)),
         ..request(Action::Click, None)

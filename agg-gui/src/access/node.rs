@@ -48,6 +48,36 @@ pub enum AccessRole {
     Slider,
     Link,
     ProgressBar,
+    /// The row of titles that open an app's menus.
+    MenuBar,
+    /// An open menu, holding its items. An item that opens a further menu has
+    /// that one below it while it is open.
+    Menu,
+    /// A row of a menu that does something, or a title in a menu bar. With
+    /// [`AccessNode::popup`] it opens a menu.
+    MenuItem,
+    /// A menu row that is turned on and off; see [`AccessNode::toggled`].
+    MenuItemCheckBox,
+    /// A menu row of which one in a group is on; see [`AccessNode::toggled`].
+    MenuItemRadio,
+    /// A field showing one choice of a list it opens: the choice is its
+    /// [`value`](AccessNode::value), what it is for its name.
+    ComboBox,
+    /// A list to choose from; it holds [`ListBoxOption`](Self::ListBoxOption)s.
+    ListBox,
+    /// One choice of a list box. Say whether it is chosen with
+    /// [`AccessNode::selected`], not `toggled`, which hides its name on macOS.
+    ListBoxOption,
+    /// A list that is read, not chosen from; it holds
+    /// [`ListItem`](Self::ListItem)s. Where items are selected it is a
+    /// [`ListBox`](Self::ListBox).
+    List,
+    ListItem,
+    /// Items that open to show more below them.
+    Tree,
+    /// One item of a tree. Give it [`AccessNode::selected`] when a click
+    /// selects it: Windows offers no other way to click it.
+    TreeItem,
     /// Something that takes the keyboard but does not say what it is.
     Unknown,
 }
@@ -89,6 +119,31 @@ impl AccessRange {
     }
 }
 
+/// What kind of thing a control opens over the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AccessPopup {
+    Menu,
+    ListBox,
+}
+
+/// Where an item is among its siblings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct AccessPosition {
+    /// Its place, from 0; less than `count`.
+    pub index: usize,
+    /// How many there are. Platforms know one number for a whole container, so
+    /// the items reported under one parent must agree on it, or none is told.
+    pub count: usize,
+}
+
+impl AccessPosition {
+    pub fn new(index: usize, count: usize) -> Self {
+        Self { index, count }
+    }
+}
+
 /// Something an assistive technology asks a node to do.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -101,6 +156,12 @@ pub enum AccessAction {
     Decrement,
     /// Set [`AccessRange::value`].
     SetValue(f64),
+    /// Open what it opens; see [`AccessNode::expanded`].
+    Expand,
+    /// Close what it opened.
+    Collapse,
+    /// Scroll until it can be seen.
+    ScrollIntoView,
 }
 
 impl AccessAction {
@@ -112,6 +173,9 @@ impl AccessAction {
             Self::Increment => AccessActionKind::Increment,
             Self::Decrement => AccessActionKind::Decrement,
             Self::SetValue(_) => AccessActionKind::SetValue,
+            Self::Expand => AccessActionKind::Expand,
+            Self::Collapse => AccessActionKind::Collapse,
+            Self::ScrollIntoView => AccessActionKind::ScrollIntoView,
         }
     }
 }
@@ -125,6 +189,9 @@ pub enum AccessActionKind {
     Increment,
     Decrement,
     SetValue,
+    Expand,
+    Collapse,
+    ScrollIntoView,
 }
 
 /// What a widget says of itself. Build one with [`new`](Self::new) and the
@@ -150,6 +217,26 @@ pub struct AccessNode {
     /// Its value as a number.
     pub range: Option<AccessRange>,
     pub toggled: Option<AccessToggled>,
+    /// It opens something (a menu, a list, the items below a tree item), and
+    /// whether that is open now. List `Expand` while it is closed and
+    /// `Collapse` while it is open, and `Click` too where a click does it:
+    /// only Windows asks for the first two.
+    pub expanded: Option<bool>,
+    /// It can be selected in the list or tree it is in, and whether it is.
+    /// Selecting it is a `Click`. Not for a menu's items: Windows then takes no
+    /// click on them.
+    pub selected: Option<bool>,
+    /// What it opens.
+    pub popup: Option<AccessPopup>,
+    /// The key that does what a click does from anywhere in the window, as the
+    /// user is shown it ("Ctrl+S").
+    pub shortcut: Option<String>,
+    /// Its place among its siblings, when not all of them are reported (a long
+    /// list of which only the rows in view exist).
+    pub position: Option<AccessPosition>,
+    /// Its depth, from 1, in a tree whose items are all reported side by side
+    /// rather than one below the other.
+    pub level: Option<usize>,
     /// It can't be used now. A widget whose `is_enabled` is false, or that
     /// sits in a blocked scope, need not say so.
     pub disabled: bool,
@@ -173,7 +260,10 @@ pub struct AccessNode {
     /// its child widgets.
     pub virtual_children: Vec<AccessVirtualChild>,
     /// The key of the virtual child reported as focused while the widget has
-    /// the focus (a radio group's selected option).
+    /// the focus (a radio group's selected option). While the widget is the
+    /// active modal ([`Widget::has_active_modal`]) that part is the focus
+    /// though the app's focus is elsewhere: the highlighted row of an open
+    /// menu, or the menu itself while no row is highlighted.
     pub active_child: Option<u64>,
 }
 
@@ -186,6 +276,12 @@ impl AccessNode {
             value: None,
             range: None,
             toggled: None,
+            expanded: None,
+            selected: None,
+            popup: None,
+            shortcut: None,
+            position: None,
+            level: None,
             disabled: false,
             modal: false,
             vertical: false,
@@ -220,6 +316,42 @@ impl AccessNode {
 
     pub fn with_toggled(mut self, toggled: AccessToggled) -> Self {
         self.toggled = Some(toggled);
+        self
+    }
+
+    /// See [`expanded`](Self::expanded).
+    pub fn with_expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
+
+    /// See [`selected`](Self::selected).
+    pub fn with_selected(mut self, selected: bool) -> Self {
+        self.selected = Some(selected);
+        self
+    }
+
+    /// See [`popup`](Self::popup).
+    pub fn with_popup(mut self, popup: AccessPopup) -> Self {
+        self.popup = Some(popup);
+        self
+    }
+
+    /// See [`shortcut`](Self::shortcut).
+    pub fn with_shortcut(mut self, shortcut: impl Into<String>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+
+    /// See [`position`](Self::position).
+    pub fn with_position(mut self, position: AccessPosition) -> Self {
+        self.position = Some(position);
+        self
+    }
+
+    /// See [`level`](Self::level).
+    pub fn with_level(mut self, level: usize) -> Self {
+        self.level = Some(level);
         self
     }
 
@@ -289,8 +421,8 @@ pub struct AccessVirtualChild {
     /// Where it is in the widget's local space (Y-up).
     pub bounds: Rect,
     /// What it is. It is disabled with its widget. Listing
-    /// [`AccessActionKind::Focus`] means the widget can move its own focus to
-    /// this part when asked.
+    /// [`AccessActionKind::Focus`] means the widget can move its own focus, or
+    /// an open popup's highlight, to this part when asked.
     pub node: AccessNode,
 }
 

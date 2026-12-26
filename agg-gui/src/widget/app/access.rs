@@ -47,31 +47,32 @@ impl App {
     /// modal, which takes all input.
     ///
     /// Focus is moved here, shown as when the keyboard moves it; the widget is
-    /// asked only to go on to a part that is not its active one.
+    /// asked only to go on to a part that is not its active one. A part of an
+    /// open popup is only highlighted by its widget: the focus stays on the
+    /// field a menu left it on, unless the widget has it already.
     pub(crate) fn run_access_action(
         &mut self,
         path: &[usize],
         virtual_child: Option<u64>,
         action: &AccessAction,
     ) -> bool {
-        if active_modal_path(self.root.as_ref()).is_some_and(|modal| !path.starts_with(&modal)) {
+        let modal = active_modal_path(self.root.as_ref());
+        if modal.as_ref().is_some_and(|modal| !path.starts_with(modal)) {
             return false;
         }
         if *action == AccessAction::Focus {
-            let asked = widget_at_path_ref(self.root.as_ref(), path).map(Identity::of);
-            self.set_focus_visible(true);
-            self.set_focus(Some(path.to_vec()));
-            crate::animation::request_draw();
-            // The handlers of the focus change may have put another widget
-            // there, whose parts are not the ones the user was told of.
-            let widget = widget_at_path_ref(self.root.as_ref(), path);
-            if widget.map(Identity::of) != asked {
-                return false;
-            }
-            let active = widget
-                .and_then(|w| w.access_node())
-                .and_then(|node| node.active_child);
-            if virtual_child.is_none() || virtual_child == active {
+            let in_popup = virtual_child.is_some()
+                && modal.as_deref() == Some(path)
+                && self.focus.as_deref() != Some(path);
+            let highlighted = in_popup.then(|| self.active_part(path)).flatten();
+            let done = match highlighted {
+                Some(_) => virtual_child == highlighted,
+                None => match self.focus_for_access(path) {
+                    true => virtual_child.is_none() || virtual_child == self.active_part(path),
+                    false => return false,
+                },
+            };
+            if done {
                 return true;
             }
         }
@@ -82,6 +83,23 @@ impl App {
         settle_pending_check_at_root(self.root.as_mut());
         self.remember_told_selection();
         done
+    }
+
+    /// Move the focus to the widget at `path`, shown as when the keyboard moves
+    /// it. Returns false when the handlers of the focus change put another
+    /// widget there, whose parts are not the ones the user was told of.
+    fn focus_for_access(&mut self, path: &[usize]) -> bool {
+        let asked = widget_at_path_ref(self.root.as_ref(), path).map(Identity::of);
+        self.set_focus_visible(true);
+        self.set_focus(Some(path.to_vec()));
+        crate::animation::request_draw();
+        widget_at_path_ref(self.root.as_ref(), path).map(Identity::of) == asked
+    }
+
+    /// The part the widget at `path` names as its active one.
+    fn active_part(&self, path: &[usize]) -> Option<u64> {
+        let widget = widget_at_path_ref(self.root.as_ref(), path)?;
+        widget.access_node()?.active_child
     }
 }
 
