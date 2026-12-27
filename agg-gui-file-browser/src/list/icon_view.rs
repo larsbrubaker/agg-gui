@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use agg_gui::text::{measure_advance, Font};
-use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget};
+use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget, WidgetBase};
 
 use crate::fitted_text::fit_name;
 use crate::state::ListSlot;
@@ -78,6 +78,8 @@ pub struct BrowserTile {
     asked: bool,
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
+    /// So that the app tells it from a tile built later at its address.
+    base: WidgetBase,
 }
 
 impl BrowserTile {
@@ -118,6 +120,7 @@ impl BrowserTile {
             named,
             bounds: Rect::default(),
             children,
+            base: WidgetBase::new(),
         })
     }
 
@@ -235,6 +238,12 @@ impl Widget for BrowserTile {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
     }
     fn layout(&mut self, _available: Size) -> Size {
         let style = &self.cx.style;
@@ -393,6 +402,8 @@ pub struct TileStack {
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
     id: String,
+    /// So that the app knows it again when its tiles are new.
+    base: WidgetBase,
 }
 
 impl TileStack {
@@ -430,6 +441,7 @@ impl TileStack {
             bounds: Rect::default(),
             children,
             id: cx.look.names().rows.clone(),
+            base: WidgetBase::new(),
         }
     }
 
@@ -476,6 +488,12 @@ impl Widget for TileStack {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
     }
     fn layout(&mut self, available: Size) -> Size {
         let (columns, margin) = self.flow(available.width);

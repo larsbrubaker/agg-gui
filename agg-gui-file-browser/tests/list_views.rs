@@ -105,6 +105,28 @@ fn list(app: &App) -> &BrowserList {
         .expect("the root is the list")
 }
 
+/// Whether every widget of the type `kind`, of which there are some, has a `WidgetBase`: only that
+/// tells one that a new listing built from one before it that had its address.
+fn are_known_apart(widget: &dyn Widget, kind: &str) -> Option<bool> {
+    let own = (widget.type_name() == kind).then(|| widget.widget_base().is_some());
+    let below = widget.children().iter();
+    let below = below.filter_map(|child| are_known_apart(child.as_ref(), kind));
+    own.into_iter().chain(below).reduce(|a, b| a && b)
+}
+
+#[test]
+fn rows_and_tiles_are_told_from_those_built_after_them() {
+    for (mode, kinds) in [
+        (ViewMode::Icons, ["BrowserTile", "TileStack"]),
+        (ViewMode::Rows, ["BrowserRow", "RowStack"]),
+    ] {
+        let (app, _) = list_app(Box::new(home()), BrowserConfig::default(), mode);
+        for kind in kinds {
+            assert_eq!(are_known_apart(app.root(), kind), Some(true), "{kind}");
+        }
+    }
+}
+
 /// A press and release at `at` (root coordinates, Y up) with `mods`, the press the `clicks`th of
 /// a multiple click, then a layout, as a frame would.
 fn click_at(app: &mut App, at: Point, button: MouseButton, mods: Modifiers, clicks: u32) {

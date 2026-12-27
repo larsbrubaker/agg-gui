@@ -12,6 +12,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - Screen readers can read and edit the search box, which is called `tr("Search")`.
 
+### Fixed
+
+- The rows and tiles of the list and the rows of the folder tree have a `WidgetBase`, so the pointer
+  and a held press don't pass from one to another when a new listing builds them at the addresses of
+  the old ones.
+
 ## [0.0.21] - 2026-12-26
 
 ### Added

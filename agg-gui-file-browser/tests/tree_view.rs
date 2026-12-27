@@ -108,6 +108,16 @@ fn press_row(app: &mut App, n: usize, x: f64, button: MouseButton) {
     app.layout(Size::new(WIDTH, HEIGHT));
 }
 
+/// Only a `WidgetBase` tells a row from one that is built later at its address.
+#[test]
+fn rows_are_told_from_those_built_after_them() {
+    let (home, _) = home();
+    let (app, _) = tree_app(Box::new(home), BrowserConfig::default());
+    let rows = app.root().children();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row.widget_base().is_some()));
+}
+
 #[test]
 fn the_arrow_opens_and_folds_a_folder() {
     let (home, _) = home();

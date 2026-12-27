@@ -8,7 +8,7 @@
 //! the picture (`ItemPictures::tile_overlay`) is the row's child, over the picture, reached
 //! through the row (`list/overlay.rs`). Pointer handling is `list/item_event.rs`.
 
-use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget};
+use agg_gui::{DrawCtx, Event, EventResult, Point, Rect, Size, Widget, WidgetBase};
 
 use crate::fitted_text::{centered_text_baseline, fill_text_within, fit_name, fit_text};
 
@@ -58,6 +58,8 @@ pub struct BrowserRow {
     asked: bool,
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
+    /// So that the app tells it from a row built later at its address.
+    base: WidgetBase,
 }
 
 impl BrowserRow {
@@ -84,6 +86,7 @@ impl BrowserRow {
             parts,
             bounds: Rect::default(),
             children,
+            base: WidgetBase::new(),
         })
     }
 
@@ -184,6 +187,12 @@ impl Widget for BrowserRow {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
     }
     fn layout(&mut self, available: Size) -> Size {
         let thumb = f64::from(ROW_THUMB_SIZE);
@@ -316,6 +325,8 @@ pub struct RowStack {
     bounds: Rect,
     children: Vec<Box<dyn Widget>>,
     id: String,
+    /// So that the app knows it again when its rows are new.
+    base: WidgetBase,
 }
 
 impl RowStack {
@@ -336,6 +347,7 @@ impl RowStack {
             bounds: Rect::default(),
             children,
             id: cx.look.names().rows.clone(),
+            base: WidgetBase::new(),
         }
     }
 }
@@ -358,6 +370,12 @@ impl Widget for RowStack {
     }
     fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
         &mut self.children
+    }
+    fn widget_base(&self) -> Option<&WidgetBase> {
+        Some(&self.base)
+    }
+    fn widget_base_mut(&mut self) -> Option<&mut WidgetBase> {
+        Some(&mut self.base)
     }
     fn layout(&mut self, available: Size) -> Size {
         let sizes: Vec<Size> = self
