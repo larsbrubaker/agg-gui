@@ -184,42 +184,73 @@ impl App {
     }
 
     /// Take the hover from every widget that is hidden: it hears `MouseLeave`,
-    /// and the hovered leaf the hover-clear move. What is still on show keeps
-    /// what it had, until the next move says what the pointer is over.
+    /// and the hovered leaf the hover-clear move.
+    ///
+    /// Nothing else changes: what the pointer is over is said at pointer
+    /// events, and this runs after every layout. A widget on show keeps what
+    /// it had, one rebuilt since the last move is not looked at (it never
+    /// entered), and the published state only loses the hidden ones.
     pub(super) fn drop_hidden_hover(&mut self) {
-        let hidden = |app: &Self, path: &[usize]| path_hidden(app.root.as_ref(), path);
-        let clear = match self.hovered.as_deref() {
-            Some(path) if hidden(self, path) => {
-                let clear = self.hover_clear_target(None);
-                self.store_hovered(None);
-                clear
-            }
-            _ => None,
-        };
-        let covered = std::mem::take(&mut self.hover_covered.entries);
-        let (gone, kept): (Vec<_>, Vec<_>) = covered
-            .into_iter()
-            .partition(|(path, _)| hidden(self, path));
+        let mut clear = None;
+        if self.hovered.as_deref().is_some_and(|p| self.is_hidden(p)) {
+            clear = self.hover_clear_target(None);
+            self.store_hovered(None);
+        }
+
+        // Below the first hidden level of the chain all are hidden too.
         let chain = self.hover_chain.clone().unwrap_or_default();
-        let on_show = (0..=chain.len())
-            .take_while(|&level| !hidden(self, &chain[..level]))
-            .last();
-        if self.hover_chain.is_some() && on_show != Some(chain.len()) {
-            self.update_hover_chain_clearing(on_show.map(|level| &chain[..level]), None, clear);
-        } else {
-            self.send_hover_clear(clear);
+        let entered = self.hover_chain.is_some().then(|| {
+            let now = anchor_of(self.root.as_ref(), Some(&chain));
+            let same = now.iter().zip(&self.anchors.hover_chain);
+            same.take_while(|(now, then)| now == then).count()
+        });
+        let hidden_from = entered
+            .and_then(|entered| (0..=entered).find(|&level| self.is_hidden(&chain[..level])));
+        let mut leaving: Vec<Vec<usize>> = Vec::new();
+        let mut out = None;
+        let mut hidden_ids = Vec::new();
+        if let (Some(entered), Some(from)) = (entered, hidden_from) {
+            leaving.extend((from..=entered).rev().map(|level| chain[..level].to_vec()));
+            out = (self.hover_first && entered == chain.len()).then(|| chain.clone());
+            // The anchor does not name the root, level 0.
+            let kept = from.saturating_sub(1);
+            hidden_ids = self.anchors.hover_chain.split_off(kept);
+            if from == 0 {
+                hidden_ids.push(identity(self.root.as_ref()));
+            }
+            self.hover_chain = (from > 0).then(|| chain[..kept].to_vec());
+            self.hover_first = false;
         }
-        self.hover_covered.entries = kept;
-        if !gone.is_empty() || !self.hover_covered.entries.is_empty() {
-            self.publish_under_mouse(
-                self.hover_chain.as_deref(),
-                self.hover_first,
-                &self.hover_covered,
-            );
+        for (path, anchor) in std::mem::take(&mut self.hover_covered.entries) {
+            let (mut at, mut ids) = (path.clone(), anchor.clone());
+            let root = self.root.as_ref();
+            resolve(root, &mut at, &mut ids);
+            if anchor_of(root, Some(&at)) == ids && path_hidden(root, &at) {
+                hidden_ids.extend(ids.last());
+                leaving.push(at);
+            } else {
+                self.hover_covered.entries.push((path, anchor));
+            }
         }
-        for (path, _) in gone.iter().rev() {
-            deliver_exact(self.root.as_mut(), path, &Event::MouseLeave);
+        if !hidden_ids.is_empty() {
+            super::under_mouse::forget_under_mouse(&hidden_ids);
         }
+
+        if let Some(leaf) = out {
+            deliver_exact(self.root.as_mut(), &leaf, &Event::MouseOut);
+        }
+        for path in leaving {
+            deliver_exact(self.root.as_mut(), &path, &Event::MouseLeave);
+            if clear.as_ref() == Some(&path) {
+                self.send_hover_clear(clear.take());
+            }
+        }
+        self.send_hover_clear(clear);
+    }
+
+    /// Whether `path` names a widget that is hidden.
+    fn is_hidden(&self, path: &[usize]) -> bool {
+        path_hidden(self.root.as_ref(), path)
     }
 
     /// Announce the hovered chain for hit path `hit` (already resolved by the

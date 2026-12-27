@@ -14,7 +14,7 @@
 //! `UnderMouseState` while they run, so every chain update also publishes the
 //! chain's widget identities ([`WidgetId`]) to a thread-local snapshot before
 //! any enter/leave/over/out event is delivered; [`under_mouse_state_of`]
-//! reads it. The snapshot is the last update made by any `App` on this
+//! reads it. Between pointer events only a widget that is hidden leaves it. The snapshot is the last update made by any `App` on this
 //! thread (one `App` per UI thread is the norm).
 
 use std::cell::RefCell;
@@ -88,6 +88,17 @@ pub fn under_mouse_state_of(id: WidgetId) -> UnderMouseState {
             None => UnderMouseState::NotUnderMouse,
         }
     })
+}
+
+/// Take the widgets `ids` (they were hidden) out of the published snapshot,
+/// leaving what it says of all others. Without the deepest one, none is first.
+pub(super) fn forget_under_mouse(ids: &[usize]) {
+    SNAPSHOT.with(|s| {
+        let mut s = s.borrow_mut();
+        s.has_first &= s.chain.last().is_some_and(|leaf| !ids.contains(leaf));
+        s.chain.retain(|id| !ids.contains(id));
+        s.covered.retain(|id| !ids.contains(id));
+    });
 }
 
 impl App {
