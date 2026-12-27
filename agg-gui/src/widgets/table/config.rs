@@ -209,7 +209,8 @@ pub struct CellInfo<'a> {
     pub row: usize,
     pub col: usize,
     /// Cell rect in widget-local Y-up coordinates of the table body.
-    /// The table has clipped to this rect before invoking the painter.
+    /// The table has clipped to this rect before invoking the painter; for a
+    /// cell partly under frozen columns, to the part of it that shows.
     pub rect: Rect,
     pub selected: bool,
     pub visuals: &'a Visuals,
@@ -230,8 +231,9 @@ pub type HeaderPainter = Box<dyn FnMut(&HeaderInfo, &mut dyn DrawCtx)>;
 pub type HeaderClick = Box<dyn FnMut(usize, f64, f64) -> crate::event::EventResult>;
 /// Per-row predicate (e.g. for overlines).
 pub type RowPredicate = Box<dyn Fn(usize) -> bool>;
-/// Callback returning the live row spec.  Called on every layout pass, and
-/// before a key moves the current row, when set, so external state changes
+/// Callback returning the live row spec.  Called on every layout pass, before
+/// a key moves the current row, and while a screen reader reads the table or
+/// acts on it (several times a frame), when set, so external state changes
 /// (e.g. switching demo modes or resizing the dataset) flow into the table
 /// without an observer widget.
 pub type RowsProvider = Box<dyn Fn() -> TableRows>;

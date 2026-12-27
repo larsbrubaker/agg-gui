@@ -218,6 +218,27 @@ fn resizing_while_scrolled_sideways() {
     assert_eq!(t.click_in_body(70.0, 10.0), [(0, 1)]);
 }
 
+/// Narrowing a column shortens the scroll range. At its end the offset would
+/// give way, and take the edge from the pointer with every move of the mouse.
+#[test]
+fn narrowing_at_the_end_of_the_scroll_range_follows_the_pointer() {
+    let mut t = TableHarness::new(uniform(50, 20.0), wide_columns());
+    t.scroll_right(1000.0);
+    // Column 1 ends at 400 of the content's 600: shown at 100.
+    t.press(100.0, 11.0);
+    for x in [90.0, 90.0, 90.0, 40.0, 60.0, 60.0] {
+        t.move_to(x, 11.0);
+        t.layout();
+        assert_eq!(t.painted_widths(), [200.0, 100.0 + x, 200.0], "at {x}");
+    }
+    t.release(60.0, 11.0);
+    t.layout();
+    assert_eq!(t.painted_widths(), [200.0, 160.0, 200.0]);
+    // The released table is scrolled to its new end: column 2 ends at 560.
+    t.click(299.0, 11.0);
+    assert_eq!(*t.header_clicks.borrow(), [(2, 199.0, 11.0)]);
+}
+
 /// The last column's edge never resizes, nor does a column that is not
 /// resizable, nor any with the table's `resizable` off.
 #[test]

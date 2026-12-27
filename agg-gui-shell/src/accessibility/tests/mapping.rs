@@ -15,7 +15,7 @@ use agg_gui::access::{
 };
 use agg_gui::{AccessExt, App, DocumentTab, DocumentTabs, DocumentTabsEvent};
 
-use super::super::mapping::{asked_action, described_node, tree_update, Asked};
+use super::super::mapping::{asked_action, described_for, described_node, tree_update, Asked};
 use super::{scene, Probe, VIEW};
 
 #[test]
@@ -51,6 +51,10 @@ fn every_role_has_its_accesskit_role() {
         (AccessRole::MultilineTextInput, Role::MultilineTextInput),
         (AccessRole::PasswordInput, Role::PasswordInput),
         (AccessRole::SpinButton, Role::SpinButton),
+        (AccessRole::Table, Role::Table),
+        (AccessRole::Row, Role::Row),
+        (AccessRole::Cell, Role::Cell),
+        (AccessRole::ColumnHeader, Role::ColumnHeader),
         (AccessRole::Unknown, Role::Unknown),
     ] {
         assert_eq!(described_node(&AccessNode::new(ours)).role(), theirs);
@@ -279,6 +283,121 @@ fn a_platform_finds_the_tabs_of_a_strip() {
     assert!(ours.perform(&mut app, id, &click));
     let activated = DocumentTabsEvent::Activate { index: 0, id: 1 };
     assert_eq!(*events.borrow(), [activated]);
+}
+
+/// A real table: 1,000 rows in a view of a few.
+#[test]
+fn a_platform_finds_the_rows_and_cells_of_a_table() {
+    let font = std::sync::Arc::new(agg_gui::fonts::standard_ui_font());
+    let table = agg_gui::Table::builder()
+        .columns(vec![agg_gui::TableColumn::exact(60.0); 2])
+        .rows(agg_gui::TableRows::Homogeneous {
+            count: 1000,
+            height: 20.0,
+        })
+        .selection_pred(Box::new(|row| row == 1))
+        .sense_click(true)
+        .on_row_click(Box::new(|_, _| {}))
+        .header_text(|col| ["Name", "Size"][col].to_owned())
+        .cell_text(|row, col| format!("{row}/{col}"))
+        .build(font);
+    let mut app = App::new(Box::new(table));
+    app.layout(VIEW);
+    let update = AccessTree::new().update(&app, "Title");
+    let sent = tree_update(&update, true);
+    let table = sent.nodes.iter().find(|(_, n)| n.role() == Role::Table);
+    assert_eq!(table.expect("a table").1.row_count(), Some(1000));
+    let tree = Tree::new(sent, true);
+
+    let table = tree.state().root().children().next().expect("a table");
+    let mut rows = table.filtered_children(common_filter);
+    let header = rows.next().expect("the header");
+    assert_eq!(header.role(), Role::Row);
+    let titles: Vec<_> = header.children().map(|c| (c.role(), c.label())).collect();
+    let title = |name: &str| (Role::ColumnHeader, Some(name.to_owned()));
+    assert_eq!(titles, [title("Name"), title("Size")]);
+
+    let row = rows.nth(1).expect("the second row");
+    assert_eq!(
+        (row.role(), row.label()),
+        (Role::Row, Some("1/0, 1/1".into()))
+    );
+    assert_eq!(row.is_selected(), (!cfg!(windows)).then_some(true));
+    assert_eq!(
+        (row.position_in_set(), row.data().row_index()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(row.size_of_set_from_container(&common_filter), Some(1000));
+
+    let cell = row.children().nth(1).expect("its second cell");
+    assert_eq!(
+        (cell.role(), cell.label()),
+        (Role::Cell, Some("1/1".into()))
+    );
+    assert_eq!(cell.description().as_deref(), Some("Size"));
+    assert_eq!(
+        (cell.position_in_set(), cell.data().column_index()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(cell.size_of_set_from_container(&common_filter), Some(2));
+    assert!(cell.is_invocable(&common_filter), "Windows clicks it");
+}
+
+/// AccessKit takes what says whether it is selected for no thing to click, and
+/// on Windows a row would be neither.
+#[test]
+fn a_row_can_be_clicked_on_windows() {
+    let described = |role, windows| {
+        let node = AccessNode::new(role)
+            .with_selected(true)
+            .with_action(AccessActionKind::Click);
+        let mut window = accesskit::Node::new(Role::Window);
+        window.set_children(vec![NodeId(2)]);
+        let update = accesskit::TreeUpdate {
+            nodes: vec![
+                (NodeId(1), window),
+                (NodeId(2), described_for(&node, windows)),
+            ],
+            tree: Some(accesskit::TreeInfo::new(NodeId(1))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(1),
+        };
+        let tree = Tree::new(update, true);
+        let node = tree.state().root().children().next().expect("the node");
+        (node.is_selected(), node.is_invocable(&common_filter))
+    };
+    assert_eq!(described(AccessRole::Row, true), (None, true));
+    assert_eq!(described(AccessRole::Row, false), (Some(true), false));
+    // Of these Windows does say it.
+    assert_eq!(described(AccessRole::TreeItem, true).0, Some(true));
+}
+
+/// Why a table is no `Grid` (`mapping.rs`). When this fails AccessKit has
+/// learned to find a grid's rows, and `Grid` can tell which are selected.
+#[test]
+fn accesskit_finds_no_rows_in_a_grid() {
+    let mut nodes = Vec::new();
+    for (id, role, children) in [
+        (1, Role::Window, vec![NodeId(2)]),
+        (2, Role::Grid, vec![NodeId(3)]),
+        (3, Role::Row, vec![]),
+    ] {
+        let mut node = accesskit::Node::new(role);
+        node.set_children(children);
+        node.set_selected(role == Role::Row);
+        nodes.push((NodeId(id), node));
+    }
+    let update = accesskit::TreeUpdate {
+        nodes,
+        tree: Some(accesskit::TreeInfo::new(NodeId(1))),
+        tree_id: TreeId::ROOT,
+        focus: NodeId(1),
+    };
+    let tree = Tree::new(update, true);
+    let grid = tree.state().root().children().next().expect("a grid");
+    assert!(grid.is_container_with_selectable_children());
+    assert_eq!(grid.children().count(), 1);
+    assert_eq!(grid.items(common_filter).count(), 0);
 }
 
 /// Each action offered comes back as the action it stands for.

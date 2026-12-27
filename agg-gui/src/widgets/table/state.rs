@@ -11,6 +11,7 @@ use crate::geometry::Rect;
 
 use super::config::{CellPainter, RowPredicate, TableRows};
 use super::keyboard::KeyboardState;
+use super::resize::ColumnDrag;
 
 // ── Live state shared between Table and its body ────────────────────────────
 
@@ -24,12 +25,20 @@ pub(crate) type SharedRowsProvider = Rc<dyn Fn() -> TableRows>;
 pub(crate) struct TableState {
     pub(crate) rows: Rc<RefCell<TableRows>>,
     pub(crate) rows_provider: Rc<RefCell<Option<SharedRowsProvider>>>,
-    /// Total natural content width — sum of column widths after each layout.
-    /// Used by the header paint path to clip and translate horizontally.
-    pub(crate) content_w: Rc<Cell<f64>>,
     /// Horizontal scroll offset shared with the inner ScrollView so the
     /// header can stay aligned with the scrolled body.
     pub(crate) h_offset: Rc<Cell<f64>>,
+    /// How many columns the app wants frozen; [`Self::columns`] says how many
+    /// are.
+    pub(crate) frozen_columns: usize,
+    /// The width the frozen columns take of the view, for the `ScrollView`.
+    pub(crate) covered_left: Rc<Cell<f64>>,
+    /// Device pixels per unit in the last paint.
+    pub(crate) paint_scale: Rc<Cell<f64>>,
+    /// Device x of the content's left edge in this paint, set by the header.
+    pub(crate) scrolled_from: Rc<Cell<f64>>,
+    /// The column edge being dragged.
+    pub(crate) drag: Rc<Cell<Option<ColumnDrag>>>,
     pub(crate) resizable: Rc<Cell<bool>>,
     pub(crate) bands: Option<super::RowBands>,
     pub(crate) striped: Rc<Cell<bool>>,
@@ -62,6 +71,16 @@ impl TableState {
         }
     }
 
+    /// Tell the app that `row` was clicked in column `col`. Whether that
+    /// changed anything cannot be told from here (a selection, a tick drawn by
+    /// the painter), so a frame is always asked for.
+    pub(super) fn click_row(&self, row: usize, col: usize) {
+        if let Some(clicked) = self.on_row_click.borrow_mut().as_mut() {
+            clicked(row, col);
+        }
+        crate::animation::request_draw();
+    }
+
     pub(crate) fn defaults() -> Self {
         Self {
             rows: Rc::new(RefCell::new(TableRows::Homogeneous {
@@ -69,8 +88,12 @@ impl TableState {
                 height: 18.0,
             })),
             rows_provider: Rc::new(RefCell::new(None)),
-            content_w: Rc::new(Cell::new(0.0)),
             h_offset: Rc::new(Cell::new(0.0)),
+            frozen_columns: 0,
+            covered_left: Rc::new(Cell::new(0.0)),
+            paint_scale: Rc::new(Cell::new(1.0)),
+            scrolled_from: Rc::new(Cell::new(0.0)),
+            drag: Rc::new(Cell::new(None)),
             resizable: Rc::new(Cell::new(true)),
             bands: None,
             striped: Rc::new(Cell::new(false)),

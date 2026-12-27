@@ -4,7 +4,7 @@
 //! sits in the window. Which node an action is for and whether it offers it
 //! is decided before, in `access/tree.rs`.
 
-use super::tree_paths::widget_at_path_ref;
+use super::tree_paths::{collect_focusable, widget_at_path_ref};
 use crate::access::{AccessAction, AccessNode, AccessRole, AccessVirtualChild, Identity};
 use crate::geometry::Rect;
 use crate::widget::keyboard_scroll::current_lift;
@@ -50,9 +50,10 @@ impl App {
     /// asked only to go on to a part that is not its active one, or told, asked
     /// for itself, that the user wants it and not the active part it has: a
     /// field goes from a suggestion back to its text. One whose keys are always
-    /// on a part (a list, a tree) ignores that, and the answer. A part of an
-    /// open popup is only highlighted by its widget: the focus stays on the
-    /// field a menu left it on, unless the widget has it already.
+    /// on a part (a list, a tree) ignores that, and the answer. A widget that
+    /// takes no focus itself but folds one that does leaves it to that one. A
+    /// part of an open popup is only highlighted by its widget: the focus stays
+    /// on the field a menu left it on, unless the widget has it already.
     ///
     /// A widget told to open its popup takes the focus first, as a press gives
     /// it, so that it is there when the popup closes. A page swapped for that of
@@ -73,7 +74,7 @@ impl App {
         if *action == AccessAction::Focus {
             let in_popup = virtual_child.is_some()
                 && modal.as_deref() == Some(path)
-                && self.focus.as_deref() != Some(path);
+                && self.focus != Some(self.focus_holder(path));
             let highlighted = in_popup.then(|| self.active_part(path)).flatten();
             let done = match highlighted {
                 Some(_) => virtual_child == highlighted,
@@ -117,15 +118,37 @@ impl App {
         done
     }
 
-    /// Move the focus to the widget at `path`, shown as when the keyboard moves
-    /// it. Returns false when the handlers of the focus change put another
-    /// widget there, whose parts are not the ones the user was told of.
+    /// Move the focus to the widget at `path`, or the one that holds it for
+    /// that, shown as when the keyboard moves it. Returns false when the
+    /// handlers of the focus change put another widget at either place: its
+    /// parts are not the ones the user was told of.
     fn focus_for_access(&mut self, path: &[usize]) -> bool {
-        let asked = widget_at_path_ref(self.root.as_ref(), path).map(Identity::of);
+        let holder = self.focus_holder(path);
+        let identities = |app: &Self| {
+            [path, &holder].map(|at| widget_at_path_ref(app.root.as_ref(), at).map(Identity::of))
+        };
+        let asked = identities(self);
         self.set_focus_visible(true);
-        self.set_focus(Some(path.to_vec()));
+        self.set_focus(Some(holder.clone()));
         crate::animation::request_draw();
-        widget_at_path_ref(self.root.as_ref(), path).map(Identity::of) == asked
+        identities(self) == asked
+    }
+
+    /// The path of the widget that has the focus when the one at `path` is
+    /// said to: itself, or, when it takes none, a widget folded into it: the
+    /// one focused now, or else the first that can be.
+    fn focus_holder(&self, path: &[usize]) -> Vec<usize> {
+        let folding = widget_at_path_ref(self.root.as_ref(), path).filter(|widget| {
+            !widget.is_focusable() && widget.access_node().is_some_and(|n| n.children_folded)
+        });
+        let Some(folding) = folding else {
+            return path.to_vec();
+        };
+        if let Some(focus) = self.focus.as_ref().filter(|focus| focus.starts_with(path)) {
+            return focus.clone();
+        }
+        let below = first_focusable_below(folding).unwrap_or_default();
+        [path, &below].concat()
     }
 
     /// The widget at `path` opens a popup and takes the focus when pressed.
@@ -168,6 +191,13 @@ impl App {
         let widget = widget_at_path_ref(self.root.as_ref(), path)?;
         widget.access_node()?.active_child
     }
+}
+
+/// The path below `widget` of the first widget there that Tab reaches.
+pub(crate) fn first_focusable_below(widget: &dyn Widget) -> Option<Vec<usize>> {
+    let mut found = Vec::new();
+    collect_focusable(widget, &mut Vec::new(), &mut found);
+    found.into_iter().find(|path| !path.is_empty())
 }
 
 /// Hand `action` to the widget at `path` below `root`, with what a dispatch

@@ -258,6 +258,25 @@ fn a_clickable_card_is_one_button_called_by_its_labels() {
     assert_eq!(count.get(), 1);
 }
 
+/// A card that takes the focus itself does so whatever is inside it.
+#[test]
+fn a_card_keeps_the_focus_from_the_button_in_it() {
+    let card = Clickable::new(Box::new(Button::new("Inside", font()))).with_access_name("Card");
+    let mut screen = Screen::one(card);
+    assert_eq!(screen.outline(), ["Button Card"]);
+    let id = screen.named("Card").id;
+    for _ in 0..2 {
+        assert!(screen.act(id, AccessAction::Focus));
+        assert_eq!(screen.focused(), "Card");
+        assert_eq!(screen.app.focused_widget_type_name(), Some("Clickable"));
+        // On to the button inside, and back.
+        screen.app.on_key_down(crate::Key::Tab, Default::default());
+        assert_eq!(screen.app.focused_widget_type_name(), Some("Button"));
+        screen.frame();
+        assert_eq!(screen.focused(), "Card", "the button is part of it");
+    }
+}
+
 #[test]
 fn a_checkbox_tells_its_live_state_and_toggles() {
     let cell = Rc::new(Cell::new(false));

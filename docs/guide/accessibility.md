@@ -227,12 +227,66 @@ by character, word and line, select in it, and pick from a suggestion list.
 - **Long texts.** Of a text over 100 KB, only the part around the caret and the view is reported,
   and it can't be replaced as a whole this way.
 
+## Tables
+
+A `Table` paints its cells with your code, so it can't know what they say. Tell it with `cell_text`
+and `header_text`:
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use agg_gui::text::Font;
+use agg_gui::{AccessExt, Table, TableColumn, TableRows};
+
+struct File {
+    id: u64,
+    name: String,
+    size: String,
+}
+
+fn file_table(files: Rc<RefCell<Vec<File>>>, font: Arc<Font>) -> Table {
+    let (rows, text, ids) = (files.clone(), files.clone(), files);
+    Table::builder()
+        .columns(vec![TableColumn::remainder(), TableColumn::exact(80.0)])
+        .rows_provider(Box::new(move || TableRows::Homogeneous {
+            count: rows.borrow().len(),
+            height: 20.0,
+        }))
+        // Your painters, selection and click handler go here as usual.
+        .header_text(|col| ["Name", "Size"][col].to_owned())
+        .cell_text(move |row, col| {
+            let file = &text.borrow()[row];
+            [&file.name, &file.size][col].clone()
+        })
+        .row_id(move |row| ids.borrow()[row].id)
+        .build(font)
+        .with_access_name("Files")
+}
+
+fn main() {
+    let font = Arc::new(agg_gui::fonts::standard_ui_font());
+    file_table(Rc::default(), font);
+}
+```
+
+- Without `cell_text` the user hears that there is a table, but not what is in it.
+- Return an empty string for a cell with nothing to read. For one that only shows a picture or a
+  tick, say what it means ("done").
+- If your app sorts, filters or adds rows, give each a number of its own with `row_id`. The user then
+  stays on the same row wherever it goes. Without it, two rows that read alike can be mixed up.
+- If the rows can change, use `rows_provider`, as here. A screen reader can ask about the table
+  before its next layout, and with `rows` alone your code may be asked for a row that is gone.
+- With a `TableKeyboard` the user can also move from row to row through the screen reader, as with
+  the arrow keys.
+
 ## What is not covered yet
 
 - **Rich text and Markdown.** `RichTextEdit`, the Markdown editor and `MarkdownView` are reported
   with the name you give them, but their text can't be read through the screen reader.
-- **Tables.** The labels and buttons inside them are reported. Rows, columns and which one is
-  selected are not.
+- **Which row of a table is selected, on Windows and macOS.** The library agg-gui uses to reach the
+  system does not pass this on there yet.
 - **The file browser's files and folders.** Its menus, its buttons and the folder links above the
   list are reported.
 - **Some details, depending on the system.** On macOS and Linux the user does not hear whether a

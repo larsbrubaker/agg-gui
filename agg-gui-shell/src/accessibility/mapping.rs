@@ -13,7 +13,10 @@
 //! - `selected`: all of them, for list and tree items and for tabs (macOS has a
 //!   tab as a radio button that is on or off). Windows clicks such an item only
 //!   while it is not selected, and a radio button or menu item only while it is
-//!   off;
+//!   off. For a table's rows Linux only; on Windows such a row could not
+//!   even be clicked, so it is left out there;
+//! - row and column indexes and the row count: none of them. Rows and cells are
+//!   also given as items with a place, which Windows and Linux pass on;
 //! - a text, by its runs: all of them, with its selection and the requests to
 //!   select. A field of one line also has them as its value; one of many lines
 //!   has no value at all, so Windows offers no way to set its text, while macOS
@@ -32,6 +35,12 @@
 //! by a string too (its Value pattern). So a string is agg-gui's `SetText` for a
 //! node that has a text, and for any other its `SetValue`, if it is a number. A
 //! number is always `SetValue`, never made a text.
+//!
+//! A table is a `Table`, not a `Grid`, though its rows can be selected.
+//! AccessKit counts a `Row` as no item of a grid, so a `Grid` would tell macOS
+//! that it has no rows, and all platforms that nothing in it is selected. Its
+//! cells are `Cell`s, not `GridCell`s: those claim on Windows that each can be
+//! selected.
 
 use accesskit::{
     Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Orientation, Rect, Role,
@@ -82,6 +91,9 @@ fn placed_node(snapshot: &AccessSnapshotNode) -> Node {
     // are: its adapters look for the count above the item, not on it.
     if let Some(count) = snapshot.item_count {
         node.set_size_of_set(count);
+        if snapshot.node.role == AccessRole::Table {
+            node.set_row_count(count);
+        }
     }
     set_bounds(&mut node, snapshot.bounds);
     node
@@ -127,6 +139,11 @@ fn text_position(position: AccessTextPosition) -> TextPosition {
 
 /// What a node says of itself.
 pub(super) fn described_node(from: &AccessNode) -> Node {
+    described_for(from, cfg!(windows))
+}
+
+/// [`described_node`] for Windows, or for the others.
+pub(super) fn described_for(from: &AccessNode, windows: bool) -> Node {
     let mut node = Node::new(role(from.role));
     // AccessKit reads the text of a label from its value; every other role is
     // called by its label.
@@ -177,7 +194,10 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     if let Some(expanded) = from.expanded {
         node.set_expanded(expanded);
     }
-    if let Some(selected) = from.selected {
+    // AccessKit's Windows adapter does not say it of a row, but takes what says
+    // it for something selected, not clicked, and offers neither.
+    let selected = from.selected;
+    if let Some(selected) = selected.filter(|_| !windows || from.role != AccessRole::Row) {
         node.set_selected(selected);
     }
     if let Some(popup) = from.popup.and_then(popup_kind) {
@@ -188,6 +208,11 @@ pub(super) fn described_node(from: &AccessNode) -> Node {
     }
     if let Some(position) = from.position {
         node.set_position_in_set(position.index);
+        match from.role {
+            AccessRole::Row => node.set_row_index(position.index),
+            AccessRole::Cell | AccessRole::ColumnHeader => node.set_column_index(position.index),
+            _ => {}
+        }
     }
     // AccessKit counts levels from 0.
     if let Some(level) = from.level.and_then(|level| level.checked_sub(1)) {
@@ -250,6 +275,10 @@ fn role(role: AccessRole) -> Role {
         AccessRole::MultilineTextInput => Role::MultilineTextInput,
         AccessRole::PasswordInput => Role::PasswordInput,
         AccessRole::SpinButton => Role::SpinButton,
+        AccessRole::Table => Role::Table,
+        AccessRole::Row => Role::Row,
+        AccessRole::Cell => Role::Cell,
+        AccessRole::ColumnHeader => Role::ColumnHeader,
         // Not `GenericContainer`, which AccessKit hides from clients: an
         // unknown control takes the keyboard, so they must find it.
         _ => Role::Unknown,

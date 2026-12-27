@@ -493,10 +493,7 @@ impl Widget for ScrollView {
                         .begin_drag(*pos, vw, self.style, self.h_scrollbar_geometry())
                     {
                         // No tick — see v-axis thumb grab comment above.
-                    } else if self
-                        .h
-                        .page_at(*pos, vw, self.style, self.h_scrollbar_geometry())
-                    {
+                    } else if self.page_sideways(*pos) {
                         self.publish_offsets();
                         crate::animation::request_draw();
                     }
@@ -644,9 +641,11 @@ impl ScrollView {
             }
         }
         if self.h.enabled {
+            let [(left, left_size), (right, right_size)] = self.side_fades(size);
             if edges.left {
                 // Left edge.  Gradient transparent→opaque going left.
-                Self::fill_h_gradient(ctx, c, max_a, 0.0, self.bounds.height - vh, size, vh, true);
+                let y = self.bounds.height - vh;
+                Self::fill_h_gradient(ctx, c, max_a, left, y, left_size, vh, true);
             }
             if edges.right {
                 // Right edge.  Gradient transparent→opaque going right.
@@ -654,9 +653,9 @@ impl ScrollView {
                     ctx,
                     c,
                     max_a,
-                    vw - size,
+                    right,
                     self.bounds.height - vh,
-                    size,
+                    right_size,
                     vh,
                     false,
                 );
@@ -700,7 +699,9 @@ impl ScrollView {
     ///
     /// When `opaque_at_left` is `true` the gradient runs opaque→transparent
     /// left-to-right (left edge fade); when `false` it runs
-    /// transparent→opaque left-to-right (right edge fade).
+    /// transparent→opaque left-to-right (right edge fade).  Without width
+    /// nothing is painted: the strips overlap by half a pixel, which alone
+    /// would show.
     // Each argument is a distinct drawing/geometry input; a struct would only rename them.
     #[allow(clippy::too_many_arguments)]
     fn fill_h_gradient(
@@ -713,6 +714,9 @@ impl ScrollView {
         h: f64,
         opaque_at_left: bool,
     ) {
+        if w <= 0.0 {
+            return;
+        }
         const STEPS: usize = 64;
         let strip_w = w / STEPS as f64;
         for i in 0..STEPS {
