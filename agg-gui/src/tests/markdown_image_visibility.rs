@@ -249,7 +249,9 @@ fn assert_on_screen_image_loads(label: &str, device_scale: f64, ux_scale: f64, s
     let scale = crate::ux_scale::effective_scale();
     let phys = physical_viewport();
 
-    let server = serve_png_once();
+    // The answer is held: arriving within the first paint, the image could be
+    // drawn there and need no more frames.
+    let (server, release) = serve_png_once_gated();
     let mut app = markdown_app(&server, slot);
     frame(&mut app, phys);
 
@@ -266,6 +268,7 @@ fn assert_on_screen_image_loads(label: &str, device_scale: f64, ux_scale: f64, s
         .unwrap_or_else(|_| {
             panic!("{label}: the loader was never asked for the image");
         });
+    release.send(()).expect("release the response");
 
     // Repaint until the decoded image shows, then one more frame so layout
     // has adopted the image's own dimensions (a frame that raced the decode
