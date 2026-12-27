@@ -99,9 +99,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `MarkdownView::with_html_as_text(true)` breaks the line at `<br>`, `<br/>` and `<br />`, in table
   cells too, where it showed them as text. Copied text has the break. Of a run of them only three
   count.
+- `Rebuilder` builds the new child before it drops the old one. What a widget does when it is dropped
+  comes after its successor was made.
 
 ### Fixed
 
+- The keyboard focus, the pointer and a held press stay in their place when a list whose widgets have
+  a `WidgetBase` is dropped and built again. The app knew widgets by their heap address alone, and new
+  rows often get the old ones' addresses in another order: Enter could press another row's button, and
+  what was typed into a field could go nowhere. So a widget of your own that takes the focus should
+  embed a `WidgetBase`: without one, the focus is still looked for by its address in the whole tree
+  when it isn't where it was, and can go to another widget. A container without one is known by the
+  first few widgets in it that have one: if a list moves it and fills it with new widgets in one go,
+  it needs a `WidgetBase` of its own for the focus to follow it. `WidgetId` and `WidgetAnchor` tell
+  widgets apart in the same way.
 - A hidden `TabView` sidebar is not visible any more, where it only had no size. The Tab key does not
   move the focus into it, and one that is hidden lets go of the focus, so a field in it ends its
   edit. Nor does it get keys nobody took or files dropped where nobody under the pointer took them,

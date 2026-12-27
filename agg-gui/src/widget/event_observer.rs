@@ -26,8 +26,8 @@ thread_local! {
 }
 
 /// A registered observer; dropping it stops the callback. Keep it for as
-/// long as the widget should be watched (a widget's identity can be reused
-/// by another widget once it is dropped).
+/// long as the widget should be watched (one without a `WidgetBase` may share
+/// its identity with another once it is dropped).
 #[must_use = "dropping the observer unregisters it"]
 pub struct EventObserver {
     key: u64,

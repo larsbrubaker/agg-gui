@@ -30,10 +30,11 @@
 use std::cell::{Cell, RefCell};
 
 use crate::geometry::{Point, Rect};
+use crate::widget::WidgetId;
 
 thread_local! {
     /// The app whose finger is lifting (see [`while_lifting`]).
-    static LIFTING: Cell<Option<usize>> = const { Cell::new(None) };
+    static LIFTING: Cell<Option<WidgetId>> = const { Cell::new(None) };
     static FLINGS: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
@@ -43,7 +44,7 @@ thread_local! {
 struct Entry {
     id: u64,
     /// The app whose finger threw it; `None` when no app did.
-    app: Option<usize>,
+    app: Option<WidgetId>,
     /// Moved on in the layout under way.
     moved_on: bool,
     rect: Rect,
@@ -57,8 +58,8 @@ pub fn lift_may_fling() -> bool {
 }
 
 /// Run `f` (the replay of a finger's lift in `app`, known by its root
-/// widget's address) with [`lift_may_fling`] true.
-pub(crate) fn while_lifting<R>(app: usize, f: impl FnOnce() -> R) -> R {
+/// widget) with [`lift_may_fling`] true.
+pub(crate) fn while_lifting<R>(app: WidgetId, f: impl FnOnce() -> R) -> R {
     LIFTING.with(|l| l.set(Some(app)));
     let result = f();
     LIFTING.with(|l| l.set(None));
@@ -67,7 +68,7 @@ pub(crate) fn while_lifting<R>(app: usize, f: impl FnOnce() -> R) -> R {
 
 /// Run `f` (the layout of `app`'s tree), and end the flings of that app whose
 /// views were not laid out in it (see the module docs).
-pub(crate) fn laying_out<R>(app: usize, f: impl FnOnce() -> R) -> R {
+pub(crate) fn laying_out<R>(app: WidgetId, f: impl FnOnce() -> R) -> R {
     FLINGS.with(|flings| {
         for entry in flings.borrow_mut().iter_mut() {
             // Another app's layout may be under way around this one.
@@ -156,7 +157,8 @@ mod tests {
 
     #[test]
     fn a_layout_inside_anothers_does_not_end_its_flings() {
-        let (outer, inner) = (1, 2);
+        let roots = [(); 2].map(|_| crate::widgets::Spacer::new());
+        let [outer, inner] = roots.each_ref().map(|root| WidgetId::of(root));
         let fling = while_lifting(outer, || FlingRegistration::new(Rect::default()));
         laying_out(outer, || {
             assert!(fling.move_on());

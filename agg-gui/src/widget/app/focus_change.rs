@@ -17,7 +17,9 @@
 //!   focus and is sent `FocusGained`, and the keyboard layer is re-told (a
 //!   text field keeps the keyboard as it was, up or down, whatever pressed
 //!   last; anything else lowers it), and a text field is given back the
-//!   caret and selection the replaced one had (see below);
+//!   caret and selection the replaced one had (see below). The place decides,
+//!   not the kind or name of the widget there, and it need not be new: with a
+//!   row removed from a list, the next one slides into its place;
 //! - gone, with nothing focusable at the focus path (including a path that
 //!   indexes past the tree): focus clears, as a click on an unfocusable
 //!   widget clears it, and the keyboard lowers.
@@ -57,11 +59,10 @@
 //! "Was told" is decided by a [`FocusStamp`] the `App` writes into the
 //! widget's `WidgetBase` with each `FocusGained`, because heap addresses get
 //! reused by rebuilt widgets. A focused widget without a `WidgetBase` falls
-//! back to its address: a replacement of the same kind that reuses the
-//! address of such a widget is taken for the original (keys still reach it;
-//! it gets no `FocusGained`).
+//! back to its address: a replacement of the same kind that stands in its place
+//! at its address is taken for the original (keys still reach it; it gets no
+//! `FocusGained`). `widget_id.rs` says when one elsewhere is.
 
-use super::path_anchor::identity;
 use super::tree_paths::{widget_at_path, widget_at_path_ref};
 use crate::event::Event;
 use crate::focus::FocusStamp;
@@ -277,8 +278,10 @@ impl App {
                 w.widget_base().is_some_and(|b| b.focus_stamp == *stamp)
             }),
             None => {
-                let leaf = *self.anchors_focus_leaf()?;
-                find_path(root, &|w| w.widget_base().is_none() && identity(w) == leaf)
+                let leaf = self.anchors_focus_leaf()?;
+                find_path(root, &|w| {
+                    w.widget_base().is_none() && leaf.moved_as(w, &[])
+                })
             }
         }
     }

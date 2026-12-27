@@ -46,7 +46,7 @@ mod preview_route;
 mod tree;
 mod tree_inspector;
 
-pub(crate) use app::{deliver_action_from, first_focusable_below};
+pub(crate) use app::{deliver_action_from, first_focusable_below, Anchored};
 pub use app::{under_mouse_state_of, App, UnderMouseState, WidgetAnchor, WidgetId};
 pub(crate) use backbuffer::next_content_version;
 pub use backbuffer::{

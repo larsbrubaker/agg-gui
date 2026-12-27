@@ -17,6 +17,11 @@
 //!
 //! Keep `version_fn` cheap (it runs every layout) and derive it from the
 //! data the builder reads — hash names, count rows, bump a counter.
+//!
+//! The new child is built while the old one stands, which goes right after: so
+//! no new widget gets the heap address of an old one, which is all that tells
+//! two widgets without a [`WidgetBase`] and without one in them apart. What the
+//! old child does as it is dropped comes after the builder ran.
 
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Event, EventResult};
@@ -99,8 +104,9 @@ impl Widget for Rebuilder {
     fn layout(&mut self, available: Size) -> Size {
         let version = (self.version_fn)();
         if self.version != Some(version) {
+            let new = (self.builder)();
             self.children.clear();
-            self.children.push((self.builder)());
+            self.children.push(new);
             self.version = Some(version);
         }
         let Some(child) = self.children.first_mut() else {
@@ -116,5 +122,37 @@ impl Widget for Rebuilder {
 
     fn on_event(&mut self, _e: &Event) -> EventResult {
         EventResult::Ignored
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::SizedBox;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn the_new_child_is_built_while_the_old_one_stands() {
+        let version = Rc::new(Cell::new(0));
+        let child = Rc::new(());
+        // How many children there were as each was built.
+        let standing = Rc::new(Cell::new(Vec::new()));
+        let (now, held, seen) = (Rc::clone(&version), child, Rc::clone(&standing));
+        let build = move || -> Box<dyn Widget> {
+            let mut counts = seen.take();
+            counts.push(Rc::strong_count(&held) - 1);
+            seen.set(counts);
+            let held = Rc::clone(&held);
+            let holds = move || Rc::strong_count(&held) as u64;
+            Box::new(Rebuilder::new(holds, || Box::new(SizedBox::new())))
+        };
+        let mut rebuilder = Rebuilder::new(move || now.get(), build);
+        for round in 0..3 {
+            version.set(round);
+            rebuilder.layout(Size::new(10.0, 10.0));
+            assert_eq!(rebuilder.children().len(), 1);
+        }
+        assert_eq!(standing.take(), [0, 1, 1]);
     }
 }

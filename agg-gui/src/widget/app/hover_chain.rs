@@ -53,12 +53,14 @@
 //! since it entered gets no leave, and its index is never mistaken for the
 //! widget that now sits there.
 
-use super::path_anchor::{anchor_of, identity, resolve};
+use super::path_anchor::{anchor_of, resolve, Anchor};
 use super::tree_paths::path_hidden;
+use super::widget_id::WidgetId;
 use crate::event::Event;
 use crate::geometry::Point;
 use crate::widget::tree::{child_local_pos, deliver_exact};
 use crate::widget::{dispatch_event, walk_path, App, Widget};
+use std::collections::HashSet;
 
 /// The covered part of the hovered set: widgets the pointer is over that are
 /// not on the hovered chain (agg-sharp's `UnderMouseNotFirst` widgets under a
@@ -66,7 +68,7 @@ use crate::widget::{dispatch_event, walk_path, App, Widget};
 /// reorder is followed and a dropped widget is never mistaken for another.
 #[derive(Default)]
 pub(crate) struct HoverCovered {
-    entries: Vec<(Vec<usize>, Vec<usize>)>,
+    entries: Vec<(Vec<usize>, Anchor)>,
 }
 
 impl HoverCovered {
@@ -102,8 +104,13 @@ fn in_bounds_paths(
 }
 
 /// The identity of the widget at `path`, when it still resolves.
-fn identity_at(root: &dyn Widget, path: &[usize]) -> Option<usize> {
-    walk_path(root, path).map(identity)
+fn identity_at(root: &dyn Widget, path: &[usize]) -> Option<WidgetId> {
+    walk_path(root, path).map(WidgetId::of)
+}
+
+/// The identity of the widget `anchor` leads to.
+fn last_id(anchor: &Anchor) -> Option<WidgetId> {
+    anchor.last().map(|anchored| anchored.id())
 }
 
 /// Whether root-space point `at` lies in the own area (`hit_test`) of the
@@ -208,28 +215,29 @@ impl App {
             .and_then(|entered| (0..=entered).find(|&level| self.is_hidden(&chain[..level])));
         let mut leaving: Vec<Vec<usize>> = Vec::new();
         let mut out = None;
-        let mut hidden_ids = Vec::new();
+        let mut hidden_ids = HashSet::new();
         if let (Some(entered), Some(from)) = (entered, hidden_from) {
             leaving.extend((from..=entered).rev().map(|level| chain[..level].to_vec()));
             out = (self.hover_first && entered == chain.len()).then(|| chain.clone());
             // The anchor does not name the root, level 0.
             let kept = from.saturating_sub(1);
-            hidden_ids = self.anchors.hover_chain.split_off(kept);
+            let below = self.anchors.hover_chain.split_off(kept);
+            hidden_ids.extend(below.iter().map(|anchored| anchored.id()));
             if from == 0 {
-                hidden_ids.push(identity(self.root.as_ref()));
+                hidden_ids.insert(WidgetId::of(self.root.as_ref()));
             }
             self.hover_chain = (from > 0).then(|| chain[..kept].to_vec());
             self.hover_first = false;
         }
         let mut covered = Vec::new();
-        for (path, anchor) in std::mem::take(&mut self.hover_covered.entries) {
-            let (mut at, mut ids) = (path.clone(), anchor.clone());
+        for (mut path, mut anchor) in std::mem::take(&mut self.hover_covered.entries) {
             let root = self.root.as_ref();
-            resolve(root, &mut at, &mut ids);
-            if anchor_of(root, Some(&at)) == ids && path_hidden(root, &at) {
-                hidden_ids.extend(ids.last());
-                covered.push(at);
+            resolve(root, &mut path, &mut anchor);
+            if anchor_of(root, Some(&path)) == anchor && path_hidden(root, &path) {
+                hidden_ids.extend(last_id(&anchor));
+                covered.push(path);
             } else {
+                // As it is now, so that it is followed from here the next time.
                 self.hover_covered.entries.push((path, anchor));
             }
         }
@@ -326,27 +334,22 @@ impl App {
         // stays under the mouse and gets neither a leave nor an enter.
         let (old_ids, new_ids) = {
             let root = self.root.as_ref();
-            let chain_ids = |chain: &Option<Vec<usize>>, valid: usize| -> Vec<usize> {
+            let chain_ids = |chain: &Option<Vec<usize>>, valid: usize| -> HashSet<WidgetId> {
                 match chain {
                     Some(c) => (0..=c.len().min(valid))
                         .filter_map(|level| identity_at(root, &c[..level]))
                         .collect(),
-                    None => Vec::new(),
+                    None => HashSet::new(),
                 }
             };
             let mut old_ids = chain_ids(&old, old_valid);
-            old_ids.extend(
-                old_covered
-                    .entries
-                    .iter()
-                    .filter_map(|(_, a)| a.last().copied()),
-            );
+            old_ids.extend(old_covered.entries.iter().filter_map(|(_, a)| last_id(a)));
             let mut new_ids = chain_ids(&new, usize::MAX);
             new_ids.extend(
                 self.hover_covered
                     .entries
                     .iter()
-                    .filter_map(|(_, a)| a.last().copied()),
+                    .filter_map(|(_, a)| last_id(a)),
             );
             (old_ids, new_ids)
         };
@@ -362,7 +365,7 @@ impl App {
             && matches!((&old, &new), (Some(o), Some(n)) if o.len() == n.len() && shared == o.len() + 1);
         self.publish_under_mouse(new.as_deref(), new_first, &self.hover_covered);
 
-        let stays = |root: &dyn Widget, path: &[usize], ids: &[usize]| {
+        let stays = |root: &dyn Widget, path: &[usize], ids: &HashSet<WidgetId>| {
             identity_at(root, path).is_some_and(|id| ids.contains(&id))
         };
         if let Some(old) = &old {
@@ -385,7 +388,7 @@ impl App {
             }
         }
         for (path, anchor) in old_covered.entries.iter().rev() {
-            if anchor.last().is_some_and(|id| !new_ids.contains(id)) {
+            if last_id(anchor).is_some_and(|id| !new_ids.contains(&id)) {
                 deliver_exact(self.root.as_mut(), path, &Event::MouseLeave);
             }
         }
@@ -401,7 +404,7 @@ impl App {
             .hover_covered
             .entries
             .iter()
-            .filter(|(_, a)| a.last().is_some_and(|id| !old_ids.contains(id)))
+            .filter(|(_, a)| last_id(a).is_some_and(|id| !old_ids.contains(&id)))
             .map(|(p, _)| p.clone())
             .collect();
         for path in entering {

@@ -19,10 +19,12 @@
 //! `App` per UI thread is the norm).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use super::hover_chain::HoverCovered;
-use super::path_anchor::{anchor_of, identity};
-use crate::widget::{App, Widget};
+use super::path_anchor::anchor_of;
+use super::widget_id::WidgetId;
+use crate::widget::{walk_path, App};
 
 /// agg-sharp's `UnderMouseState`: where a widget stands relative to the
 /// pointer.
@@ -39,28 +41,15 @@ pub enum UnderMouseState {
     FirstUnderMouse,
 }
 
-/// A widget's identity: the address of its data, stable while the widget
-/// lives (children are boxed, so reordering them never moves the widget).
-/// Take it once the widget is boxed — moving an unboxed widget changes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct WidgetId(usize);
-
-impl WidgetId {
-    /// The identity of `widget`.
-    pub fn of(widget: &dyn Widget) -> Self {
-        Self(identity(widget))
-    }
-}
-
 /// The hovered chain as last published on this thread.
 #[derive(Default)]
 struct Snapshot {
     /// Identities from the root down to the deepest hovered widget.
-    chain: Vec<usize>,
+    chain: Vec<WidgetId>,
     /// Whether the deepest entry is first under the mouse.
     has_first: bool,
     /// Identities of the covered widgets (under the mouse, not first).
-    covered: Vec<usize>,
+    covered: Vec<WidgetId>,
 }
 
 thread_local! {
@@ -83,9 +72,9 @@ fn state_at(chain_index: usize, chain_len: usize, has_first: bool) -> UnderMouse
 pub fn under_mouse_state_of(id: WidgetId) -> UnderMouseState {
     SNAPSHOT.with(|s| {
         let s = s.borrow();
-        match s.chain.iter().position(|&w| w == id.0) {
+        match s.chain.iter().position(|&w| w == id) {
             Some(i) => state_at(i, s.chain.len(), s.has_first),
-            None if s.covered.contains(&id.0) => UnderMouseState::UnderMouseNotFirst,
+            None if s.covered.contains(&id) => UnderMouseState::UnderMouseNotFirst,
             None => UnderMouseState::NotUnderMouse,
         }
     })
@@ -93,7 +82,7 @@ pub fn under_mouse_state_of(id: WidgetId) -> UnderMouseState {
 
 /// Take the widgets `ids` (they were hidden) out of the published snapshot,
 /// leaving what it says of all others. Without the deepest one, none is first.
-pub(super) fn forget_under_mouse(ids: &[usize]) {
+pub(super) fn forget_under_mouse(ids: &HashSet<WidgetId>) {
     SNAPSHOT.with(|s| {
         let mut s = s.borrow_mut();
         s.has_first &= s.chain.last().is_some_and(|leaf| !ids.contains(leaf));
@@ -147,8 +136,9 @@ impl App {
     ) {
         let ids = match chain {
             Some(path) => {
-                let mut ids = vec![identity(self.root.as_ref())];
-                ids.extend(anchor_of(self.root.as_ref(), Some(path)));
+                let mut ids = vec![WidgetId::of(self.root.as_ref())];
+                let below = anchor_of(self.root.as_ref(), Some(path));
+                ids.extend(below.iter().map(|anchored| anchored.id()));
                 ids
             }
             None => Vec::new(),
@@ -159,7 +149,7 @@ impl App {
                 has_first: has_first && chain.is_some(),
                 covered: covered
                     .paths()
-                    .filter_map(|p| anchor_of(self.root.as_ref(), Some(p)).last().copied())
+                    .filter_map(|p| walk_path(self.root.as_ref(), p).map(WidgetId::of))
                     .collect(),
             }
         });

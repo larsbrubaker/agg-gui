@@ -115,6 +115,7 @@ fn listener(id: &'static str) -> (Listener, Log) {
 }
 
 impl Widget for Listener {
+    crate::widgets::widget_as_any!();
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -327,11 +328,41 @@ fn a_page_away_at_the_old_pages_address_does_not_get_the_focus() {
     assert!(one.borrow().is_empty() && away.borrow().is_empty());
 }
 
-/// The field of the page `page`, a column, built anew in the same place in
-/// memory.
-fn rebuild_field(page: &mut dyn Widget, log: &Log) {
-    let old = page.children_mut()[0].as_any_mut();
-    *old.and_then(|w| w.downcast_mut()).expect("a field") = field(log);
+/// Pages without a `WidgetBase`, which only what is in them tells apart.
+#[test]
+fn a_page_built_where_another_was_in_memory_is_not_followed_as_that_one() {
+    let page = |id| Listener {
+        children: vec![Box::new(Spacer::new())],
+        ..listener(id).0
+    };
+    let (view, cell) = two_pages(page("one"), page("two"));
+    let mut app = app_of(view);
+    let mut anchor = WidgetAnchor::new(app.root(), &[0]).expect("page one");
+    for (on_show, path) in [(1, &[1, 0][..]), (0, &[0]), (1, &[1, 0])] {
+        show(&mut app, &cell, on_show);
+        assert_eq!(anchor.resolve(app.root()).as_deref(), Some(path));
+        assert_eq!(anchor.refresh(app.root()), Some(path));
+    }
+    // Once the page on show goes away as a new one, then the one away comes back
+    // as one.
+    for (from, to) in [(&[0][..], 1), (&[1, 0], 0)] {
+        let anchor = WidgetAnchor::new(app.root(), from).expect("a page");
+        let children = app.root_mut().children_mut();
+        let kept = attic::position(children).expect("the pages away");
+        let (now, before) = children.split_at_mut(kept);
+        let away = &mut before[0].children_mut()[0];
+        std::mem::swap(&mut now[0], away);
+        let reused = if to == 1 { away } else { &mut now[0] };
+        let reused = reused.as_any_mut().and_then(|w| w.downcast_mut());
+        *reused.expect("a page") = page("new");
+        assert_eq!(anchor.resolve(app.root()), None, "from {from:?}");
+    }
+}
+
+/// `widget` built anew in the same place in memory.
+fn rebuild<W: Widget + 'static>(widget: &mut dyn Widget, new: W) {
+    let old = widget.as_any_mut().and_then(|w| w.downcast_mut());
+    *old.expect("a widget of this type") = new;
 }
 
 #[test]
@@ -347,7 +378,12 @@ fn a_field_deep_in_a_page_away_does_not_get_the_focus_by_its_address() {
     let (now, before) = children.split_at_mut(kept);
     let hidden = &mut before[0].children_mut()[0];
     std::mem::swap(&mut now[0], hidden);
-    rebuild_field(hidden.as_mut(), &away);
+    // The page too: the old one's field ends in the new one's place in memory.
+    let mut new = page(&away);
+    let fields = hidden.children_mut();
+    rebuild(fields[0].as_mut(), field(&away));
+    std::mem::swap(fields, new.children_mut());
+    rebuild(hidden.as_mut(), new);
     app.layout(VIEW);
     take(&one);
     type_text(&mut app, "b");
@@ -357,18 +393,26 @@ fn a_field_deep_in_a_page_away_does_not_get_the_focus_by_its_address() {
 
 #[test]
 fn a_field_rebuilt_as_its_page_goes_leaves_the_focus_to_nobody() {
-    let (one, two, new) = (Log::default(), Log::default(), Log::default());
-    let page = |log: &Log| FlexColumn::new().add_flex(Box::new(field(log)), 1.0);
-    let (view, cell) = two_pages(page(&one), page(&two));
-    let mut app = app_of(view);
-    click(&mut app, IN_PAGE);
-    let fields = app.root_mut().children_mut()[0].children_mut();
-    // The old one is kept, so that the new one has an address of its own.
-    let _old = std::mem::replace(&mut fields[0], Box::new(field(&new)));
-    show(&mut app, &cell, 1);
-    assert!(!app.has_focus());
-    type_text(&mut app, "b");
-    assert!(two.borrow().is_empty() && new.borrow().is_empty());
+    // Whether the new one gets the old one's address or not.
+    for at_its_address in [false, true] {
+        let (one, two, new) = (Log::default(), Log::default(), Log::default());
+        let page = |log: &Log| FlexColumn::new().add_flex(Box::new(field(log)), 1.0);
+        let (view, cell) = two_pages(page(&one), page(&two));
+        let mut app = app_of(view);
+        click(&mut app, IN_PAGE);
+        let fields = app.root_mut().children_mut()[0].children_mut();
+        // Kept until the end, so that its address is not free.
+        let mut _old = None;
+        if at_its_address {
+            rebuild(fields[0].as_mut(), field(&new));
+        } else {
+            _old = Some(std::mem::replace(&mut fields[0], Box::new(field(&new))));
+        }
+        show(&mut app, &cell, 1);
+        assert!(!app.has_focus(), "{at_its_address}");
+        type_text(&mut app, "b");
+        assert!(two.borrow().is_empty() && new.borrow().is_empty());
+    }
 }
 
 #[test]
@@ -537,4 +581,117 @@ fn a_window_as_a_page_is_not_raised_out_of_its_place() {
     assert_eq!(app.root().children()[0].type_name(), "Window");
     show(&mut app, &cell, 1);
     assert_eq!(app.root().children()[0].id(), Some("b"));
+}
+
+/// A page without a `WidgetBase`, filled by the widget it holds.
+struct Plain(Listener);
+
+fn plain(inner: impl Widget + 'static) -> (Plain, Log) {
+    let (mut page, log) = listener("plain");
+    page.children.push(Box::new(inner));
+    (Plain(page), log)
+}
+
+impl Widget for Plain {
+    crate::widgets::widget_as_any!();
+    fn bounds(&self) -> Rect {
+        self.0.bounds
+    }
+    fn set_bounds(&mut self, bounds: Rect) {
+        self.0.bounds = bounds;
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        &self.0.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        &mut self.0.children
+    }
+    fn layout(&mut self, available: Size) -> Size {
+        for child in &mut self.0.children {
+            child.layout(available);
+            child.set_bounds(Rect::new(0.0, 0.0, available.width, available.height));
+        }
+        available
+    }
+    fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, event: &Event) -> EventResult {
+        self.0.on_event(event);
+        EventResult::Ignored
+    }
+}
+
+/// How often the pointer came to and left the widget that wrote `log`.
+fn came_and_left(log: &Log) -> (usize, usize) {
+    let count = |what: &str| log.borrow().iter().filter(|e| *e == what).count();
+    (count("MouseEnter"), count("MouseLeave"))
+}
+
+#[test]
+fn a_plain_page_refilled_as_it_goes_leaves_the_focus_to_nobody() {
+    for a_frame_between in [true, false] {
+        let (one, two, new) = (Log::default(), Log::default(), Log::default());
+        let (view, cell) = two_pages(plain(field(&one)).0, plain(field(&two)).0);
+        let mut app = app_of(view);
+        click(&mut app, IN_PAGE);
+        type_text(&mut app, "a");
+        assert_eq!(take(&one), ["text a"]);
+        let page = app.root_mut().children_mut()[0].children_mut();
+        let _old = std::mem::replace(&mut page[0], Box::new(field(&new)));
+        if a_frame_between {
+            app.layout(VIEW);
+        }
+        show(&mut app, &cell, 1);
+        assert!(!app.has_focus(), "{a_frame_between}");
+        type_text(&mut app, "b");
+        assert_eq!(take(&two), Vec::<String>::new(), "{a_frame_between}");
+        assert!(!new.borrow().contains(&"text b".to_owned()));
+    }
+}
+
+#[test]
+fn a_plain_page_refilled_as_it_goes_hears_the_pointer_leave_once() {
+    let button = || Button::new("Go", font());
+    for a_frame_between in [true, false] {
+        let (page, log) = plain(button());
+        let (view, cell) = two_pages(page, plain(button()).0);
+        let mut app = app_of(view);
+        app.on_mouse_move(IN_PAGE.x, IN_PAGE.y);
+        let inside = app.root_mut().children_mut()[0].children_mut();
+        let _old = std::mem::replace(&mut inside[0], Box::new(button()));
+        if a_frame_between {
+            app.layout(VIEW);
+        }
+        show(&mut app, &cell, 1);
+        app.on_mouse_move(IN_PAGE.x + 1.0, IN_PAGE.y);
+        assert_eq!(came_and_left(&log), (1, 1), "{a_frame_between}");
+    }
+}
+
+#[test]
+fn a_covered_plain_page_refilled_before_it_goes_hears_the_pointer_leave() {
+    let button = || Button::new("Go", font());
+    for (refilled, a_frame_between) in [(false, true), (true, true), (true, false)] {
+        let (page, log) = plain(button());
+        let (view, cell) = two_pages(page, plain(button()).0);
+        let stack = crate::widgets::Stack::new()
+            .add(Box::new(view))
+            .add(Box::new(listener("over").0));
+        let mut app = app_of(stack);
+        app.on_mouse_move(IN_PAGE.x, IN_PAGE.y);
+        let mut _old = None;
+        if refilled {
+            let inside = app.root_mut().children_mut()[0].children_mut()[0].children_mut();
+            _old = Some(std::mem::replace(&mut inside[0], Box::new(button())));
+        }
+        if a_frame_between {
+            app.layout(VIEW);
+        }
+        show(&mut app, &cell, 1);
+        let case = (refilled, a_frame_between);
+        assert_eq!(came_and_left(&log), (1, 1), "{case:?}");
+        app.on_mouse_move(IN_PAGE.x + 1.0, IN_PAGE.y);
+        show(&mut app, &cell, 0);
+        app.on_mouse_move(IN_PAGE.x + 2.0, IN_PAGE.y);
+        assert_eq!(came_and_left(&log), (2, 1), "{case:?}");
+    }
 }

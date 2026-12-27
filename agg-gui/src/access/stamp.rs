@@ -5,14 +5,16 @@
 //! A heap address does not name a widget: an app that drops a list and builds
 //! it again gets the freed addresses back, often in the same order, so each
 //! new row would pass for the old row above it. A stamp is never handed out
-//! twice. `focus::FocusStamp` answers the same question for the focus.
+//! twice, and `App` tells widgets apart by it too ([`WidgetId`]).
+//! `focus::FocusStamp` says which widget was told it has the focus.
 
 use crate::widget::WidgetId;
 use crate::Widget;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Marks one widget for as long as it lives; set when an accessibility walk
-/// first sees it, so an app nobody listens to sets none.
+/// first sees it, or `App` has to know it again (the pointer or the focus is on
+/// it).
 ///
 /// Widgets only carry it, in [`WidgetBase`](crate::WidgetBase). A new or
 /// cloned `WidgetBase` holds none, because a clone belongs to another widget.
@@ -28,10 +30,15 @@ impl Clone for AccessStamp {
 }
 
 impl AccessStamp {
+    /// This stamp's number, 0 if it was given none.
+    pub(crate) fn given(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
     /// This stamp's number, given now if it has none. Never 0.
     pub(crate) fn get(&self) -> u64 {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let set = self.0.load(Ordering::Relaxed);
+        let set = self.given();
         if set != 0 {
             return set;
         }
@@ -52,7 +59,7 @@ pub(crate) enum Identity {
     /// Its stamp: this very widget.
     Stamp(u64),
     /// Its address, for a widget without a `WidgetBase`: this widget, or one
-    /// built since where it was.
+    /// built since that got its address.
     Address(WidgetId),
 }
 

@@ -19,9 +19,12 @@ mod touch;
 mod tree_paths;
 mod under_mouse;
 mod voice;
+mod widget_id;
 pub(crate) use access::{deliver_action_from, first_focusable_below};
 use tree_paths::{collect_focusable, widget_at_path, widget_at_path_ref};
-pub use under_mouse::{under_mouse_state_of, UnderMouseState, WidgetId};
+pub use under_mouse::{under_mouse_state_of, UnderMouseState};
+pub(crate) use widget_id::Anchored;
+pub use widget_id::WidgetId;
 
 // ---------------------------------------------------------------------------
 // App — top-level owner of the widget tree
@@ -272,7 +275,7 @@ impl App {
         let root_size = Size::new(logical.width, logical.height - room);
         self.root
             .set_bounds(Rect::new(0.0, 0.0, root_size.width, root_size.height));
-        let app = path_anchor::identity(self.root.as_ref());
+        let app = WidgetId::of(self.root.as_ref());
         crate::touch_emulation::fling::laying_out(app, || self.root.layout(root_size));
         // Layout is where containers adopt queued reorders; follow them.
         self.resolve_tracked_paths();

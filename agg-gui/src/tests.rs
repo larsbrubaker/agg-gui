@@ -173,6 +173,7 @@ mod pointer_modifiers;
 mod preview_event;
 mod radio_button;
 mod rasterizer_clip;
+mod rebuilt_at_reused_addresses;
 #[cfg(feature = "reflect")]
 mod reflect_roundtrip;
 mod reserve_inset;

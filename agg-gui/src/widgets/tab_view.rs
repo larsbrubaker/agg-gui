@@ -9,7 +9,7 @@
 
 mod access;
 mod attic;
-pub(crate) use attic::is_attic;
+pub(crate) use attic::{is_attic, was_moved_by_view};
 mod keys;
 mod sidebar;
 
@@ -285,6 +285,7 @@ impl TabView {
         if let Some(away) = self.pages_away() {
             away.insert(attic::slot(old_idx, new_idx), left);
         }
+        attic::note_move(&mut self.children, attic::slot(old_idx, new_idx));
         self.active_tab = new_idx;
         if let Some(cell) = &self.active_tab_cell {
             cell.set(new_idx);

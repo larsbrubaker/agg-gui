@@ -420,8 +420,9 @@ pub struct WidgetBase {
     /// [`AccessExt::with_access_name`](crate::access::AccessExt::with_access_name).
     #[cfg_attr(feature = "reflect", reflect(ignore))]
     pub access_name: Option<std::sync::Arc<str>>,
-    /// Which widget this is to the accessibility tree, across rebuilds
-    /// ([`AccessStamp`](crate::access::AccessStamp)).  Written only by it.
+    /// Which widget this is to the accessibility tree and the
+    /// [`App`](crate::widget::App), across rebuilds
+    /// ([`AccessStamp`](crate::access::AccessStamp)).  Written only by them.
     #[cfg_attr(feature = "reflect", reflect(ignore))]
     pub access_stamp: crate::access::AccessStamp,
     /// Requested position of this widget's bottom-left corner in its
