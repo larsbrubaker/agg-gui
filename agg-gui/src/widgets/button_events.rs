@@ -102,6 +102,14 @@ impl Button {
                 }
                 EventResult::Consumed
             }
+            // The press ended without a release: no click.
+            Event::MouseCaptureLost => {
+                if std::mem::take(&mut self.pressed) {
+                    crate::animation::request_draw();
+                    return EventResult::Consumed;
+                }
+                EventResult::Ignored
+            }
             Event::KeyDown { key, .. } => {
                 use crate::event::Key;
                 match key {

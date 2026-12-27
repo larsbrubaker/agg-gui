@@ -232,7 +232,7 @@ fn a_button_on_a_page_that_goes_is_not_hovered_when_it_comes_back() {
 }
 
 #[test]
-fn a_slider_dragged_on_a_page_that_goes_hears_the_release() {
+fn a_slider_dragged_on_a_page_that_goes_is_released_once() {
     let (value, released) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(0)));
     let (set, count) = (Rc::clone(&value), Rc::clone(&released));
     let slider = Slider::new(0.0, 0.0, 100.0, font())
@@ -253,9 +253,10 @@ fn a_slider_dragged_on_a_page_that_goes_hears_the_release() {
     press(&mut app, at);
     assert!(value.get() > 0.0 && released.get() == 0);
     show(&mut app, &cell, 1);
+    assert_eq!(released.get(), 1, "the drag ends as the page goes");
+    assert!(app.captured_path().is_none());
     release(&mut app, at);
     assert_eq!(released.get(), 1);
-    assert!(app.captured_path().is_none());
     show(&mut app, &cell, 0);
     let left_at = value.get();
     assert!(look(&mut app) == idle, "it looks held or hovered");
@@ -265,34 +266,61 @@ fn a_slider_dragged_on_a_page_that_goes_hears_the_release() {
 }
 
 #[test]
-fn a_press_follows_its_widget_off_the_page_and_back() {
+fn a_press_ends_as_its_page_goes() {
     // Two switches at once: the page holds tabs whose page goes as well.
-    let (inside, log) = listener("pressed");
-    let (inner, inner_cell) = two_pages(inside, Spacer::new());
-    let (outer, outer_cell) = two_pages(inner, Spacer::new());
-    let mut app = app_of(outer);
-    let anchor = WidgetAnchor::new(app.root(), &[0, 0]).expect("the listener");
-    press(&mut app, IN_PAGE);
-    let hears = |app: &mut App, event: &str| {
+    for (inner_goes, outer_goes) in [(true, false), (false, true), (true, true)] {
+        let (inside, log) = listener("pressed");
+        let (inner, inner_cell) = two_pages(inside, Spacer::new());
+        let (next, next_log) = listener("next");
+        let (outer, outer_cell) = two_pages(inner, next);
+        let mut app = app_of(outer);
+        let anchor = WidgetAnchor::new(app.root(), &[0, 0]).expect("the listener");
+        press(&mut app, IN_PAGE);
         take(&log);
+        inner_cell.set(usize::from(inner_goes));
+        show(&mut app, &outer_cell, usize::from(outer_goes));
+        let heard = take(&log);
+        let lost = heard.iter().filter(|e| *e == "MouseCaptureLost").count();
+        assert_eq!(lost, 1, "{heard:?}");
+        assert!(app.captured_path().is_none());
+        assert!(anchor.resolve(app.root()).is_some(), "it is still there");
         app.on_mouse_move(IN_PAGE.x, IN_PAGE.y + 1.0);
-        assert!(take(&log).contains(&event.to_owned()));
-        let at = app.captured_path().expect("captured").to_vec();
-        assert_eq!(anchor.resolve(app.root()), Some(at));
-    };
-    hears(&mut app, "MouseMove");
-    inner_cell.set(1);
-    show(&mut app, &outer_cell, 1);
-    show(&mut app, &outer_cell, 0);
-    assert_eq!(app.captured_path().map(<[usize]>::len), Some(3));
-    show(&mut app, &outer_cell, 1);
-    hears(&mut app, "MouseMove");
-    inner_cell.set(0);
-    show(&mut app, &outer_cell, 0);
-    assert_eq!(app.captured_path(), Some(&[0, 0][..]));
-    hears(&mut app, "MouseMove");
-    release(&mut app, IN_PAGE);
-    assert_eq!(take(&log), ["MouseUp"]);
+        release(&mut app, IN_PAGE);
+        assert_eq!(take(&log), Vec::<String>::new());
+        assert!(!take(&next_log).contains(&"MouseUp".to_owned()));
+        // Back, it is a widget like any other.
+        inner_cell.set(0);
+        show(&mut app, &outer_cell, 0);
+        take(&log);
+        app.on_mouse_move(IN_PAGE.x, IN_PAGE.y);
+        assert!(app.captured_path().is_none());
+        click(&mut app, IN_PAGE);
+        let heard = take(&log);
+        assert!(heard.contains(&"MouseDown".to_owned()) && heard.contains(&"MouseUp".to_owned()));
+    }
+}
+
+#[test]
+fn a_page_away_at_the_old_pages_address_does_not_get_the_focus() {
+    let (one, two, away) = (Log::default(), Log::default(), Log::default());
+    let (view, _cell) = two_pages(field(&one), field(&two));
+    let mut app = app_of(view);
+    click(&mut app, IN_PAGE);
+    type_text(&mut app, "a");
+    // Rebuilt: another field has the old one's place, and the old one's
+    // address went to a page that is not on show.
+    let children = app.root_mut().children_mut();
+    let kept = attic::position(children).expect("the pages away");
+    let (now, before) = children.split_at_mut(kept);
+    let hidden = &mut before[0].children_mut()[0];
+    std::mem::swap(&mut now[0], hidden);
+    let reused = hidden.as_any_mut().and_then(|w| w.downcast_mut());
+    *reused.expect("a field") = field(&away);
+    app.layout(VIEW);
+    take(&one);
+    type_text(&mut app, "b");
+    assert_eq!(take(&two), ["text b"]);
+    assert!(one.borrow().is_empty() && away.borrow().is_empty());
 }
 
 #[test]

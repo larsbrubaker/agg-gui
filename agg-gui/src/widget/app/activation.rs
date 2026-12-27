@@ -50,6 +50,7 @@ impl App {
         }
         self.resolve_tracked_paths();
         crate::event::release_all_buttons();
+        self.ownerless_buttons.clear();
         crate::widgets::tooltip::controller::on_window_deactivated();
         self.cancel_pointer_capture();
         deliver_to_all(self.root.as_mut(), &Event::WindowDeactivated);

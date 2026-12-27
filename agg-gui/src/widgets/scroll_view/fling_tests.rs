@@ -240,16 +240,16 @@ fn a_running_throw_is_registered_until_it_ends() {
     assert!(!crate::touch_emulation::fling::any_flinging());
     let fling = Fling::new(t0, (Some(0.0), None), (1000.0, 0.0), rect()).expect("fling");
     assert!(crate::touch_emulation::fling::any_flinging());
-    assert!(!fling.caught());
+    assert!(fling.move_on());
     // a finger outside the view leaves it alone
     assert!(!crate::touch_emulation::fling::catch_at(Point::new(
         150.0, 50.0
     )));
-    assert!(!fling.caught());
+    assert!(fling.move_on());
     assert!(crate::touch_emulation::fling::catch_at(Point::new(
         50.0, 50.0
     )));
-    assert!(fling.caught());
+    assert!(!fling.move_on());
     drop(fling);
     assert!(!crate::touch_emulation::fling::any_flinging());
 }

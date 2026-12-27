@@ -5,6 +5,7 @@ mod activation;
 mod file_drop;
 mod focus_change;
 mod gesture;
+mod hidden;
 mod hover_chain;
 mod ime;
 mod keyboard;
@@ -48,9 +49,13 @@ pub struct App {
     /// Widgets under the pointer that are not on `hover_chain` (covered).
     hover_covered: hover_chain::HoverCovered,
     /// Mouse-captured widget path. Set when a widget consumes `MouseDown`;
-    /// cleared on `MouseUp`. While set, `MouseMove` events go to the captured
-    /// widget regardless of cursor position — enabling slider drag-outside-bounds.
+    /// cleared on `MouseUp`, or as that widget is hidden. While set,
+    /// `MouseMove` events go to the captured widget regardless of cursor
+    /// position — enabling slider drag-outside-bounds.
     captured: Option<Vec<usize>>,
+    /// Buttons still held whose press ended as its widget was hidden; their
+    /// releases go to nobody. See [`hidden`].
+    ownerless_buttons: Vec<crate::event::MouseButton>,
     /// Gesture-captured widget path. Set on the frame a multi-touch gesture
     /// begins if the widget under the initial centroid consumes
     /// `Event::MultiTouch`; the whole gesture then routes there (capture
@@ -131,6 +136,7 @@ impl App {
             hover_first: false,
             hover_covered: Default::default(),
             captured: None,
+            ownerless_buttons: Vec::new(),
             gesture_captured: None,
             anchors: path_anchor::TrackedAnchors::default(),
             told: focus_change::ToldFocus::default(),
@@ -266,11 +272,13 @@ impl App {
         let root_size = Size::new(logical.width, logical.height - room);
         self.root
             .set_bounds(Rect::new(0.0, 0.0, root_size.width, root_size.height));
-        self.root.layout(root_size);
+        let app = path_anchor::identity(self.root.as_ref());
+        crate::touch_emulation::fling::laying_out(app, || self.root.layout(root_size));
         // Layout is where containers adopt queued reorders; follow them.
         self.resolve_tracked_paths();
         self.apply_pending_focus();
         self.drop_unreachable_focus();
+        self.end_hidden_pointer();
         self.sync_modal_text_entry();
         // Re-evaluate the keyboard-avoidance lift against FRESH bounds
         // (see `keyboard_scroll::relift_after_layout` for the why).

@@ -19,7 +19,8 @@
 //!   layout (and asking for the next layout only while it moves, so an idle
 //!   app sleeps once it stops), and stopping it for anything else that
 //!   scrolls the view — a finger landing on it (`crate::touch_emulation::
-//!   fling`), a press, the wheel, or a programmatic scroll.
+//!   fling`), a press, the wheel, or a programmatic scroll — and for the view
+//!   being hidden.
 //!
 //! Units are the view's logical pixels and seconds. Only touch pans fling:
 //! a mouse middle-drag and the wheel behave as they always did.
@@ -225,9 +226,10 @@ impl Fling {
         })
     }
 
-    /// Whether a finger landed on the view since the throw began.
-    pub(crate) fn caught(&self) -> bool {
-        self.registration.caught()
+    /// The view is laid out: whether the throw goes on. Not once a finger has
+    /// landed on the view, or while hidden it missed a layout.
+    pub(crate) fn move_on(&self) -> bool {
+        self.registration.move_on()
     }
 
     /// The offsets at `now`, clamped to `0..=max` per axis (`(v_max,
@@ -331,7 +333,7 @@ impl ScrollView {
         let Some(fling) = self.fling.as_mut() else {
             return;
         };
-        if fling.caught() {
+        if !fling.move_on() {
             self.stop_fling();
             return;
         }

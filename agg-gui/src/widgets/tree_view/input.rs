@@ -169,6 +169,17 @@ impl TreeView {
         EventResult::Ignored
     }
 
+    /// The press ended without a release: a dragged row stays where it was.
+    pub(super) fn handle_capture_lost(&mut self) -> EventResult {
+        self.drop_target = None;
+        let scrolling = std::mem::take(&mut self.dragging_scrollbar);
+        if self.drag.take().is_some() || scrolling {
+            EventResult::Consumed
+        } else {
+            EventResult::Ignored
+        }
+    }
+
     pub(super) fn handle_key_down(&mut self, key: &Key, _mods: Modifiers) -> EventResult {
         self.refresh_flat();
         let cursor_row = self

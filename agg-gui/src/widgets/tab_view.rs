@@ -7,6 +7,7 @@
 
 mod access;
 mod attic;
+pub(crate) use attic::is_attic;
 mod sidebar;
 
 use std::cell::Cell;
@@ -567,7 +568,8 @@ impl Widget for TabView {
             Event::MouseUp {
                 button: MouseButton::Left,
                 ..
-            } => {
+            }
+            | Event::MouseCaptureLost => {
                 if self.sidebar_dragging {
                     self.sidebar_dragging = false;
                     crate::animation::request_draw();

@@ -16,12 +16,12 @@
 //! `Vec<Box<dyn Widget>>`, and reordering the vector moves the boxes, never the
 //! widgets they point to. No widget opts in and no API changes — any reorder
 //! of an existing child (swap, remove + insert, rebuild of the `Vec` from the
-//! same boxes) is followed. So is a widget its parent keeps out of sight for
-//! the moment in an invisible child of its own (a `TabView`'s page not on
-//! show), there and back: it is still in the tree, and hears how the focus,
-//! the hover and a press ended, as any widget that is hidden does. Nowhere
-//! else is a widget looked for: a widget that a rebuild put elsewhere may
-//! have the address of a dropped one.
+//! same boxes) is followed. So is a page a `TabView` puts away in its attic
+//! (`widgets/tab_view/attic.rs`), there and back: it is still in the tree, and
+//! hears how the focus, the hover and a press ended, as any widget that is
+//! hidden does. Nowhere else is a widget looked for, not in an app's own
+//! hidden container either: what a rebuild put there may have the address of
+//! a dropped widget.
 //!
 //! A widget that was dropped has no new index: when its path now indexes past
 //! the tree, a hover path is dropped (hover falls back to what the pointer is
@@ -44,7 +44,9 @@
 //! raises a window; the anchors stay valid across that because identities do
 //! not change.
 
+use super::tree_paths::widget_at_path_ref;
 use crate::widget::{App, Widget};
+use crate::widgets::tab_view::is_attic;
 
 /// The identity of each widget along one stored path (one entry per path
 /// element). Empty when the slot holds no path.
@@ -93,9 +95,9 @@ fn index_of(children: &[Box<dyn Widget>], want: usize) -> Option<usize> {
 
 /// Re-point `path` at the widgets recorded in `anchor`, level by level. At
 /// each level the current index is kept when it still holds the anchored
-/// widget; otherwise the parent's children are searched for it. A widget its
-/// parent put away in an invisible child of its own, or took out of there, is
-/// followed too, and that child joins or leaves `path` and `anchor`.
+/// widget; otherwise the parent's children are searched for it. A page its
+/// `TabView` put away in its attic, or took out of there, is followed too, and
+/// the attic joins or leaves `path` and `anchor`.
 /// Resolution stops (leaving the rest of the path untouched) at a level whose
 /// widget is gone.
 pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec<usize>) {
@@ -118,8 +120,7 @@ pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec
             continue;
         }
         let put_away = children.iter().enumerate().find_map(|(at, child)| {
-            let hidden = !child.is_visible();
-            let found = hidden.then(|| index_of(child.children(), want))??;
+            let found = is_attic(child.as_ref()).then(|| index_of(child.children(), want))??;
             Some((at, found))
         });
         if let Some((at, found)) = put_away {
@@ -130,7 +131,7 @@ pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec
         }
         // Not where it was put away: its parent may have it back.
         let back = match above.len().checked_sub(2) {
-            Some(parent) if !node.is_visible() => index_of(above[parent].children(), want),
+            Some(parent) if is_attic(node) => index_of(above[parent].children(), want),
             _ => None,
         };
         let Some(found) = back else {
@@ -175,6 +176,7 @@ impl App {
     /// hover chain is left alone: its enter/leave diff already skips widgets
     /// that left the tree (see `hover_chain.rs`).
     pub(super) fn resolve_tracked_paths(&mut self) {
+        let focused = (self.focus.clone(), self.anchors.focus.clone());
         let root = self.root.as_ref();
         let anchors = &mut self.anchors;
         for (path, anchor) in [
@@ -188,8 +190,24 @@ impl App {
                 resolve(root, path, anchor);
             }
         }
+        // The focused page in the attic is the one that was told so, not
+        // another at its address: that one took no part.
+        if self.focus.as_ref().map(Vec::len) > focused.0.as_ref().map(Vec::len)
+            && self.focus_is_a_page_away()
+            && !self.focused_widget_was_told()
+        {
+            (self.focus, self.anchors.focus) = focused;
+        }
         self.drop_stale_paths();
         self.follow_focused_widget();
+    }
+
+    /// Whether the focus path names a page in a `TabView`'s attic.
+    fn focus_is_a_page_away(&self) -> bool {
+        let parent = self.focus.as_deref().and_then(<[usize]>::split_last);
+        parent
+            .and_then(|(_, parent)| widget_at_path_ref(self.root.as_ref(), parent))
+            .is_some_and(is_attic)
     }
 
     /// Clear the stored hover path when it indexes past the tree, and move a
@@ -309,9 +327,8 @@ impl WidgetAnchor {
     }
 
     /// The widget's current path under `root`, following any reordering of
-    /// its ancestors' children, and one kept out of sight in an invisible
-    /// child of its parent (a `TabView`'s page not on show); `None` when it or
-    /// an ancestor is gone.
+    /// its ancestors' children, and a `TabView`'s page that is not on show;
+    /// `None` when it or an ancestor is gone.
     pub fn resolve(&self, root: &dyn Widget) -> Option<Vec<usize>> {
         self.resolved(root).map(|anchor| anchor.path)
     }

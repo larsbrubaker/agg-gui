@@ -21,13 +21,19 @@
 //!   the finger goes on to drag it) and the emulator turns the touch's tap
 //!   and long press off (`TouchMouseEmu::catch_fling`). A finger elsewhere
 //!   leaves the fling running and taps as usual.
+//!
+//! A view moves its fling on at each layout, so one that is no longer laid out
+//! (it was hidden) would never end it, and catch every later touch in its old
+//! place. `App::layout` therefore runs its tree's layout inside
+//! [`laying_out`], which ends the app's flings that were not moved on.
 
 use std::cell::{Cell, RefCell};
 
 use crate::geometry::{Point, Rect};
 
 thread_local! {
-    static LIFTING: Cell<bool> = const { Cell::new(false) };
+    /// The app whose finger is lifting (see [`while_lifting`]).
+    static LIFTING: Cell<Option<usize>> = const { Cell::new(None) };
     static FLINGS: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
@@ -36,6 +42,10 @@ thread_local! {
 /// space touches are hit-tested in) and whether a finger has caught it.
 struct Entry {
     id: u64,
+    /// The app whose finger threw it; `None` when no app did.
+    app: Option<usize>,
+    /// Moved on in the layout under way.
+    moved_on: bool,
     rect: Rect,
     caught: bool,
 }
@@ -43,14 +53,31 @@ struct Entry {
 /// Whether a touch pan's release being dispatched now is its finger lifting
 /// (which may fling), rather than a second finger landing or a cancel.
 pub fn lift_may_fling() -> bool {
-    LIFTING.with(|l| l.get())
+    LIFTING.with(|l| l.get().is_some())
 }
 
-/// Run `f` (the replay of a finger's lift) with [`lift_may_fling`] true.
-pub(crate) fn while_lifting<R>(f: impl FnOnce() -> R) -> R {
-    LIFTING.with(|l| l.set(true));
+/// Run `f` (the replay of a finger's lift in `app`, known by its root
+/// widget's address) with [`lift_may_fling`] true.
+pub(crate) fn while_lifting<R>(app: usize, f: impl FnOnce() -> R) -> R {
+    LIFTING.with(|l| l.set(Some(app)));
     let result = f();
-    LIFTING.with(|l| l.set(false));
+    LIFTING.with(|l| l.set(None));
+    result
+}
+
+/// Run `f` (the layout of `app`'s tree), and end the flings of that app whose
+/// views were not laid out in it (see the module docs).
+pub(crate) fn laying_out<R>(app: usize, f: impl FnOnce() -> R) -> R {
+    FLINGS.with(|flings| {
+        for entry in flings.borrow_mut().iter_mut() {
+            entry.moved_on = false;
+        }
+    });
+    let result = f();
+    FLINGS.with(|flings| {
+        let mut flings = flings.borrow_mut();
+        flings.retain(|entry| entry.moved_on || entry.app != Some(app));
+    });
     result
 }
 
@@ -91,6 +118,8 @@ impl FlingRegistration {
         FLINGS.with(|f| {
             f.borrow_mut().push(Entry {
                 id,
+                app: LIFTING.with(|l| l.get()),
+                moved_on: false,
                 rect,
                 caught: false,
             })
@@ -98,12 +127,16 @@ impl FlingRegistration {
         Self { id }
     }
 
-    /// Whether a finger has landed on the view since the fling began.
-    pub(crate) fn caught(&self) -> bool {
+    /// The view is laid out: whether the fling goes on. Not once a finger has
+    /// landed on the view, or a layout passed it by.
+    pub(crate) fn move_on(&self) -> bool {
         FLINGS.with(|f| {
-            f.borrow()
-                .iter()
-                .any(|entry| entry.id == self.id && entry.caught)
+            let mut flings = f.borrow_mut();
+            let entry = flings.iter_mut().find(|entry| entry.id == self.id);
+            entry.is_some_and(|entry| {
+                entry.moved_on = true;
+                !entry.caught
+            })
         })
     }
 }

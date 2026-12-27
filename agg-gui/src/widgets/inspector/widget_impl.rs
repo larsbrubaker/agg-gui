@@ -387,6 +387,13 @@ impl Widget for InspectorPanel {
                 }
                 EventResult::Ignored
             }
+            Event::MouseCaptureLost => {
+                if std::mem::take(&mut self.split_dragging) {
+                    crate::animation::request_draw();
+                    return EventResult::Consumed;
+                }
+                self.tree_view.on_event(event)
+            }
             Event::MouseWheel { pos, .. } if self.pos_in_tree_area(*pos) => {
                 self.forward_to_tree(event)
             }

@@ -566,7 +566,8 @@ impl Widget for ColorWheelPicker {
             Event::MouseUp {
                 button: MouseButton::Left,
                 ..
-            } => {
+            }
+            | Event::MouseCaptureLost => {
                 let was_dragging = self.drag != Drag::None;
                 self.drag = Drag::None;
                 if was_dragging {

@@ -15,8 +15,6 @@ use crate::event::{Event, EventResult};
 use crate::geometry::{Rect, Size};
 use crate::widget::Widget;
 
-const TYPE_NAME: &str = "TabViewAttic";
-
 pub(super) struct Attic {
     bounds: Rect,
     /// The pages not on show, in the order of their tabs (see [`slot`]).
@@ -32,10 +30,15 @@ impl Attic {
     }
 }
 
+/// Whether `widget` is a view's attic: nothing an app has is.
+pub(crate) fn is_attic(widget: &dyn Widget) -> bool {
+    widget.as_any().is_some_and(|any| any.is::<Attic>())
+}
+
 /// The attic's place among a view's `children`; `None` while the view has had
 /// no second page.
 pub(super) fn position(children: &[Box<dyn Widget>]) -> Option<usize> {
-    children.iter().rposition(|c| c.type_name() == TYPE_NAME)
+    children.iter().rposition(|c| is_attic(c.as_ref()))
 }
 
 /// Where the page of tab `page` is in the attic while `on_show` is on show.
@@ -48,11 +51,12 @@ pub(super) fn slot(page: usize, on_show: usize) -> usize {
 }
 
 impl Widget for Attic {
+    crate::widgets::widget_as_any!();
+
     fn type_name(&self) -> &'static str {
-        TYPE_NAME
+        "TabViewAttic"
     }
-    /// At the view's origin, as the page on show is: a drag that goes on with
-    /// its page away keeps its coordinates.
+    /// At the view's origin, as the page on show is.
     fn bounds(&self) -> Rect {
         self.bounds
     }

@@ -264,7 +264,7 @@ impl RichMarkdownEditWidget {
                 EventResult::Ignored
             }
             Event::MouseMove { pos } => self.mouse_move(*pos),
-            Event::MouseUp { .. } => self.mouse_up(),
+            Event::MouseUp { .. } | Event::MouseCaptureLost => self.mouse_up(),
             Event::MouseWheel { delta_y, .. } => {
                 // The wheel's delta is in notches; a notch moves the text as
                 // far as it moves a `ScrollView`, so the editor scrolls at

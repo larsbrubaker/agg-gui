@@ -56,11 +56,10 @@ impl App {
     /// on the field a menu left it on, unless the widget has it already.
     ///
     /// A widget told to open its popup takes the focus first, as a press gives
-    /// it, so that it is there when the popup closes. A page swapped for that of
-    /// another tab lets go of the focus first, as a press has it, or what had it
-    /// would not hear and the focus fall to whatever stands there in the other.
-    /// So does all else inside the tabs' widget, a sidebar that stays too: a
-    /// press takes the focus from there as well.
+    /// it, so that it is there when the popup closes. A tab picked takes the
+    /// focus first from whatever has it inside the tabs' widget, a page or a
+    /// sidebar that stays, as a press on the tab does: it ends an edit there
+    /// before the app hears of the other tab.
     pub(crate) fn run_access_action(
         &mut self,
         path: &[usize],

@@ -120,6 +120,7 @@ mod modal_hover_clear;
 mod mouse_button_held;
 mod mouse_down_focus_grab_tests;
 mod nested_child_transform;
+mod press_on_hidden_widget;
 mod stale_capture_ancestor;
 mod stale_path_removed_widget;
 mod try_set_hooks;

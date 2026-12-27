@@ -12,6 +12,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 - `HeadlessWindow::handle` prefers a visible widget when several have the name: agg-gui's `TabView`
   keeps the pages not on show in the tree now.
+- For the same reason `find_by_name` and `find_named_hits` can also return widgets on a `TabView`'s
+  pages that are not on show.
 
 ## [0.2.0] - 2026-12-08
 

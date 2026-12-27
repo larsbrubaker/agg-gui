@@ -91,7 +91,8 @@ impl RichTextEdit {
             Event::MouseUp {
                 button: MouseButton::Left,
                 ..
-            } => {
+            }
+            | Event::MouseCaptureLost => {
                 self.scrollbar_end_drag();
                 self.selecting_drag = false;
                 EventResult::Consumed

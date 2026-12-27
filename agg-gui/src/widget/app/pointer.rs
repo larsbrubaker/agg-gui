@@ -8,7 +8,7 @@
 //! (800-line guardrail); keyboard routing is in `keyboard.rs`, the wheel
 //! entry point stays in `app.rs`.
 
-use super::tree_paths::{path_visible, widget_at_path_ref};
+use super::tree_paths::{path_hidden, widget_at_path_ref};
 use crate::event::{Event, Modifiers, MouseButton};
 use crate::geometry::Point;
 use crate::widget::tree::{
@@ -291,6 +291,7 @@ impl App {
         crate::event::begin_press(clicks, stated);
         // Held from here, whoever (if anyone) handles the press.
         crate::event::note_button_down(button);
+        self.take_ownerless(button);
         self.on_modifiers_changed(mods);
         self.resolve_tracked_paths();
         let screen = self.flip_y(screen_x, screen_y);
@@ -352,7 +353,12 @@ impl App {
             let result = dispatch_event(&mut self.root, &path, &event, pos);
             if result.is_consumed() {
                 self.maybe_bring_to_front(&mut path);
-                let capture_path = self.compute_hit(pos).unwrap_or(path);
+                // One that hid itself by the press keeps it, or the release
+                // would click what is under it.
+                let capture_path = match path_hidden(self.root.as_ref(), &path) {
+                    true => path,
+                    false => self.compute_hit(pos).unwrap_or(path),
+                };
                 self.store_captured(Some(capture_path));
             }
         }
@@ -402,6 +408,13 @@ impl App {
         let pos = super::keyboard_scroll::lift_to_world(screen);
         set_current_mouse_world(pos);
         crate::widgets::tooltip::controller::on_pointer_up();
+        if self.take_ownerless(button) {
+            // Its widget was hidden: the press is over (`hidden.rs`).
+            if self.captured.is_none() {
+                self.refresh_hover_after_release(pos);
+            }
+            return;
+        }
         let event = Event::MouseUp {
             pos,
             button,
@@ -443,10 +456,11 @@ impl App {
         // pointer is: it gets no off-widget hover-clearing move (which
         // agg-sharp, sending no move on a release, would not send either).
         // One hidden meanwhile is not where it was: the clear is how it learns
-        // that the pointer over its old place is not over it.
+        // that the pointer over its old place is not over it. One removed
+        // gets none: its parent would hear it instead.
         if self.hovered == released {
-            let on_show = |path: &[usize]| path_visible(self.root.as_ref(), path);
-            if released.as_deref().is_some_and(on_show) {
+            let hidden = |path: &[usize]| path_hidden(self.root.as_ref(), path);
+            if !released.as_deref().is_some_and(hidden) {
                 self.store_hovered(None);
             }
         }

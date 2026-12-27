@@ -14,8 +14,8 @@
 
 use crate::widgets::on_screen_keyboard::{self, state::with_state_ref, test_hook};
 use crate::{
-    App, Button, DrawCtx, Event, EventResult, Font, Key, Label, Modifiers, Rect, Size, TextField,
-    Widget,
+    App, Button, Conditional, DrawCtx, Event, EventResult, Font, Key, Label, Modifiers, Rect, Size,
+    TextField, Widget,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -185,6 +185,29 @@ fn replacement_at_reused_address_is_told_it_has_focus() {
     app.layout(SIZE);
 
     assert_replacement_focused(&mut app, &gains, &fresh, &left);
+}
+
+/// The rebuild gives the old field's address to another one, in a container
+/// that is hidden: the focus stays with the field that took the old one's
+/// place.
+#[test]
+fn a_hidden_field_at_the_old_address_does_not_get_the_focus() {
+    let _kb = KeyboardOn::new();
+    let (left, right, fresh, hidden) = (text(), text(), text(), text());
+    let gains = Rc::default();
+    let mut app = focused_left(&left, &right, &gains);
+    type_text(&mut app, "a");
+
+    let children = app.root_mut().children_mut();
+    let mut reused = children.remove(0);
+    let old = reused.as_any_mut().and_then(|w| w.downcast_mut());
+    *old.expect("the field") = TextField::new(font()).with_text_cell(Rc::clone(&hidden));
+    children[0] = Box::new(Conditional::new(Rc::new(Cell::new(false)), reused));
+    children.insert(0, field(&fresh));
+    app.layout(SIZE);
+
+    assert_replacement_focused(&mut app, &gains, &fresh, &left);
+    assert!(hidden.borrow().is_empty());
 }
 
 /// A key arriving between the rebuild and the next layout reaches the

@@ -523,6 +523,14 @@ impl Widget for AnchorPicker {
                 }
                 None => EventResult::Ignored,
             },
+            // The press ended without a release: nothing is chosen.
+            Event::MouseCaptureLost => {
+                if self.pressed.take().is_some() {
+                    crate::animation::request_draw();
+                    return EventResult::Consumed;
+                }
+                EventResult::Ignored
+            }
             Event::KeyDown { key, .. } => self.handle_key(key),
             Event::FocusGained => {
                 if !self.focused {

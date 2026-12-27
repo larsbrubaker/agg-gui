@@ -188,6 +188,10 @@ impl Widget for MenuBarStrip {
                 self.middle_dragging = false;
                 EventResult::Consumed
             }
+            Event::MouseCaptureLost if self.middle_dragging => {
+                self.middle_dragging = false;
+                EventResult::Consumed
+            }
             _ => EventResult::Ignored,
         }
     }

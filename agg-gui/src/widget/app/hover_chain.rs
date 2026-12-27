@@ -54,6 +54,7 @@
 //! widget that now sits there.
 
 use super::path_anchor::{anchor_of, identity, resolve};
+use super::tree_paths::path_hidden;
 use crate::event::Event;
 use crate::geometry::Point;
 use crate::widget::tree::{child_local_pos, deliver_exact};
@@ -179,6 +180,45 @@ impl App {
                     (p, anchor)
                 })
                 .collect(),
+        }
+    }
+
+    /// Take the hover from every widget that is hidden: it hears `MouseLeave`,
+    /// and the hovered leaf the hover-clear move. What is still on show keeps
+    /// what it had, until the next move says what the pointer is over.
+    pub(super) fn drop_hidden_hover(&mut self) {
+        let hidden = |app: &Self, path: &[usize]| path_hidden(app.root.as_ref(), path);
+        let clear = match self.hovered.as_deref() {
+            Some(path) if hidden(self, path) => {
+                let clear = self.hover_clear_target(None);
+                self.store_hovered(None);
+                clear
+            }
+            _ => None,
+        };
+        let covered = std::mem::take(&mut self.hover_covered.entries);
+        let (gone, kept): (Vec<_>, Vec<_>) = covered
+            .into_iter()
+            .partition(|(path, _)| hidden(self, path));
+        let chain = self.hover_chain.clone().unwrap_or_default();
+        let on_show = (0..=chain.len())
+            .take_while(|&level| !hidden(self, &chain[..level]))
+            .last();
+        if self.hover_chain.is_some() && on_show != Some(chain.len()) {
+            self.update_hover_chain_clearing(on_show.map(|level| &chain[..level]), None, clear);
+        } else {
+            self.send_hover_clear(clear);
+        }
+        self.hover_covered.entries = kept;
+        if !gone.is_empty() || !self.hover_covered.entries.is_empty() {
+            self.publish_under_mouse(
+                self.hover_chain.as_deref(),
+                self.hover_first,
+                &self.hover_covered,
+            );
+        }
+        for (path, _) in gone.iter().rev() {
+            deliver_exact(self.root.as_mut(), path, &Event::MouseLeave);
         }
     }
 

@@ -167,7 +167,8 @@ impl App {
         }
         let cmds = self.touch_mouse_emu.on_end_at(device, id, event_time);
         // The finger lifting is the one release that may fling a pan.
-        crate::touch_emulation::fling::while_lifting(|| self.apply_emu_cmds(cmds));
+        let app = super::path_anchor::identity(self.root.as_ref());
+        crate::touch_emulation::fling::while_lifting(app, || self.apply_emu_cmds(cmds));
     }
     pub fn on_touch_cancel(
         &mut self,

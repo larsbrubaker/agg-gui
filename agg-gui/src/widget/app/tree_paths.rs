@@ -67,6 +67,12 @@ pub(super) fn path_visible(root: &dyn Widget, path: &[usize]) -> bool {
         }
 }
 
+/// Whether `path` names a widget and that widget is out of sight. A path that
+/// names none (its widget was removed) is not hidden.
+pub(super) fn path_hidden(root: &dyn Widget, path: &[usize]) -> bool {
+    widget_at_path_ref(root, path).is_some() && !path_visible(root, path)
+}
+
 impl super::App {
     /// Let go of focus held inside a subtree that can no longer take it (see
     /// [`focus_path_reachable`]), or by a widget that is no longer focusable

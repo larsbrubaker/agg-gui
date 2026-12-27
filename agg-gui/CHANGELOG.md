@@ -71,6 +71,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   `find_widget_by_type` and GUI automation can find what is in it, a `WidgetAnchor` keeps following
   it, and it hears the events for every widget (`WindowActivated`, `WindowDeactivated`,
   `FileDragLeave`). It is not laid out, as before.
+- A press ends as its widget is hidden, by a `Conditional`, a `TabView`, a `Window` that has faded out
+  or an `is_visible` of your own: at the next layout the widget that holds the mouse gets
+  `Event::MouseCaptureLost`, where it kept getting the moves and the release out of sight, and could
+  click there. The release goes to no widget, nor to the one in its place. A drag of your own that
+  has to go on while its widget is hidden must be held by a widget that stays visible.
 - `find_widget_by_id`, `find_widget_by_id_mut` and `find_widget_by_type` prefer a widget outside
   hidden subtrees, where they took the first in paint order.
 - `TextArea::selection()`, `TextArea::selected_text()` and its `Widget::text_selection` give ends
@@ -86,12 +91,20 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the view's `children()` a wrapper now stands around it: `as_any` is the sidebar's, `id` and
   `type_name` are the wrapper's.
 - A `TabView`'s page that goes because the app wrote another tab to the shared cell lets go of the
-  focus, the hover and a press, as it does when the user picks the tab. A field in it ends its edit
-  (`on_edit_complete`), where its text was lost to an app that saves there and the next keys went to
-  the field in its place on the new page. A button does not stay hovered, and a slider gets its
-  release.
-- A widget hidden under a resting pointer shows no tooltip any more, and one hidden while the mouse
-  held it is not left hovered by the release.
+  focus, the hover and a press at the next layout. A field in it ends its edit (`on_edit_complete`),
+  where its text was lost to an app that saves there and the next keys went to the field in its place
+  on the new page. A button does not stay hovered or pressed and does not click, and a slider's drag
+  ends with one `on_release`.
+- A widget hidden under the pointer gets `MouseLeave` and lets go of its hover as it is hidden, not
+  only when the mouse moves next, and shows no tooltip any more.
+- A `ScrollView` hidden while a finger pans it, or while it still moves from a flick, stops where it
+  is. Every later tap where it had been was lost.
+- A widget that hides itself when it is pressed no longer lets the release click what was under it.
+- When the window loses the pointer in the middle of a press (`MouseCaptureLost`), as when another
+  window takes over, these end it too: the color pickers, `Scene`, `TreeView`, `RichTextEdit`, the
+  Markdown editor, a `TabView`'s divider, the inspector's divider, `ToggleSwitch`, `Button`,
+  `Clickable`, `RadioButton`, `SegmentedControl`, `AnchorPicker` and widgets in menu rows. They went
+  on following the mouse, or looked pressed.
 - A press on the tab a `TabView` shows is no longer lost when the app wrote another tab to the shared
   cell since the last layout.
 - A `TextArea`'s caret among spaces hidden where a line wraps is drawn on the line they follow. It

@@ -15,8 +15,8 @@ use crate::touch_state::MultiTouchInfo;
 mod button_held;
 mod click_count;
 
-pub(crate) use button_held::any_mouse_button_held;
 pub use button_held::mouse_button_held;
+pub(crate) use button_held::{any_mouse_button_held, held_mouse_buttons};
 pub(crate) use button_held::{note_button_down, note_button_up, release_all_buttons};
 
 pub(crate) use click_count::{begin_press, begin_release, end_release};
@@ -325,7 +325,9 @@ pub enum Event {
     ///
     /// Sent by [`crate::widget::App`] when the window deactivates mid-press
     /// — the OS hands the release to whichever app or window the user
-    /// switched to, so it never arrives here. Dispatched along the capture
+    /// switched to, so it never arrives here — and when the holder, or a
+    /// widget around it, is hidden: the release then goes to nobody.
+    /// Dispatched along the capture
     /// path like a release (leaf first, bubbling until consumed). A widget
     /// with drag state ends the drag here; whether that commits or abandons
     /// it is the widget's call (agg-gui's `Slider` fires its `on_release`,

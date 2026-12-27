@@ -45,6 +45,11 @@ pub(crate) fn any_mouse_button_held() -> bool {
     HELD.with(|held| !held.borrow().is_empty())
 }
 
+/// The buttons held, as [`mouse_button_held`] counts them.
+pub(crate) fn held_mouse_buttons() -> Vec<MouseButton> {
+    HELD.with(|held| held.borrow().clone())
+}
+
 /// Mark `button` held. Called by `App`'s press entry point.
 pub(crate) fn note_button_down(button: MouseButton) {
     HELD.with(|held| {

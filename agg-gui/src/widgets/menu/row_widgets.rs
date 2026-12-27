@@ -167,6 +167,16 @@ impl RowWidgets {
         }
     }
 
+    /// The press a row widget took ended without a release; `None` when none
+    /// had one.
+    pub(super) fn capture_lost(&self) -> Option<EventResult> {
+        let (id, path) = self.captured.borrow_mut().take()?;
+        let mut rows = self.rows.borrow_mut();
+        let row = rows.iter_mut().find(|row| row.id == id)?;
+        let lost = Event::MouseCaptureLost;
+        Some(deliver(row.widget.as_mut(), &path, &lost, Point::ORIGIN).max_consumed())
+    }
+
     /// Lay out and paint every visible row widget of `layout`.
     pub(super) fn paint_level(
         &self,

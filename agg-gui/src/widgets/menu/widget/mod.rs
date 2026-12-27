@@ -242,6 +242,11 @@ impl PopupMenu {
     }
 
     pub fn handle_event(&mut self, event: &Event, viewport: Size) -> (EventResult, MenuResponse) {
+        if matches!(event, Event::MouseCaptureLost) {
+            if let Some(result) = self.row_widgets.capture_lost() {
+                return (result, MenuResponse::None);
+            }
+        }
         // A finger scrolling the rows passes over widget rows without
         // working them: the whole drag is the menu's.
         let finger_scrolling = self.state.is_finger_scrolling();

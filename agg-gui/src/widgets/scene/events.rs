@@ -33,6 +33,13 @@ impl Scene {
             Event::MouseMove { pos } => self.on_mouse_move(*pos),
             Event::MouseDown { pos, button, .. } => self.on_mouse_down(*pos, *button),
             Event::MouseUp { pos, .. } => self.on_mouse_up(*pos),
+            // The pan ends where it got to, and is no background click.
+            Event::MouseCaptureLost if self.panning => {
+                self.panning = false;
+                self.last_bg_click = None;
+                self.last_bg_click_epoch = None;
+                EventResult::Consumed
+            }
             Event::MouseWheel { pos, delta_y, .. } => self.on_wheel(*pos, *delta_y),
             _ => EventResult::Ignored,
         }

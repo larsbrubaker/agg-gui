@@ -383,6 +383,7 @@ impl Widget for TreeView {
                 pos,
                 ..
             } => self.handle_mouse_up(*pos),
+            Event::MouseCaptureLost => self.handle_capture_lost(),
             Event::KeyDown { key, modifiers } => self.handle_key_down(key, *modifiers),
             _ => EventResult::Ignored,
         };

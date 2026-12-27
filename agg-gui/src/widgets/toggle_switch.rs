@@ -450,6 +450,15 @@ impl Widget for ToggleSwitch {
                 crate::animation::request_draw();
                 EventResult::Consumed
             }
+            // The press ended without a release: it does not toggle.
+            Event::MouseCaptureLost => {
+                if std::mem::take(&mut self.pressed) {
+                    self.press_anim.set_target(0.0);
+                    crate::animation::request_draw();
+                    return EventResult::Consumed;
+                }
+                EventResult::Ignored
+            }
             Event::KeyDown {
                 key: Key::Char(' '),
                 ..
