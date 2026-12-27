@@ -7,14 +7,15 @@
 //! whole row runs past the view's edge, unless the view breaks long words
 //! ([`MarkdownView::with_break_long_words`]): then it goes on over as many
 //! rows as it needs, broken between characters
-//! ([`break_paragraph`](crate::text::break_paragraph)). Each row then holds a
-//! run of its own, with the link, code shading and emphasis of the word, and
-//! a row that starts inside a word says so ([`LayoutItem::Line`]'s
-//! `mid_word`), so selected and copied text has no space there.
+//! ([`broken_lines`]). Each row then holds a run of its own, with the link,
+//! code shading and emphasis of the word, and a row that starts inside a word
+//! says so ([`LayoutItem::Line`]'s `mid_word`), so selected and copied text has
+//! no space there.
 
 use std::ops::Range;
+use std::rc::Rc;
 
-use crate::text::{break_paragraph_with, measure_advance_with, with_pen_shaper, WideCluster};
+use crate::text::{broken_lines, measure_advance_with, BreakLook, BreakOff, BrokenLine};
 
 use super::alignment::MarkdownAlign;
 use super::links::Link;
@@ -49,6 +50,8 @@ pub(super) struct FlowRows<'a> {
     height: f64,
     /// The open row starts inside a word.
     mid_word: bool,
+    /// How many rows of the flow are in `out`.
+    finished: usize,
     /// The widest finished row, its indent included.
     pub(super) widest: f64,
 }
@@ -74,6 +77,7 @@ impl<'a> FlowRows<'a> {
             end: 0.0,
             height: line_h,
             mid_word: false,
+            finished: 0,
             widest: 0.0,
         }
     }
@@ -96,6 +100,7 @@ impl<'a> FlowRows<'a> {
             quote: self.quote,
             continues: false,
             mid_word: self.mid_word,
+            line_break: false,
             align: MarkdownAlign::Left,
             level: 0,
             y: 0.0,
@@ -105,12 +110,30 @@ impl<'a> FlowRows<'a> {
         self.end = 0.0;
         self.height = self.line_h;
         self.mid_word = mid_word;
+        self.finished += 1;
+    }
+
+    /// Finish the open row, an empty one too, at a line break in the text.
+    pub(super) fn break_line(&mut self) {
+        self.next_row(false);
+        self.end_last_row_at_break(true);
+    }
+
+    fn end_last_row_at_break(&mut self, at_break: bool) {
+        if let Some(LayoutItem::Line { line_break, .. }) = self.out.last_mut() {
+            *line_break = at_break;
+        }
     }
 
     /// Finish the last row.
     pub(super) fn finish(&mut self) {
         if !self.runs.is_empty() {
             self.next_row(false);
+        } else if self.finished > 0 {
+            // A break after the last word ends its row as the flow's end does.
+            let blank =
+                matches!(self.out.last(), Some(LayoutItem::Line { runs, .. }) if runs.is_empty());
+            self.end_last_row_at_break(blank);
         }
     }
 
@@ -293,26 +316,25 @@ impl MarkdownView {
             let mut rest = 0;
             if rows.used > 0.0 {
                 let room = rows.avail - rows.used;
-                let head = self
-                    .break_segment(&seg, look, room, WideCluster::Keep)
-                    .swap_remove(0);
-                let piece = piece_of(&seg, head.clone());
-                let width = self.segment_width(&piece, look);
+                let head = &self.break_segment(&seg, look, room, BreakOff::FirstLine)[0];
+                let piece = piece_of(&seg, head.range.clone());
+                let width = self.padded_width(&piece, look, head.width);
                 if !piece.text.trim().is_empty() && width <= room {
                     rows.push_segment(piece, look, width);
-                    rest = head.end;
+                    rest = head.range.end;
                 }
             }
             // The word's leading space, when it moves to a new row whole.
             let text = &seg.text[rest..];
             let space = text.len() - text.trim_start().len();
             let tail = piece_of(&seg, rest + space..seg.text.len());
-            for range in self.break_segment(&tail, look, rows.avail, WideCluster::Break) {
+            let lines = self.break_segment(&tail, look, rows.avail, BreakOff::EveryLine);
+            for line in lines.iter() {
                 if rows.used > 0.0 {
-                    rows.next_row(range.start > 0 || space == 0);
+                    rows.next_row(line.range.start > 0 || space == 0);
                 }
-                let piece = piece_of(&tail, range);
-                let width = self.segment_width(&piece, look);
+                let piece = piece_of(&tail, line.range.clone());
+                let width = self.padded_width(&piece, look, line.width);
                 rows.push_segment(piece, look, width);
             }
         }
@@ -324,21 +346,16 @@ impl MarkdownView {
         seg: &Segment,
         look: WordLook<'_>,
         room: f64,
-        wide: WideCluster,
-    ) -> Vec<Range<usize>> {
-        let blank = Segment {
-            text: String::new(),
-            ..seg.clone()
-        };
-        let padding = self.segment_width(&blank, look);
+        break_off: BreakOff,
+    ) -> Rc<[BrokenLine]> {
+        let room = (room - self.padded_width(seg, look, 0.0)).max(0.0);
         let face = self.run_face(look.code, look.run);
-        let font_size = look.line.font_size(self.font_size);
-        with_pen_shaper(&face, font_size, |shaper| {
-            let room = (room - padding).max(0.0);
-            break_paragraph_with(&seg.text, room, wide, shaper, |line| {
-                self.text_hints(line, look.code)
-            })
-        })
+        let drawn = BreakLook {
+            font: &face,
+            size: look.line.font_size(self.font_size),
+            left_to_right: look.code && self.left_to_right_code,
+        };
+        broken_lines(drawn, &seg.text, room, break_off)
     }
 
     /// Width of one word segment: its text plus code or match-box padding.
@@ -346,7 +363,13 @@ impl MarkdownView {
         let font_size = look.line.font_size(self.font_size);
         let face = self.run_face(look.code, look.run);
         let hints = self.text_hints(&seg.text, look.code);
-        let mut width = measure_advance_with(&face, &seg.text, font_size, &hints);
+        let advance = measure_advance_with(&face, &seg.text, font_size, &hints);
+        self.padded_width(seg, look, advance)
+    }
+
+    /// The width of a segment whose text has `advance`.
+    fn padded_width(&self, seg: &Segment, look: WordLook<'_>, advance: f64) -> f64 {
+        let mut width = advance;
         if look.code {
             width += self.font_size * 0.75;
         }

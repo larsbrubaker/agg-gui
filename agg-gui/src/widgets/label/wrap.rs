@@ -1,6 +1,6 @@
 //! How a `Label`'s wrapped text is cut into lines: [`wrap_text`] at
 //! whitespace alone, and, with [`Label::with_break_long_words`], through words
-//! too wide for a line as well ([`break_paragraph`]). `Label::layout` and
+//! too wide for a line as well ([`broken_lines_with`]). `Label::layout` and
 //! `measure_min_height` (in `label.rs`) both ask [`Label::wrap_lines`] at
 //! [`Label::wrap_width`], so the height a parent is told is that of the lines
 //! painted.
@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::Label;
-use crate::text::{break_paragraph, with_pen_shaper, Font, TextShapeHints};
+use crate::text::{broken_lines_with, with_pen_shaper, BreakLook, BreakOff, Font, TextShapeHints};
 
 /// Break `text` into lines that each fit within `max_width` pixels at the given
 /// font size.  Explicit `\n` characters always produce a new line.  Returns at
@@ -56,24 +56,25 @@ pub(crate) fn wrap_text(
 
 /// [`wrap_text`] that also breaks a word too wide for a line of its own, and
 /// keeps the whitespace inside a line as it was written.
-fn wrap_text_breaking_words(
-    font: &Arc<Font>,
-    text: &str,
-    font_size: f64,
-    max_width: f64,
-    hints_of: impl Fn(&str) -> TextShapeHints,
-) -> Vec<String> {
-    with_pen_shaper(font, font_size, |shaper| {
-        text.split('\n')
-            .flat_map(|paragraph| {
-                let paragraph = spaces_for_controls(paragraph.trim_end());
-                break_paragraph(&paragraph, max_width, shaper, &hints_of)
-                    .into_iter()
-                    .map(|line| paragraph[line].to_string())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    })
+fn wrap_text_breaking_words(look: BreakLook<'_>, text: &str, max_width: f64) -> Vec<String> {
+    let mut lines = Vec::new();
+    with_pen_shaper(look.font, look.size, |shaper| {
+        for paragraph in text.split('\n') {
+            let paragraph = spaces_for_controls(paragraph.trim_end());
+            if paragraph.is_empty() || shaper.surely_fits(&paragraph, max_width) {
+                lines.push(paragraph.into_owned());
+                continue;
+            }
+            let broken =
+                broken_lines_with(shaper, look, &paragraph, max_width, BreakOff::EveryLine);
+            lines.extend(
+                broken
+                    .iter()
+                    .map(|l| paragraph[l.range.clone()].to_string()),
+            );
+        }
+    });
+    lines
 }
 
 /// `text` with a space for each whitespace character that fonts have no
@@ -170,11 +171,15 @@ impl Label {
     /// The label's text cut into lines for `available` width.
     pub(super) fn wrap_lines(&self, font: &Arc<Font>, size: f64, available: f64) -> Vec<String> {
         let width = self.wrap_width(available);
-        let hints_of = |line: &str| self.line_hints(line);
         if self.break_long_words {
-            wrap_text_breaking_words(font, &self.text, size, width, hints_of)
+            let look = BreakLook {
+                font,
+                size,
+                left_to_right: self.left_to_right,
+            };
+            wrap_text_breaking_words(look, &self.text, width)
         } else {
-            wrap_text(font, &self.text, size, width, hints_of)
+            wrap_text(font, &self.text, size, width, |line| self.line_hints(line))
         }
     }
 

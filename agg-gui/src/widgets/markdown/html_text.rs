@@ -11,10 +11,12 @@
 //! a block as a paragraph per line, a tag at its place in the line. That goes
 //! for a comment and for a block the view draws only a part of, such as
 //! `<div align="center" class="note">`, which still aligns what is in it. A
+//! `<br>` with no attributes breaks the line instead (`line_breaks.rs`). A
 //! copy of the whole view then has the same text (`html_form.rs`).
 
 use super::alignment::{push_aligned_row, read_html_block, AlignStack};
 use super::alignment::{HtmlBlockKind, MarkdownAlign};
+use super::line_breaks::{split_at_breaks, BreakRun};
 use super::{MarkdownView, ParagraphItem};
 
 impl MarkdownView {
@@ -22,6 +24,12 @@ impl MarkdownView {
     /// default, where a block of it shows nothing, the text in it included,
     /// and a tag inside a line is left out. HTML the view does draw (aligned
     /// blocks, paired `<b>`, `<i>` and `<s>` tags) is drawn either way.
+    ///
+    /// With this on, `<br>`, `<br/>` and `<br />` break the line, in
+    /// paragraphs, headings, lists, quotes, table cells and blocks of HTML
+    /// alike, and copied text has the break. Several in a row leave empty
+    /// lines, two at most: of a longer run only three count. A `<br>` with
+    /// attributes, or in code, shows as written.
     pub fn with_html_as_text(mut self, on: bool) -> Self {
         self.set_html_as_text(on);
         self
@@ -36,6 +44,23 @@ impl MarkdownView {
     }
 }
 
+/// The lines of an HTML block shown as text, each as its pieces between line
+/// breaks.
+pub(super) fn shown_lines(html: &str) -> Vec<Vec<&str>> {
+    let mut lines = vec![Vec::new()];
+    for piece in split_at_breaks(html.trim()) {
+        for (n, part) in piece.split('\n').enumerate() {
+            if n > 0 {
+                lines.push(Vec::new());
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(part.trim());
+            }
+        }
+    }
+    lines
+}
+
 /// Apply one HTML block: a div opens or closes on `aligns`, and a one-line
 /// aligned element pushes its row onto `out`. When the block is to be shown as
 /// text instead (only with `as_text`), returns the alignment for its lines.
@@ -47,7 +72,7 @@ pub(super) fn write_html_block(
     indent: f64,
     quote: bool,
 ) -> Option<MarkdownAlign> {
-    let block = read_html_block(html);
+    let block = read_html_block(html, as_text);
     // The tags of a div sit outside it.
     let mut around = aligns.current();
     let mut shown = as_text && !block.drawn_whole;
@@ -58,8 +83,8 @@ pub(super) fn write_html_block(
             shown = aligns.pop().unwrap_or(true) && as_text;
             around = aligns.current();
         }
-        HtmlBlockKind::Row { tag, align, text } if !shown => {
-            push_aligned_row((tag, align, text), out, indent, quote);
+        HtmlBlockKind::Row { tag, align, lines } if !shown => {
+            push_aligned_row((tag, align, lines), out, indent, quote);
         }
         HtmlBlockKind::Row { .. } | HtmlBlockKind::Other => {}
     }
@@ -73,6 +98,7 @@ pub(super) fn shown_block_html(
     html: &str,
     as_text: bool,
     aligns: &mut AlignStack,
+    breaks: &mut BreakRun,
     escape: impl Fn(&str) -> String,
 ) -> String {
     let name = |align| match align {
@@ -80,7 +106,18 @@ pub(super) fn shown_block_html(
         MarkdownAlign::Center => "center",
         MarkdownAlign::Right => "right",
     };
-    let block = read_html_block(html);
+    let mut with_breaks = |line: &[&str]| {
+        let mut out = String::new();
+        for (n, piece) in line.iter().enumerate() {
+            if n > 0 && breaks.draws_break() {
+                out.push_str("<br>");
+            }
+            breaks.text(piece);
+            out.push_str(&escape(piece.trim()));
+        }
+        out
+    };
+    let block = read_html_block(html, as_text);
     let mut before = String::new();
     let mut after = String::new();
     let mut shown = as_text && !block.drawn_whole;
@@ -96,16 +133,20 @@ pub(super) fn shown_block_html(
             }
             None => shown = as_text,
         },
-        HtmlBlockKind::Row { tag, align, text } if !shown => {
-            let (align, text) = (name(align), escape(&text));
+        HtmlBlockKind::Row { tag, align, lines } if !shown => {
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let (align, text) = (name(align), with_breaks(&lines));
             return format!("<{tag} align=\"{align}\">{text}</{tag}>\n");
         }
         HtmlBlockKind::Row { .. } | HtmlBlockKind::Other => {}
     }
     let mut out = before;
     if shown {
-        for line in html.lines().map(str::trim).filter(|line| !line.is_empty()) {
-            out.push_str(&format!("<p>{}</p>\n", escape(line)));
+        for line in shown_lines(html) {
+            let line = with_breaks(&line);
+            if !line.is_empty() {
+                out.push_str(&format!("<p>{line}</p>\n"));
+            }
         }
     }
     out + &after

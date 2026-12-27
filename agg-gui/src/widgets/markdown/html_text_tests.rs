@@ -72,7 +72,7 @@ fn by_default_a_block_shows_nothing() {
 #[test]
 fn a_tag_inside_a_line_shows_at_its_place() {
     for (markdown, without, with) in [
-        ("a<br>b", "ab", "a<br>b"),
+        ("a<wbr>b", "ab", "a<wbr>b"),
         (
             "press <kbd>Enter</kbd> now",
             "press Enter now",
@@ -91,9 +91,9 @@ fn a_tag_inside_a_line_shows_at_its_place() {
         ("- <u>item</u>", "\u{2022} item", "\u{2022} <u>item</u>"),
         ("[go <u>on</u>](x)", "go on", "go <u>on</u>"),
         (
-            "| a |\n|---|\n| x<br>y <b>z</b> |",
+            "| a |\n|---|\n| x<wbr>y <b>z</b> |",
             "a\nxy z",
-            "a\nx<br>y z",
+            "a\nx<wbr>y z",
         ),
     ] {
         let (plain, shown) = texts(markdown);
@@ -155,17 +155,17 @@ fn a_block_in_a_list_or_a_quote_keeps_its_place() {
 
 #[test]
 fn a_copy_of_everything_has_the_text_that_shows() {
-    let markdown = "One<br>two <b>bold</b>\n\n<div class=\"n\">\nin <i>it</i>\n</div>\n\n\
+    let markdown = "One<wbr>two <b>bold</b>\n\n<div class=\"n\">\nin <i>it</i>\n</div>\n\n\
                     <div align=\"center\">\n\nmid\n\n</div>\n\n<p align=\"right\">a &lt; b</p>";
     let mut v = view(markdown, true);
     v.select_all_text();
     let (plain, html) = v.copy_payloads(v.selection_range().expect("selection"));
     assert_eq!(
         plain,
-        "One<br>two bold\n<div class=\"n\">\nin <i>it</i>\n</div>\nmid\na < b"
+        "One<wbr>two bold\n<div class=\"n\">\nin <i>it</i>\n</div>\nmid\na < b"
     );
     for part in [
-        "One&lt;br&gt;two <b>bold</b>",
+        "One&lt;wbr&gt;two <b>bold</b>",
         ">&lt;div class=\"n\"&gt;</p>",
         ">in &lt;i&gt;it&lt;/i&gt;</p>",
         ">&lt;/div&gt;</p>",
@@ -176,7 +176,7 @@ fn a_copy_of_everything_has_the_text_that_shows() {
         assert!(html.contains(part), "{part} in {html}");
     }
     assert!(
-        !html.contains("<br") && !html.contains("<div class"),
+        !html.contains("<wbr") && !html.contains("<div class"),
         "{html}"
     );
 
@@ -190,10 +190,10 @@ fn a_copy_of_everything_has_the_text_that_shows() {
 
 #[test]
 fn the_option_can_be_changed_on_a_live_view() {
-    let mut v = view("a<br>b", false);
+    let mut v = view("a<wbr>b", false);
     crate::animation::take_layout_request();
     v.set_html_as_text(true);
     assert!(crate::animation::take_layout_request());
     v.layout(Size::new(900.0, 4000.0));
-    assert_eq!(v.plain_text(), "a<br>b");
+    assert_eq!(v.plain_text(), "a<wbr>b");
 }

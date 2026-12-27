@@ -23,6 +23,7 @@ use super::alignment::{AlignStack, HtmlBlocks, HtmlFeed};
 use super::emphasis::pair_style_tags;
 use super::extensions;
 use super::html_text::shown_block_html;
+use super::line_breaks::{is_line_break, BreakRun};
 use super::parse::{viewer_source, OPTIONS};
 use super::MarkdownRunStyle;
 
@@ -76,6 +77,7 @@ pub(super) fn raw_html_as(markdown: &str, form: HtmlForm) -> String {
     let paired_tags = pair_style_tags(&parsed);
     let mut html_blocks = HtmlBlocks::default();
     let mut aligns = AlignStack::default();
+    let mut breaks = BreakRun::default();
     // The description of the image being read, when it is written as text.
     let mut description = String::new();
     for (idx, (event, range)) in parsed.into_iter().zip(ranges).enumerate() {
@@ -84,11 +86,18 @@ pub(super) fn raw_html_as(markdown: &str, form: HtmlForm) -> String {
                 HtmlFeed::Pass => {}
                 HtmlFeed::Consumed => continue,
                 HtmlFeed::Block(html) => {
-                    let shown = shown_block_html(&html, html_as_text, &mut aligns, escape_text);
+                    let shown = shown_block_html(
+                        &html,
+                        html_as_text,
+                        &mut aligns,
+                        &mut breaks,
+                        escape_text,
+                    );
                     events.push(Event::Html(shown.into()));
                     continue;
                 }
             }
+            count_break_run(&mut breaks, &event);
         }
         match event {
             Event::Start(Tag::Image { .. }) if images_as_text => image_depth += 1,
@@ -112,7 +121,12 @@ pub(super) fn raw_html_as(markdown: &str, form: HtmlForm) -> String {
                 }
                 if images_as_text && image_depth > 0 {
                     description.push_str(&tag);
+                } else if image_depth == 0 && is_line_break(&tag) {
+                    if breaks.draws_break() {
+                        events.push(Event::HardBreak);
+                    }
                 } else {
+                    breaks.text(&tag);
                     events.push(Event::Text(tag));
                 }
             }
@@ -180,6 +194,19 @@ pub(super) fn raw_html_as(markdown: &str, form: HtmlForm) -> String {
     let mut out = String::new();
     html::push_html(&mut out, events.into_iter());
     out.replace("<thead><tr></tr></thead>", "")
+}
+
+/// Follow the line breaks in a row over `event`, as the view does.
+fn count_break_run(breaks: &mut BreakRun, event: &Event<'_>) {
+    match event {
+        Event::Text(text) | Event::Code(text) => breaks.text(text),
+        Event::Rule
+        | Event::Start(Tag::Item | Tag::CodeBlock(_))
+        | Event::End(TagEnd::Image | TagEnd::CodeBlock | TagEnd::Table) => breaks.drawn(),
+        // The breaks of a cell are counted on their own.
+        Event::Start(Tag::TableCell) => *breaks = BreakRun::default(),
+        _ => {}
+    }
 }
 
 /// The text an image with description `alt` shows until its picture has loaded.

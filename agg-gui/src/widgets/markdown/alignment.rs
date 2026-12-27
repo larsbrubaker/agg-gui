@@ -19,6 +19,7 @@
 
 use pulldown_cmark::{Event as MdEvent, Parser, Tag, TagEnd};
 
+use super::line_breaks::split_at_breaks;
 use super::{InlineItem, LayoutItem, LineRun, LineStyle, MarkdownRunStyle, ParagraphItem};
 
 /// How a paragraph or heading sits across the view's width (C#'s
@@ -99,11 +100,12 @@ pub(super) enum HtmlBlockKind {
     Open(Option<MarkdownAlign>),
     /// A closing `</div>`.
     Close,
-    /// A one-line aligned element and the text it shows.
+    /// A one-line aligned element and the text it shows, a line break between
+    /// each of `lines` and the next.
     Row {
         tag: String,
         align: MarkdownAlign,
-        text: String,
+        lines: Vec<String>,
     },
     /// Any other HTML.
     Other,
@@ -117,7 +119,9 @@ pub(super) struct HtmlBlock {
     pub(super) drawn_whole: bool,
 }
 
-pub(super) fn read_html_block(html: &str) -> HtmlBlock {
+/// Read an HTML block. With `breaks` a `<br>` in an aligned element breaks its
+/// line; without, it is markup like any other.
+pub(super) fn read_html_block(html: &str, breaks: bool) -> HtmlBlock {
     let html = html.trim();
     let block = |kind, drawn_whole| HtmlBlock { kind, drawn_whole };
     if let Some(open) = open_tag(html).filter(|open| open.tag == "div" && open.rest.is_empty()) {
@@ -138,21 +142,31 @@ pub(super) fn read_html_block(html: &str) -> HtmlBlock {
     };
     // Inner markup is shown as plain text: GitHub's one-line form rarely carries more than
     // a word or a link, and showing its text beats dropping the whole line.
-    let stripped = strip_tags(inner);
-    let text = html_decode(&stripped);
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pieces = if breaks {
+        split_at_breaks(inner)
+    } else {
+        vec![inner]
+    };
+    let stripped: Vec<String> = pieces.iter().map(|piece| strip_tags(piece)).collect();
+    let lines: Vec<String> = stripped
+        .iter()
+        .map(|line| {
+            let line = html_decode(line);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect();
     // An element holding only markup (a centered <img> logo) would otherwise add an empty padded row.
-    if text.is_empty() {
+    if lines.iter().all(String::is_empty) {
         return block(HtmlBlockKind::Other, false);
     }
-    let drawn_whole = stripped == inner && only_an_alignment(attributes);
-    block(HtmlBlockKind::Row { tag, align, text }, drawn_whole)
+    let drawn_whole = stripped == pieces && only_an_alignment(attributes);
+    block(HtmlBlockKind::Row { tag, align, lines }, drawn_whole)
 }
 
 /// Push the row of a [`HtmlBlockKind::Row`], and the spacing after it, onto
 /// `out`.
 pub(super) fn push_aligned_row(
-    (tag, align, text): (String, MarkdownAlign, String),
+    (tag, align, lines): (String, MarkdownAlign, Vec<String>),
     out: &mut Vec<ParagraphItem>,
     indent: f64,
     quote: bool,
@@ -168,14 +182,23 @@ pub(super) fn push_aligned_row(
         .strip_prefix('h')
         .and_then(|l| l.parse().ok())
         .unwrap_or(0);
+    let mut items = Vec::new();
+    for (n, text) in lines.into_iter().enumerate() {
+        if n > 0 {
+            items.push(InlineItem::Break);
+        }
+        if !text.is_empty() {
+            items.push(InlineItem::Text {
+                text,
+                link: None,
+                code: false,
+                style: MarkdownRunStyle::default(),
+                glue: false,
+            });
+        }
+    }
     out.push(ParagraphItem::Flow {
-        items: vec![InlineItem::Text {
-            text,
-            link: None,
-            code: false,
-            style: MarkdownRunStyle::default(),
-            glue: false,
-        }],
+        items,
         style,
         indent,
         quote,

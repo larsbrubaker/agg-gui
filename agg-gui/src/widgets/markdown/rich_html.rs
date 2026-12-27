@@ -126,7 +126,9 @@ fn render_block(
             let gap_start = block[i - 1].range.end.max(range.start);
             let gap_end = fragment.range.start.min(range.end);
             if gap_start < gap_end {
-                inner.push_str(&escape_html(&view.selectable_text[gap_start..gap_end]));
+                // A newline inside a block is a line break.
+                let gap = escape_html(&view.selectable_text[gap_start..gap_end]);
+                inner.push_str(&gap.replace('\n', "<br>"));
             }
         }
         // A word broken over rows is one word of one link or span.
@@ -259,7 +261,10 @@ fn render_table(view: &MarkdownView, item: &LayoutItem) -> String {
                     let start = piece.start.max(pos);
                     let end = piece.end.min(cut);
                     if start < end {
-                        let text = escape_html(&text[start..end]);
+                        let mut text = escape_html(&text[start..end]);
+                        if view.html_as_text {
+                            text = text.replace('\n', "<br>");
+                        }
                         let mut piece_html = emphasized(text, style, tag == "td");
                         // C# renders a cell's TextLinkX as `<a href>`, as in a paragraph.
                         if let Some(link) = emphasis::link_at(spans, start) {
