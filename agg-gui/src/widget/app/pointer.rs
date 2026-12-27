@@ -8,7 +8,7 @@
 //! (800-line guardrail); keyboard routing is in `keyboard.rs`, the wheel
 //! entry point stays in `app.rs`.
 
-use super::tree_paths::widget_at_path_ref;
+use super::tree_paths::{path_visible, widget_at_path_ref};
 use crate::event::{Event, Modifiers, MouseButton};
 use crate::geometry::Point;
 use crate::widget::tree::{
@@ -442,8 +442,13 @@ impl App {
         // position and now the release, so it already knows where the
         // pointer is: it gets no off-widget hover-clearing move (which
         // agg-sharp, sending no move on a release, would not send either).
-        if released.is_some() && self.hovered == released {
-            self.store_hovered(None);
+        // One hidden meanwhile is not where it was: the clear is how it learns
+        // that the pointer over its old place is not over it.
+        if self.hovered == released {
+            let on_show = |path: &[usize]| path_visible(self.root.as_ref(), path);
+            if released.as_deref().is_some_and(on_show) {
+                self.store_hovered(None);
+            }
         }
         self.refresh_hover_after_release(pos);
     }

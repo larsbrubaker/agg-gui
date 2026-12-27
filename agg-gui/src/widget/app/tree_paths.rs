@@ -54,6 +54,19 @@ pub(super) fn focus_path_reachable(root: &dyn Widget, path: &[usize]) -> bool {
     widget.is_visible() && !widget.blocks_child_interaction()
 }
 
+/// Whether every widget on `path`, the root and the target included, is
+/// visible. `false` for a stale path.
+pub(super) fn path_visible(root: &dyn Widget, path: &[usize]) -> bool {
+    root.is_visible()
+        && match path.split_first() {
+            Some((&idx, rest)) => root
+                .children()
+                .get(idx)
+                .is_some_and(|child| path_visible(child.as_ref(), rest)),
+            None => true,
+        }
+}
+
 impl super::App {
     /// Let go of focus held inside a subtree that can no longer take it (see
     /// [`focus_path_reachable`]), or by a widget that is no longer focusable

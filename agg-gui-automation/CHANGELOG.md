@@ -8,6 +8,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Changed
+
+- `HeadlessWindow::handle` prefers a visible widget when several have the name: agg-gui's `TabView`
+  keeps the pages not on show in the tree now.
+
 ## [0.2.0] - 2026-12-08
 
 The crate is for tests and debug-only hosts now, not tests alone: an application can run itself

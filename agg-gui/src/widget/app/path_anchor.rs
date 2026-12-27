@@ -16,16 +16,22 @@
 //! `Vec<Box<dyn Widget>>`, and reordering the vector moves the boxes, never the
 //! widgets they point to. No widget opts in and no API changes — any reorder
 //! of an existing child (swap, remove + insert, rebuild of the `Vec` from the
-//! same boxes) is followed. A widget that was dropped has no new index: when
-//! its path now indexes past the tree, a hover path is dropped (hover falls
-//! back to what the pointer is over), and a capture path is cut back to the
-//! deepest widget along it that is still the one anchored there (a list
-//! rebuilt with fewer tiles mid-drag keeps the capture on the list), so the
-//! rest of the press reaches a widget that saw it start; only when nothing
-//! below the root survives is the capture dropped. When another widget now
-//! sits at its indices, the path names that widget. The current
-//! index is checked first, so a path whose widgets did not move resolves in
-//! O(depth) without searching.
+//! same boxes) is followed. So is a widget its parent keeps out of sight for
+//! the moment in an invisible child of its own (a `TabView`'s page not on
+//! show), there and back: it is still in the tree, and hears how the focus,
+//! the hover and a press ended, as any widget that is hidden does. Nowhere
+//! else is a widget looked for: a widget that a rebuild put elsewhere may
+//! have the address of a dropped one.
+//!
+//! A widget that was dropped has no new index: when its path now indexes past
+//! the tree, a hover path is dropped (hover falls back to what the pointer is
+//! over), and a capture path is cut back to the deepest widget along it that
+//! is still the one anchored there (a list rebuilt with fewer tiles mid-drag
+//! keeps the capture on the list), so the rest of the press reaches a widget
+//! that saw it start; only when nothing below the root survives is the
+//! capture dropped. When another widget now sits at its indices, the path
+//! names that widget. The current index is checked first, so a path whose
+//! widgets did not move resolves in O(depth) without searching.
 //!
 //! Focus is then checked against the widget that was told it has focus
 //! (`focus_change.rs`): a replacement at the focused place is told, and
@@ -80,28 +86,59 @@ pub(super) fn anchor_of(root: &dyn Widget, path: Option<&[usize]>) -> Anchor {
     anchor
 }
 
+/// The index of the widget `want` among `children`.
+fn index_of(children: &[Box<dyn Widget>], want: usize) -> Option<usize> {
+    children.iter().position(|c| identity(c.as_ref()) == want)
+}
+
 /// Re-point `path` at the widgets recorded in `anchor`, level by level. At
 /// each level the current index is kept when it still holds the anchored
-/// widget; otherwise the parent's children are searched for it. Resolution
-/// stops (leaving the rest of the path untouched) at a level whose widget is
-/// gone.
-pub(super) fn resolve(root: &dyn Widget, path: &mut [usize], anchor: &[usize]) {
-    let mut node = root;
-    for (depth, &want) in anchor.iter().enumerate() {
-        let Some(slot) = path.get_mut(depth) else {
+/// widget; otherwise the parent's children are searched for it. A widget its
+/// parent put away in an invisible child of its own, or took out of there, is
+/// followed too, and that child joins or leaves `path` and `anchor`.
+/// Resolution stops (leaving the rest of the path untouched) at a level whose
+/// widget is gone.
+pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec<usize>) {
+    // The widgets above the level being resolved, root first.
+    let mut above = vec![root];
+    while let (Some(&want), Some(&index)) = (anchor.get(above.len() - 1), path.get(above.len() - 1))
+    {
+        let depth = above.len() - 1;
+        let node = above[depth];
+        let children = node.children();
+        let in_place = children
+            .get(index)
+            .is_some_and(|c| identity(c.as_ref()) == want);
+        if let Some(found) = in_place
+            .then_some(index)
+            .or_else(|| index_of(children, want))
+        {
+            path[depth] = found;
+            above.push(children[found].as_ref());
+            continue;
+        }
+        let put_away = children.iter().enumerate().find_map(|(at, child)| {
+            let hidden = !child.is_visible();
+            let found = hidden.then(|| index_of(child.children(), want))??;
+            Some((at, found))
+        });
+        if let Some((at, found)) = put_away {
+            path.splice(depth..=depth, [at, found]);
+            anchor.insert(depth, identity(children[at].as_ref()));
+            above.push(children[at].as_ref());
+            continue;
+        }
+        // Not where it was put away: its parent may have it back.
+        let back = match above.len().checked_sub(2) {
+            Some(parent) if !node.is_visible() => index_of(above[parent].children(), want),
+            _ => None,
+        };
+        let Some(found) = back else {
             return;
         };
-        let children = node.children();
-        let at_index = children
-            .get(*slot)
-            .is_some_and(|c| identity(c.as_ref()) == want);
-        if !at_index {
-            match children.iter().position(|c| identity(c.as_ref()) == want) {
-                Some(found) => *slot = found,
-                None => return,
-            }
-        }
-        node = children[*slot].as_ref();
+        path.splice(depth - 1..=depth, [found]);
+        anchor.remove(depth - 1);
+        above.pop();
     }
 }
 
@@ -139,13 +176,13 @@ impl App {
     /// that left the tree (see `hover_chain.rs`).
     pub(super) fn resolve_tracked_paths(&mut self) {
         let root = self.root.as_ref();
-        let anchors = &self.anchors;
+        let anchors = &mut self.anchors;
         for (path, anchor) in [
-            (&mut self.focus, &anchors.focus),
-            (&mut self.hovered, &anchors.hovered),
-            (&mut self.captured, &anchors.captured),
-            (&mut self.gesture_captured, &anchors.gesture_captured),
-            (&mut self.hover_chain, &anchors.hover_chain),
+            (&mut self.focus, &mut anchors.focus),
+            (&mut self.hovered, &mut anchors.hovered),
+            (&mut self.captured, &mut anchors.captured),
+            (&mut self.gesture_captured, &mut anchors.gesture_captured),
+            (&mut self.hover_chain, &mut anchors.hover_chain),
         ] {
             if let Some(path) = path {
                 resolve(root, path, anchor);
@@ -272,18 +309,24 @@ impl WidgetAnchor {
     }
 
     /// The widget's current path under `root`, following any reordering of
-    /// its ancestors' children; `None` when it or an ancestor is gone.
+    /// its ancestors' children, and one kept out of sight in an invisible
+    /// child of its parent (a `TabView`'s page not on show); `None` when it or
+    /// an ancestor is gone.
     pub fn resolve(&self, root: &dyn Widget) -> Option<Vec<usize>> {
-        let mut path = self.path.clone();
-        resolve(root, &mut path, &self.identities);
-        (anchor_of(root, Some(&path)) == self.identities).then_some(path)
+        self.resolved(root).map(|anchor| anchor.path)
+    }
+
+    /// This anchor as it is in the tree now; `None` when the widget is gone.
+    fn resolved(&self, root: &dyn Widget) -> Option<Self> {
+        let mut now = self.clone();
+        resolve(root, &mut now.path, &mut now.identities);
+        (anchor_of(root, Some(&now.path)) == now.identities).then_some(now)
     }
 
     /// [`resolve`](Self::resolve), also storing the resolved path so the next
     /// resolve starts from it.
     pub fn refresh(&mut self, root: &dyn Widget) -> Option<&[usize]> {
-        let path = self.resolve(root)?;
-        self.path = path;
+        *self = self.resolved(root)?;
         Some(&self.path)
     }
 }

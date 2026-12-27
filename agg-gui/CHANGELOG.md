@@ -46,6 +46,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- A `TabView` with two tabs or more has one more child, the last: an invisible widget that holds the
+  pages not on show, which were not in the tree before. The page on show is still the first child and
+  the sidebar the second. So a page not on show is listed in the inspector, `find_widget_by_id`,
+  `find_widget_by_type` and GUI automation can find what is in it, a `WidgetAnchor` keeps following
+  it, and it hears the events for every widget (`WindowActivated`, `WindowDeactivated`,
+  `FileDragLeave`). It is not laid out, as before.
+- `find_widget_by_id`, `find_widget_by_id_mut` and `find_widget_by_type` prefer a widget outside
+  hidden subtrees, where they took the first in paint order.
 - `TextArea::selection()`, `TextArea::selected_text()` and its `Widget::text_selection` give ends
   between two characters, also when the app put the caret inside one.
 
@@ -58,6 +66,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   is still laid out, at no size, and hears events for every widget, such as `WindowDeactivated`. In
   the view's `children()` a wrapper now stands around it: `as_any` is the sidebar's, `id` and
   `type_name` are the wrapper's.
+- A `TabView`'s page that goes because the app wrote another tab to the shared cell lets go of the
+  focus, the hover and a press, as it does when the user picks the tab. A field in it ends its edit
+  (`on_edit_complete`), where its text was lost to an app that saves there and the next keys went to
+  the field in its place on the new page. A button does not stay hovered, and a slider gets its
+  release.
+- A widget hidden under a resting pointer shows no tooltip any more, and one hidden while the mouse
+  held it is not left hovered by the release.
 - A press on the tab a `TabView` shows is no longer lost when the app wrote another tab to the shared
   cell since the last layout.
 - A `TextArea`'s caret among spaces hidden where a line wraps is drawn on the line they follow. It

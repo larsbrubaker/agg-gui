@@ -6,6 +6,7 @@
 //! What a screen reader is told of it is in `tab_view/access.rs`.
 
 mod access;
+mod attic;
 mod sidebar;
 
 use std::cell::Cell;
@@ -19,8 +20,10 @@ use crate::geometry::{Point, Rect, Size};
 use crate::layout_props::{clamp_to_limits, HAnchor, Insets, VAnchor, WidgetBase};
 use crate::text::Font;
 use crate::widget::Widget;
-use crate::widgets::spacers::Spacer;
 
+#[cfg(test)]
+#[path = "tab_view/pages_tests.rs"]
+mod pages_tests;
 #[cfg(test)]
 #[path = "tab_view/sidebar_tests.rs"]
 mod sidebar_tests;
@@ -34,12 +37,14 @@ const MIN_SIDEBAR_W: f64 = 160.0;
 /// `children[0]` = active tab content.
 /// `children[1]` = sidebar (optional, there but not visible while hidden): a
 /// wrapper around the app's widget (`tab_view/sidebar.rs`).
+/// The last of `children`, with two tabs or more = an invisible widget that
+/// holds the other pages, in the order of their tabs (`tab_view/attic.rs`).
+/// They are not laid out.
 pub struct TabView {
     bounds: Rect,
-    /// children[0]=active content, children[1]=sidebar (if any)
+    /// Active content, sidebar (if any), the other pages (if any).
     children: Vec<Box<dyn Widget>>,
     base: WidgetBase,
-    tab_contents: Vec<Box<dyn Widget>>,
     tab_labels: Vec<String>,
     active_tab: usize,
     tab_bar_height: f64,
@@ -68,7 +73,6 @@ impl TabView {
             bounds: Rect::default(),
             children: Vec::new(),
             base: WidgetBase::new(),
-            tab_contents: Vec::new(),
             tab_labels: Vec::new(),
             active_tab: 0,
             tab_bar_height: 36.0,
@@ -156,9 +160,13 @@ impl TabView {
         if idx == 0 {
             // Content always lives at children[0].
             self.children.insert(0, content);
-            self.tab_contents.push(Box::new(Spacer::new()));
         } else {
-            self.tab_contents.push(content);
+            if attic::position(&self.children).is_none() {
+                self.children.push(Box::new(attic::Attic::new()));
+            }
+            if let Some(away) = self.pages_away() {
+                away.push(content);
+            }
         }
         self
     }
@@ -169,11 +177,19 @@ impl TabView {
     pub fn with_sidebar(mut self, widget: Box<dyn Widget>, show: Rc<Cell<bool>>) -> Self {
         let sidebar = sidebar::Sidebar::new(widget, Rc::clone(&show), Rc::clone(&self.size));
         self.show_sidebar = Some(show);
-        self.children.push(Box::new(sidebar)); // sidebar always at children[1]
+        // Sidebar always at children[1], before the pages not on show.
+        let at = attic::position(&self.children).unwrap_or(self.children.len());
+        self.children.insert(at, Box::new(sidebar));
         self
     }
 
     // ── private helpers ───────────────────────────────────────────────────────
+
+    /// The pages not on show; `None` while there is one page at most.
+    fn pages_away(&mut self) -> Option<&mut Vec<Box<dyn Widget>>> {
+        let at = attic::position(&self.children)?;
+        Some(self.children[at].children_mut())
+    }
 
     fn sidebar_showing(&self) -> bool {
         self.show_sidebar.as_ref().map(|s| s.get()).unwrap_or(false)
@@ -241,22 +257,21 @@ impl TabView {
         if new_idx == self.active_tab || new_idx >= self.tab_labels.len() {
             return;
         }
-        // children layout: [content, sidebar?]
-        // Pop sidebar first (index 1), then pop content (index 0).
-        let old_sidebar = if self.children.len() > 1 {
-            self.children.pop()
-        } else {
-            None
+        // The page that goes stays in the tree, so that what is in it hears
+        // that the focus, the pointer or a press left it (`tab_view/attic.rs`).
+        let old_idx = self.active_tab;
+        let from = attic::slot(new_idx, old_idx);
+        let Some(page) = self
+            .pages_away()
+            .filter(|away| from < away.len())
+            .map(|away| away.remove(from))
+        else {
+            return;
         };
-        if let Some(current) = self.children.pop() {
-            self.tab_contents[self.active_tab] = current;
+        let left = std::mem::replace(&mut self.children[0], page);
+        if let Some(away) = self.pages_away() {
+            away.insert(attic::slot(old_idx, new_idx), left);
         }
-        let placeholder: Box<dyn Widget> = Box::new(Spacer::new());
-        let new_child = std::mem::replace(&mut self.tab_contents[new_idx], placeholder);
-        self.children.push(new_child); // content at index 0
-        if let Some(s) = old_sidebar {
-            self.children.push(s);
-        } // sidebar at index 1
         self.active_tab = new_idx;
         if let Some(cell) = &self.active_tab_cell {
             cell.set(new_idx);
@@ -333,8 +348,9 @@ impl Widget for TabView {
             child.layout(Size::new(content_w, content_h));
             child.set_bounds(Rect::new(0.0, 0.0, content_w, content_h));
         }
-        // Sidebar at children[1]
-        if let Some(sidebar) = self.children.get_mut(1) {
+        // Sidebar at children[1]; without one, the pages not on show may be.
+        let has_sidebar = self.show_sidebar.is_some();
+        if let Some(sidebar) = self.children.get_mut(1).filter(|_| has_sidebar) {
             if showing {
                 sidebar.layout(Size::new(sw, content_h));
                 sidebar.set_bounds(Rect::new(content_w + DIVIDER_W, 0.0, sw, content_h));

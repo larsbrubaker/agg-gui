@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::*;
 use crate::event::{Key, Modifiers};
 use crate::widget::{find_widget_by_id, App};
-use crate::widgets::{Slider, TextField};
+use crate::widgets::{Slider, Spacer, TextField};
 
 const FONT_BYTES: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");
 const VIEW: Size = Size {

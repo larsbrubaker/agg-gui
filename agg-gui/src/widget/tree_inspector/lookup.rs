@@ -45,20 +45,44 @@ pub fn current_viewport() -> Size {
     CURRENT_VIEWPORT.with(|c| c.get())
 }
 
+/// The path below `root` to the first widget `matches` holds for, in paint
+/// order with `root` itself first: one on show if there is any, else one in a
+/// hidden subtree (the page of another tab may carry the same id).
+fn first_match(root: &dyn Widget, matches: &dyn Fn(&dyn Widget) -> bool) -> Option<Vec<usize>> {
+    fn walk(
+        widget: &dyn Widget,
+        matches: &dyn Fn(&dyn Widget) -> bool,
+        hidden_too: bool,
+        path: &mut Vec<usize>,
+    ) -> bool {
+        if matches(widget) {
+            return true;
+        }
+        for (index, child) in widget.children().iter().enumerate() {
+            if !hidden_too && !child.is_visible() {
+                continue;
+            }
+            path.push(index);
+            if walk(child.as_ref(), matches, hidden_too, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = Vec::new();
+    (walk(root, matches, false, &mut path) || walk(root, matches, true, &mut path)).then_some(path)
+}
+
 /// Depth-first search the subtree rooted at `widget` for one whose
 /// [`Widget::id`] matches `id`.  Returns the first match in paint order,
-/// including `widget` itself.  Used primarily by tests to locate a
-/// specific `Window` by its title without knowing the tree shape.
+/// including `widget` itself, and one in a hidden subtree (a hidden sidebar,
+/// a `TabView`'s other pages) only when none is outside of them.  Used
+/// primarily by tests to locate a specific `Window` by its title without
+/// knowing the tree shape.
 pub fn find_widget_by_id<'a>(widget: &'a dyn Widget, id: &str) -> Option<&'a dyn Widget> {
-    if widget.id() == Some(id) {
-        return Some(widget);
-    }
-    for child in widget.children() {
-        if let Some(found) = find_widget_by_id(child.as_ref(), id) {
-            return Some(found);
-        }
-    }
-    None
+    let path = first_match(widget, &|w| w.id() == Some(id))?;
+    super::walk_path(widget, &path)
 }
 
 /// Mutable counterpart to [`find_widget_by_id`].  Required when a test
@@ -68,15 +92,8 @@ pub fn find_widget_by_id_mut<'a>(
     widget: &'a mut dyn Widget,
     id: &str,
 ) -> Option<&'a mut dyn Widget> {
-    if widget.id() == Some(id) {
-        return Some(widget);
-    }
-    for child in widget.children_mut().iter_mut() {
-        if let Some(found) = find_widget_by_id_mut(child.as_mut(), id) {
-            return Some(found);
-        }
-    }
-    None
+    let path = first_match(widget, &|w| w.id() == Some(id))?;
+    super::walk_path_mut(widget, &path)
 }
 
 /// Absolute (screen-space, Y-up) rectangle of the first widget in the
@@ -187,17 +204,10 @@ fn painted_path_to_id(widget: &dyn Widget, id: &str, path: &mut Vec<usize>) -> b
 }
 
 /// Depth-first search for a widget by its [`Widget::type_name`].  Returns
-/// the first match in paint order.  Used by tests that want to assert on
-/// a specific widget kind inside an opaque content subtree (e.g.
-/// "find the ScrollView inside this window").
+/// the first match in the order of [`find_widget_by_id`].  Used by tests that
+/// want to assert on a specific widget kind inside an opaque content subtree
+/// (e.g. "find the ScrollView inside this window").
 pub fn find_widget_by_type<'a>(widget: &'a dyn Widget, type_name: &str) -> Option<&'a dyn Widget> {
-    if widget.type_name() == type_name {
-        return Some(widget);
-    }
-    for child in widget.children() {
-        if let Some(found) = find_widget_by_type(child.as_ref(), type_name) {
-            return Some(found);
-        }
-    }
-    None
+    let path = first_match(widget, &|w| w.type_name() == type_name)?;
+    super::walk_path(widget, &path)
 }

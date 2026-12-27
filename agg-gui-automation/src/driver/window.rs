@@ -75,9 +75,14 @@ impl HeadlessWindow {
         tree_query::find_by_name(self.root(), name)
     }
 
-    /// The first widget named `name`.
+    /// The first widget named `name`: one that is visible if there is any,
+    /// since a page of tabs that is not on show may hold the same name.
     pub fn handle(&self, name: &str) -> Option<WidgetHandle> {
-        self.find_by_name(name).into_iter().next()
+        let mut found = self.find_by_name(name);
+        let visible = found.iter().position(|handle| {
+            tree_query::placement(self.root(), handle, self.size()).is_some_and(|p| p.visible_chain)
+        });
+        (!found.is_empty()).then(|| found.swap_remove(visible.unwrap_or(0)))
     }
 
     /// Lay out (when due) and paint now (C# `Invalidate` + draw).

@@ -47,7 +47,9 @@ pub(super) fn deepest_tipped(
     }
     let mut depth = 0;
     for (i, &idx) in path.iter().enumerate() {
-        let Some(child) = widget.children().get(idx) else {
+        // A widget hidden under a resting pointer is on the path until the
+        // next move, and shows no tip.
+        let Some(child) = widget.children().get(idx).filter(|c| c.is_visible()) else {
             break;
         };
         pos = pos.map(|p| child_local_pos(widget, child.bounds(), p));

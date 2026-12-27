@@ -607,8 +607,10 @@ impl App {
             if idx >= children.len() {
                 break;
             }
+            // A `TabView`'s children have fixed places: a page isn't raised.
+            let is_page = node.type_name() == "TabView";
             node = &*children[idx];
-            if node.type_name() == "Window" {
+            if node.type_name() == "Window" && !is_page {
                 // parent_path = clicked_path[..depth], win_idx = idx
                 window_info = Some((clicked_path[..depth].to_vec(), idx));
             }

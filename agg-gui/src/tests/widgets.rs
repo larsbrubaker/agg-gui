@@ -512,9 +512,10 @@ fn test_splitter_ratio_handle_round_trips() {
     assert!(splitter.ratio.is_finite());
 }
 
-/// TabView swaps its active child when the tab bar is clicked.
+/// TabView swaps its page on show, the first child, when the tab bar is
+/// clicked; the other page is out of sight.
 #[test]
-fn test_tab_view_always_has_one_child() {
+fn test_tab_view_always_shows_one_page() {
     use crate::text::Font;
     use std::sync::Arc;
 
@@ -527,11 +528,12 @@ fn test_tab_view_always_has_one_child() {
     tv.layout(Size::new(400.0, 300.0));
     tv.set_bounds(crate::Rect::new(0.0, 0.0, 400.0, 300.0));
 
-    assert_eq!(
-        tv.children().len(),
-        1,
-        "TabView should always have exactly 1 active child"
-    );
+    let page = |tv: &TabView| {
+        let shown = tv.children().iter().filter(|c| c.is_visible()).count();
+        assert_eq!(shown, 1, "exactly one page on show");
+        std::ptr::from_ref(tv.children()[0].as_ref()).cast::<()>()
+    };
+    let first = page(&tv);
 
     // Tab bar: content_height = 300 - 36 = 264; bar is y in [264, 300].
     // Tab B is the second of two: x in [200, 400].
@@ -541,11 +543,7 @@ fn test_tab_view_always_has_one_child() {
         modifiers: Modifiers::default(),
     });
 
-    assert_eq!(
-        tv.children().len(),
-        1,
-        "TabView should still have exactly 1 active child after switch"
-    );
+    assert_ne!(page(&tv), first, "the other page");
 }
 
 #[test]
