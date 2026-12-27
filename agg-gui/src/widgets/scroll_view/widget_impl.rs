@@ -176,21 +176,8 @@ impl Widget for ScrollView {
         // pin child to the viewport width so wrapping widgets behave.
         //
         // The viewport width depends on whether a Solid vertical bar shows,
-        // which depends on the content height just measured — and the guess
-        // below comes from the previous layout's content (none at all on the
-        // first). When measuring changes the reserve, lay the child out again
-        // at the new width so this pass is already right. Narrower content
-        // only grows taller, so the bar settles on the second pass; the third
-        // is a bound, never an unbounded loop.
-        let mut vw_guess = self.viewport().0;
-        for _ in 0..3 {
-            self.layout_content(vw_guess);
-            let vw_now = self.viewport().0;
-            if self.h.enabled || vw_now == vw_guess {
-                break;
-            }
-            vw_guess = vw_now;
-        }
+        // which depends on the content's height at that width.
+        self.settle_content();
 
         // Re-query viewport now that content dimensions are known (Solid bars
         // may reserve different space once we know overflow).
@@ -272,10 +259,11 @@ impl Widget for ScrollView {
         // ── Vertical bar ──
         let (_, vh) = self.viewport();
         let v_geom = self.v_scrollbar_geometry();
-        if let Some(bar) = self
-            .v
-            .prepare_paint(vh, self.style, self.bar_visibility, v_geom)
-        {
+        let mut v = self.v_bar_axis();
+        let bar = v.prepare_paint(vh, self.style, self.bar_visibility, v_geom);
+        self.v.hover_anim = v.hover_anim;
+        self.v.visibility_anim = v.visibility_anim;
+        if let Some(bar) = bar {
             paint_prepared_scrollbar(ctx, bar);
         }
 
@@ -579,7 +567,7 @@ impl Widget for ScrollView {
 impl ScrollView {
     /// Measure the content child with the viewport width `vw` (unbounded
     /// when horizontal scrolling is on) and record its size as the content.
-    fn layout_content(&mut self, vw: f64) {
+    pub(super) fn layout_content(&mut self, vw: f64) {
         let child_in_w = if self.h.enabled { f64::MAX / 2.0 } else { vw };
         let child_in_h = f64::MAX / 2.0;
         let h_enabled = self.h.enabled;

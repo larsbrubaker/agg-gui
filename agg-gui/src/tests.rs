@@ -199,6 +199,7 @@ mod scroll_solid_reserve;
 mod scroll_view;
 mod scroll_view_downcast;
 mod scroll_view_fling;
+mod scroll_view_settles;
 mod scroll_zoom_drop_pass_through;
 mod scrollable_touch_pan;
 mod scrollable_widget;

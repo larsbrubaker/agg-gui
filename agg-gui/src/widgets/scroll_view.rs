@@ -418,6 +418,9 @@ pub struct ScrollView {
     bar_focus: bar_focus::BarFocus,
     /// Width of the view under fixed content (`covered_left.rs`).
     covered_left: Option<Rc<Cell<f64>>>,
+    /// The last layout kept the vertical bar though the content fits beside
+    /// it (`settle.rs`).
+    keeps_v_bar: bool,
 }
 
 impl ScrollView {
@@ -457,6 +460,7 @@ impl ScrollView {
             edge: edge_scroll::EdgeScrollState::new(),
             bar_focus: bar_focus::BarFocus::default(),
             covered_left: None,
+            keeps_v_bar: false,
         }
     }
 
@@ -604,7 +608,11 @@ impl ScrollView {
             (self.h.enabled, self.h.content, self.bounds.width),
             room,
         );
-        let rx = if need_v { room } else { 0.0 };
+        let rx = if need_v || self.keeps_v_bar {
+            room
+        } else {
+            0.0
+        };
         let ry = if need_h { room } else { 0.0 };
         (rx, ry)
     }
@@ -750,6 +758,7 @@ mod bar_properties;
 mod covered_left;
 pub mod edge_scroll;
 pub mod fling;
+mod settle;
 mod widget_impl;
 
 mod touch_pan;

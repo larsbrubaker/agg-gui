@@ -20,7 +20,9 @@ use super::*;
 pub struct ScrollBarAxisProperties {
     /// The axis scrolls, its content overflows and the visibility policy is
     /// not `AlwaysHidden` (agg-sharp's `ScrollBar.Visible`). A floating bar
-    /// can be showing at opacity 0 while it waits for hover.
+    /// can be showing at opacity 0 while it waits for hover. A persistent
+    /// vertical bar also shows beside content that fits there and would
+    /// overflow at the full width.
     pub showing: bool,
     /// The visibility tween's current value (agg-sharp's `ScrollBar.Opacity`).
     pub opacity: f64,
@@ -103,7 +105,10 @@ impl ScrollView {
         );
 
         ScrollBarProperties {
-            vertical: self.axis_properties(&self.v, vh, v_geom, v_strip, reserve_x),
+            vertical: ScrollBarAxisProperties {
+                content: self.v.content,
+                ..self.axis_properties(&self.v_bar_axis(), vh, v_geom, v_strip, reserve_x)
+            },
             horizontal: self.axis_properties(&self.h, vw, h_geom, h_strip, reserve_y),
             viewport: Rect::new(0.0, self.bounds.height - vh, vw, vh),
             faded_edges: if self.style.fade_strength > 0.001 && self.style.fade_size > 0.5 {

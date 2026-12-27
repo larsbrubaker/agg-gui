@@ -149,6 +149,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   column went on shrinking with every mouse move, even while the pointer stayed where it was.
 - Dragging a `Table`'s column edge ends when the window loses the pointer, as when another window
   takes over in the middle of it. The edge went on following the pointer with no button down.
+- A `ScrollView` with a `Solid` bar comes to rest around content that is taller where it is wider,
+  as a picture scaled to its row is. Where such content overflowed at the full width but fitted
+  beside the bar, the bar came and went with every layout. Now the bar stays there, with a thumb as
+  long as its track, and the content is laid out beside it.
 
 ## [0.10.0] - 2026-12-26
 
