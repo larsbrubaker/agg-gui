@@ -44,7 +44,6 @@
 //! raises a window; the anchors stay valid across that because identities do
 //! not change.
 
-use super::tree_paths::widget_at_path_ref;
 use crate::widget::{App, Widget};
 use crate::widgets::tab_view::is_attic;
 
@@ -99,8 +98,9 @@ fn index_of(children: &[Box<dyn Widget>], want: usize) -> Option<usize> {
 /// `TabView` put away in its attic, or took out of there, is followed too, and
 /// the attic joins or leaves `path` and `anchor`.
 /// Resolution stops (leaving the rest of the path untouched) at a level whose
-/// widget is gone.
-pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec<usize>) {
+/// widget is gone. Returns whether the path was led into an attic.
+pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec<usize>) -> bool {
+    let mut into_attic = false;
     // The widgets above the level being resolved, root first.
     let mut above = vec![root];
     while let (Some(&want), Some(&index)) = (anchor.get(above.len() - 1), path.get(above.len() - 1))
@@ -124,6 +124,7 @@ pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec
             Some((at, found))
         });
         if let Some((at, found)) = put_away {
+            into_attic = true;
             path.splice(depth..=depth, [at, found]);
             anchor.insert(depth, identity(children[at].as_ref()));
             above.push(children[at].as_ref());
@@ -135,12 +136,13 @@ pub(super) fn resolve(root: &dyn Widget, path: &mut Vec<usize>, anchor: &mut Vec
             _ => None,
         };
         let Some(found) = back else {
-            return;
+            return into_attic;
         };
         path.splice(depth - 1..=depth, [found]);
         anchor.remove(depth - 1);
         above.pop();
     }
+    into_attic
 }
 
 /// The longest prefix of `path` whose widgets are still the ones `anchor`
@@ -179,8 +181,11 @@ impl App {
         let focused = (self.focus.clone(), self.anchors.focus.clone());
         let root = self.root.as_ref();
         let anchors = &mut self.anchors;
+        let focus_away = match &mut self.focus {
+            Some(path) => resolve(root, path, &mut anchors.focus),
+            None => false,
+        };
         for (path, anchor) in [
-            (&mut self.focus, &mut anchors.focus),
             (&mut self.hovered, &mut anchors.hovered),
             (&mut self.captured, &mut anchors.captured),
             (&mut self.gesture_captured, &mut anchors.gesture_captured),
@@ -190,24 +195,14 @@ impl App {
                 resolve(root, path, anchor);
             }
         }
-        // The focused page in the attic is the one that was told so, not
-        // another at its address: that one took no part.
-        if self.focus.as_ref().map(Vec::len) > focused.0.as_ref().map(Vec::len)
-            && self.focus_is_a_page_away()
-            && !self.focused_widget_was_told()
-        {
+        // A page away holds the focused widget if that was told so. One that
+        // only has its address took no part: the focus stays where it was. (A
+        // field rebuilt on the page that went has an address of its own.)
+        if focus_away && self.focus_is_anchored() && !self.focused_widget_was_told() {
             (self.focus, self.anchors.focus) = focused;
         }
         self.drop_stale_paths();
         self.follow_focused_widget();
-    }
-
-    /// Whether the focus path names a page in a `TabView`'s attic.
-    fn focus_is_a_page_away(&self) -> bool {
-        let parent = self.focus.as_deref().and_then(<[usize]>::split_last);
-        parent
-            .and_then(|(_, parent)| widget_at_path_ref(self.root.as_ref(), parent))
-            .is_some_and(is_attic)
     }
 
     /// Clear the stored hover path when it indexes past the tree, and move a

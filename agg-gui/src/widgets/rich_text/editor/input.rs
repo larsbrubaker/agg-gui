@@ -91,11 +91,19 @@ impl RichTextEdit {
             Event::MouseUp {
                 button: MouseButton::Left,
                 ..
-            }
-            | Event::MouseCaptureLost => {
+            } => {
                 self.scrollbar_end_drag();
                 self.selecting_drag = false;
                 EventResult::Consumed
+            }
+            // The press ended without a release; whose it was hears of it.
+            Event::MouseCaptureLost => {
+                let scrolling = self.scrollbar_end_drag();
+                if std::mem::take(&mut self.selecting_drag) || scrolling {
+                    EventResult::Consumed
+                } else {
+                    EventResult::Ignored
+                }
             }
             Event::MouseWheel { delta_y, .. } => {
                 if self.scroll_by_wheel(*delta_y) {

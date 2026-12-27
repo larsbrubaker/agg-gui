@@ -176,6 +176,11 @@ impl RichEditorState {
         self.extend_to_point(position);
     }
 
+    /// Whether a press in the text is still held.
+    pub(crate) fn mouse_held(&self) -> bool {
+        self.mouse.dragging
+    }
+
     /// The button was released.
     pub fn mouse_up(&mut self) {
         self.mouse.dragging = false;

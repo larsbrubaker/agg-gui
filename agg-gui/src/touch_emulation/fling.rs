@@ -70,7 +70,8 @@ pub(crate) fn while_lifting<R>(app: usize, f: impl FnOnce() -> R) -> R {
 pub(crate) fn laying_out<R>(app: usize, f: impl FnOnce() -> R) -> R {
     FLINGS.with(|flings| {
         for entry in flings.borrow_mut().iter_mut() {
-            entry.moved_on = false;
+            // Another app's layout may be under way around this one.
+            entry.moved_on &= entry.app != Some(app);
         }
     });
     let result = f();
@@ -146,5 +147,23 @@ impl Drop for FlingRegistration {
         // `try_with`: a view dropped during thread teardown has nothing left
         // to take itself out of.
         let _ = FLINGS.try_with(|f| f.borrow_mut().retain(|entry| entry.id != self.id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_inside_anothers_does_not_end_its_flings() {
+        let (outer, inner) = (1, 2);
+        let fling = while_lifting(outer, || FlingRegistration::new(Rect::default()));
+        laying_out(outer, || {
+            assert!(fling.move_on());
+            laying_out(inner, || {});
+        });
+        assert!(any_flinging());
+        laying_out(outer, || {});
+        assert!(!any_flinging());
     }
 }

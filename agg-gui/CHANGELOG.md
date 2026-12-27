@@ -74,7 +74,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - A press ends as its widget is hidden, by a `Conditional`, a `TabView`, a `Window` that has faded out
   or an `is_visible` of your own: at the next layout the widget that holds the mouse gets
   `Event::MouseCaptureLost`, where it kept getting the moves and the release out of sight, and could
-  click there. The release goes to no widget, nor to the one in its place. A drag of your own that
+  click there. The release goes to no widget, nor to the one in its place. So a widget of your own
+  that keeps a press or a drag has to end it on `Event::MouseCaptureLost` too, not only on `MouseUp`,
+  or it comes back still pressed. A drag of your own that
   has to go on while its widget is hidden must be held by a widget that stays visible.
 - `find_widget_by_id`, `find_widget_by_id_mut` and `find_widget_by_type` prefer a widget outside
   hidden subtrees, where they took the first in paint order.

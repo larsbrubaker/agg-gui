@@ -323,6 +323,50 @@ fn a_page_away_at_the_old_pages_address_does_not_get_the_focus() {
     assert!(one.borrow().is_empty() && away.borrow().is_empty());
 }
 
+/// The field of the page `page`, a column, built anew in the same place in
+/// memory.
+fn rebuild_field(page: &mut dyn Widget, log: &Log) {
+    let old = page.children_mut()[0].as_any_mut();
+    *old.and_then(|w| w.downcast_mut()).expect("a field") = field(log);
+}
+
+#[test]
+fn a_field_deep_in_a_page_away_does_not_get_the_focus_by_its_address() {
+    let (one, two, away) = (Log::default(), Log::default(), Log::default());
+    let page = |log: &Log| FlexColumn::new().add_flex(Box::new(field(log)), 1.0);
+    let (view, _cell) = two_pages(page(&one), page(&two));
+    let mut app = app_of(view);
+    click(&mut app, IN_PAGE);
+    type_text(&mut app, "a");
+    let children = app.root_mut().children_mut();
+    let kept = attic::position(children).expect("the pages away");
+    let (now, before) = children.split_at_mut(kept);
+    let hidden = &mut before[0].children_mut()[0];
+    std::mem::swap(&mut now[0], hidden);
+    rebuild_field(hidden.as_mut(), &away);
+    app.layout(VIEW);
+    take(&one);
+    type_text(&mut app, "b");
+    assert_eq!(take(&two), ["text b"]);
+    assert!(one.borrow().is_empty() && away.borrow().is_empty());
+}
+
+#[test]
+fn a_field_rebuilt_as_its_page_goes_leaves_the_focus_to_nobody() {
+    let (one, two, new) = (Log::default(), Log::default(), Log::default());
+    let page = |log: &Log| FlexColumn::new().add_flex(Box::new(field(log)), 1.0);
+    let (view, cell) = two_pages(page(&one), page(&two));
+    let mut app = app_of(view);
+    click(&mut app, IN_PAGE);
+    let fields = app.root_mut().children_mut()[0].children_mut();
+    // The old one is kept, so that the new one has an address of its own.
+    let _old = std::mem::replace(&mut fields[0], Box::new(field(&new)));
+    show(&mut app, &cell, 1);
+    assert!(!app.has_focus());
+    type_text(&mut app, "b");
+    assert!(two.borrow().is_empty() && new.borrow().is_empty());
+}
+
 #[test]
 fn the_focus_in_the_sidebar_outlives_the_page_beside_it() {
     let side = Log::default();

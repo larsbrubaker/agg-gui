@@ -427,6 +427,35 @@ fn a_built_in_widget_comes_back_at_rest() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// A lost capture is an editor's own only while it holds a drag; otherwise
+/// what stands around it holds the press and has to hear.
+#[test]
+fn a_widget_with_no_press_of_its_own_passes_the_lost_capture_on() {
+    let left = |pos: Point| Event::MouseDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+    };
+    let mut wrong = Vec::new();
+    for (name, mut widget, at, _) in pressable() {
+        widget.layout(VIEW);
+        widget.set_bounds(Rect::new(0.0, 0.0, VIEW.width, VIEW.height));
+        if widget.on_event(&Event::MouseCaptureLost).is_consumed() {
+            wrong.push(format!("{name} at rest"));
+        }
+        if name != "rich text" && name != "markdown" {
+            continue;
+        }
+        widget.on_event(&left(Point::new(at.x, VIEW.height - at.y)));
+        for held in [true, false] {
+            if widget.on_event(&Event::MouseCaptureLost).is_consumed() != held {
+                wrong.push(format!("{name}, held: {held}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 const CONTENT: f64 = 5000.0;
 
 /// A view of tall content, over a pad.
