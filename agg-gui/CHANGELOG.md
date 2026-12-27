@@ -104,7 +104,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   on the new page. A button does not stay hovered or pressed and does not click, and a slider's drag
   ends with one `on_release`.
 - A widget hidden under the pointer gets `MouseLeave` and lets go of its hover as it is hidden, not
-  only when the mouse moves next, and shows no tooltip any more.
+  only when the mouse moves next, and shows no tooltip any more. Until that move no widget is the
+  first under the mouse (`App::first_under_mouse`, `UnderMouseState::FirstUnderMouse`).
 - A `ScrollView` hidden while a finger pans it, or while it still moves from a flick, stops where it
   is. Every later tap where it had been was lost.
 - A widget that hides itself when it is pressed no longer lets the release click what was under it.

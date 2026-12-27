@@ -5,13 +5,14 @@
 //! that is hidden loses its hover at the layout, and then only that one does
 //! (`App::drop_hidden_hover`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::touch_pan_fixtures::Board;
 use crate::UnderMouseState::{FirstUnderMouse, NotUnderMouse, UnderMouseNotFirst};
 use crate::{
-    under_mouse_state_of, App, Conditional, Rect, Size, UnderMouseState, Widget, WidgetId,
+    under_mouse_state_of, App, Conditional, DrawCtx, Event, EventResult, Rect, Size,
+    UnderMouseState, Widget, WidgetId,
 };
 
 const VIEW: Size = Size {
@@ -131,9 +132,80 @@ fn hiding_the_hovered_widget_leaves_a_rebuilt_covered_one_as_it_was() {
     assert_eq!(states(&[new, root]), [FirstUnderMouse, UnderMouseNotFirst]);
 }
 
+type Log = Rc<RefCell<Vec<&'static str>>>;
+
+/// Fills its parent with its children and notes by name each `MouseLeave`.
+struct Listener {
+    bounds: Rect,
+    name: &'static str,
+    log: Log,
+    children: Vec<Box<dyn Widget>>,
+}
+
+fn listener(name: &'static str, log: &Log, children: Vec<Box<dyn Widget>>) -> Box<dyn Widget> {
+    Box::new(Listener {
+        bounds: Rect::default(),
+        name,
+        log: Rc::clone(log),
+        children,
+    })
+}
+
+impl Widget for Listener {
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn set_bounds(&mut self, bounds: Rect) {
+        self.bounds = bounds;
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        &self.children
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        &mut self.children
+    }
+    fn layout(&mut self, available: Size) -> Size {
+        for child in &mut self.children {
+            child.layout(available);
+            child.set_bounds(ALL);
+        }
+        available
+    }
+    fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, event: &Event) -> EventResult {
+        if matches!(event, Event::MouseLeave) {
+            self.log.borrow_mut().push(self.name);
+        }
+        EventResult::Ignored
+    }
+}
+
+#[test]
+fn a_hidden_covered_widget_leaves_after_its_children() {
+    let log = Log::default();
+    let shown = Rc::new(Cell::new(true));
+    let leaf = listener("leaf", &log, vec![]);
+    let inner = listener("inner", &log, vec![leaf]);
+    let outer = listener("outer", &log, vec![inner]);
+    let root = board()
+        .place(ALL, Box::new(Conditional::new(Rc::clone(&shown), outer)))
+        .place(ALL, Box::new(board()));
+    let mut app = App::new(Box::new(root));
+    app.layout(VIEW);
+    app.on_mouse_move(50.0, 50.0);
+    assert!(log.borrow().is_empty());
+    shown.set(false);
+    app.layout(VIEW);
+    assert_eq!(*log.borrow(), ["leaf", "inner", "outer"]);
+}
+
 #[test]
 fn a_covered_widget_that_moved_keeps_its_hover_when_its_old_place_is_hidden() {
+    let log = Log::default();
     let (mut app, shown) = app(false);
+    app.root_mut().children_mut()[COVERED] = listener("moved", &log, vec![]);
+    app.layout(VIEW);
+    app.on_mouse_move(51.0, 50.0);
     let moved = id(&app, COVERED);
     app.root_mut().children_mut().swap(COVERED, HIDEABLE);
     let hidden = id(&app, COVERED);
@@ -143,4 +215,7 @@ fn a_covered_widget_that_moved_keeps_its_hover_when_its_old_place_is_hidden() {
         states(&[moved, hidden]),
         [UnderMouseNotFirst, NotUnderMouse]
     );
+    assert!(log.borrow().is_empty(), "the pointer is still over it");
+    app.on_mouse_leave();
+    assert_eq!(*log.borrow(), ["moved"]);
 }

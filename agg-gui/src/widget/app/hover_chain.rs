@@ -221,17 +221,20 @@ impl App {
             self.hover_chain = (from > 0).then(|| chain[..kept].to_vec());
             self.hover_first = false;
         }
+        let mut covered = Vec::new();
         for (path, anchor) in std::mem::take(&mut self.hover_covered.entries) {
             let (mut at, mut ids) = (path.clone(), anchor.clone());
             let root = self.root.as_ref();
             resolve(root, &mut at, &mut ids);
             if anchor_of(root, Some(&at)) == ids && path_hidden(root, &at) {
                 hidden_ids.extend(ids.last());
-                leaving.push(at);
+                covered.push(at);
             } else {
                 self.hover_covered.entries.push((path, anchor));
             }
         }
+        // Recorded parent first; the deepest leaves first.
+        leaving.extend(covered.into_iter().rev());
         if !hidden_ids.is_empty() {
             super::under_mouse::forget_under_mouse(&hidden_ids);
         }
