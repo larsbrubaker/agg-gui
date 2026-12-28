@@ -3,7 +3,8 @@
 //!
 //! A table paints its cells with the app's painters, so only the app knows
 //! what they say: it gives the text with [`TableBuilder::cell_text`] and
-//! [`TableBuilder::header_text`]. Without the first only the table itself is
+//! [`TableBuilder::header_text`], and how a column is sorted with
+//! [`TableBuilder::header_state`]. Without the first only the table itself is
 //! told of.
 //!
 //! The parts are a row of column headers and the rows, each holding its cells:
@@ -43,6 +44,7 @@ use std::hash::{Hash, Hasher};
 pub(super) struct TableText {
     cell: Option<Box<dyn Fn(usize, usize) -> String>>,
     header: Option<Box<dyn Fn(usize) -> String>>,
+    header_state: Option<Box<dyn Fn(usize) -> String>>,
     row_id: Option<Box<dyn Fn(usize) -> u64>>,
 }
 
@@ -97,6 +99,18 @@ impl TableBuilder {
     /// [`cell_text`](Self::cell_text).
     pub fn header_text(mut self, text: impl Fn(usize) -> String + 'static) -> Self {
         self.text.header = Some(Box::new(text));
+        self
+    }
+
+    /// Let screen readers say what a column's header shows besides its title:
+    /// `state` returns it, empty for a header with nothing more to say. In a
+    /// table the user can sort, return "Sorted ascending" or "Sorted
+    /// descending", in the user's language, for the column it is sorted by.
+    ///
+    /// It is read after the title of the header only, not with each cell of the
+    /// column. Used only with [`header_text`](Self::header_text).
+    pub fn header_state(mut self, state: impl Fn(usize) -> String + 'static) -> Self {
+        self.text.header_state = Some(Box::new(state));
         self
     }
 
@@ -206,9 +220,17 @@ impl Table {
         let y = self.bounds.height - self.header_height;
         let frozen = self.state.columns().frozen();
         let mut row = AccessNode::new(AccessRole::Row).with_name(joined(headers.iter()));
-        for (col, (text, place)) in headers.iter().zip(places).enumerate() {
+        for (col, (title, place)) in headers.iter().zip(places).enumerate() {
+            // The state goes into the name: a description is not always spoken,
+            // and of a header's sort direction only AccessKit's Windows adapter
+            // tells. Not into the row's: it could be taken for that of the next
+            // column, and a new one would make the other headers refuse a press.
+            let name = match &self.text.header_state {
+                Some(state) => joined([title, &state(col)].into_iter()),
+                None => title.clone(),
+            };
             let mut header = AccessNode::new(AccessRole::ColumnHeader)
-                .with_name(text.as_str())
+                .with_name(name)
                 .with_position(AccessPosition::new(col, headers.len()));
             if self.header_click.borrow().is_some() {
                 header = header.with_action(AccessActionKind::Click);

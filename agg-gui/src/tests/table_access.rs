@@ -185,6 +185,47 @@ fn without_cell_text_only_the_table_is_told() {
     assert_eq!(tree.update(&t.app, "Test").focus, table.id);
 }
 
+/// A column's state, such as how it is sorted, is said with its header and not
+/// with each of its cells; the header stays the same one when it changes.
+#[test]
+fn a_header_says_its_state() {
+    let sorted: Rc<Cell<(usize, &str)>> = Rc::new(Cell::new((1, "Sorted ascending")));
+    let shown = sorted.clone();
+    let mut screen = Screen::new(2, fitted_columns(), |b| {
+        b.header_state(move |col| {
+            let (by, how) = shown.get();
+            if col == by { how } else { "" }.to_owned()
+        })
+    });
+    let names = |screen: &Screen| -> Vec<String> {
+        let headers = screen.of_role(AccessRole::ColumnHeader);
+        headers.into_iter().filter_map(|n| n.node.name).collect()
+    };
+    assert_eq!(names(&screen), ["H0", "H1, Sorted ascending", "H2"]);
+    // In the row it could be taken for that of the next column.
+    assert!(screen.find("H0, H1, H2").is_some());
+    let cell = screen.named("r0c1");
+    assert_eq!(cell.node.description.as_deref(), Some("H1"));
+
+    let (header, other) = (screen.named("H1, Sorted ascending"), screen.named("H0"));
+    sorted.set((1, "Sorted descending"));
+    let press = |screen: &mut Screen, node: &AccessSnapshotNode| {
+        let app = &mut screen.t.app;
+        screen.tree.perform(app, node.id, &AccessAction::Click)
+    };
+    assert!(press(&mut screen, &other));
+    // It no longer is what the user was told, so what they asked is not done.
+    assert!(!press(&mut screen, &header));
+    screen.frame();
+    let now = screen.named("H1, Sorted descending");
+    assert_eq!(now.id, header.id);
+    assert!(screen.act(&now, AccessAction::Click));
+
+    sorted.set((2, "Sorted ascending"));
+    screen.frame();
+    assert_eq!(names(&screen), ["H0", "H1", "H2, Sorted ascending"]);
+}
+
 #[test]
 fn a_table_without_header_text_or_header_tells_its_rows() {
     let screen = |with_header: bool, height: f64| {

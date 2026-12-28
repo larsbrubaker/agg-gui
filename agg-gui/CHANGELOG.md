@@ -59,6 +59,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   near the view are asked for their text, however many there are. An app that sorts or filters its
   rows gives them ids with `TableBuilder::row_id`, so that the user stays on the same row. One whose
   rows change uses `rows_provider`, which is now also asked while a screen reader reads or acts.
+- `TableBuilder::header_state` says what a `Table`'s column header shows besides its title, such as
+  "Sorted ascending". A screen reader reads it with the header, not with each cell of the column.
 - `AccessRole::Table`, `Row`, `Cell` and `ColumnHeader`, for tables of your own.
 - A widget that folds its children into its `AccessNode` and takes no focus itself can be focused by
   a screen reader when a widget inside it can: that one gets the focus, and it is reported as the

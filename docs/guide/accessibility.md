@@ -279,6 +279,9 @@ fn main() {
   tick, say what it means ("done").
 - If your app sorts, filters or adds rows, give each a number of its own with `row_id`. The user then
   stays on the same row wherever it goes. Without it, two rows that read alike can be mixed up.
+- If the user can sort the table, say how it is sorted with `header_state`: return "Sorted ascending"
+  or "Sorted descending" for the sorted column, and an empty string for the others. It is read with
+  the header, not with every cell.
 - If the rows can change, use `rows_provider`, as here. A screen reader can ask about the table
   before its next layout, and with `rows` alone your code may be asked for a row that is gone.
 - With a `TableKeyboard` the user can also move from row to row through the screen reader, as with

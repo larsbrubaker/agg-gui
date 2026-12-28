@@ -547,6 +547,14 @@ pub fn table_demo(font: Arc<Font>) -> Box<dyn Widget> {
         .cell_painter(cell_painter)
         // For screen readers: what the painters draw.
         .header_text(|col| HEADERS[col].to_owned())
+        .header_state({
+            let reversed = Rc::clone(&state.reversed);
+            move |col| match (col, reversed.get()) {
+                (0, false) => "Sorted ascending".to_owned(),
+                (0, true) => "Sorted descending".to_owned(),
+                _ => String::new(),
+            }
+        })
         .cell_text({
             let state = Rc::clone(&state);
             let display_idx_of = display_idx_of.clone();
