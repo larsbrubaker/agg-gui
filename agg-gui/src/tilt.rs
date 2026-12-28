@@ -7,7 +7,7 @@
 //! permission dance the platform demands (iOS requires
 //! `DeviceOrientationEvent.requestPermission()` from a user gesture),
 //! installs the sensor listener, and reports readiness through
-//! [`set_enabled`]. Each sensor event lands via [`set_reading`] as a
+//! [`set_enabled`], or a user who said no through [`set_refused`]. Each sensor event lands via [`set_reading`] as a
 //! SCREEN-SPACE tilt vector — shells fold the display's rotation in,
 //! so `x` is always "tilted toward the right edge of the screen" and
 //! `y` "toward the bottom edge", in degrees, regardless of how the
@@ -17,14 +17,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static ENABLE_PENDING: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static REFUSED: AtomicBool = AtomicBool::new(false);
 static HAS_READING: AtomicBool = AtomicBool::new(false);
 static READ_X: AtomicU64 = AtomicU64::new(0);
 static READ_Y: AtomicU64 = AtomicU64::new(0);
 
 /// App side: ask the shell to start delivering tilt readings. Safe to
 /// call unconditionally at startup — shells without a sensor simply
-/// never report enabled.
+/// never report enabled. An earlier refusal is forgotten until this
+/// request has its own answer.
 pub fn request_enable() {
+    REFUSED.store(false, Ordering::Relaxed);
     ENABLE_PENDING.store(true, Ordering::Relaxed);
     crate::frame_demand::notify();
 }
@@ -44,13 +47,30 @@ pub fn enable_requested() -> bool {
 /// granted and events flowing).
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
-    if !on {
+    if on {
+        REFUSED.store(false, Ordering::Relaxed);
+    } else {
         HAS_READING.store(false, Ordering::Relaxed);
     }
 }
 
 pub fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
+}
+
+/// Shell side: the user, or a setting of theirs, refused the sensor.
+pub fn set_refused() {
+    ENABLED.store(false, Ordering::Relaxed);
+    HAS_READING.store(false, Ordering::Relaxed);
+    REFUSED.store(true, Ordering::Relaxed);
+    crate::frame_demand::notify();
+}
+
+/// App side: whether the last request was refused. Browsers keep that
+/// answer and may never ask the user again, so offer another way to steer
+/// instead of waiting for a permission prompt.
+pub fn is_refused() -> bool {
+    REFUSED.load(Ordering::Relaxed)
 }
 
 /// Shell side: publish a screen-space tilt reading, in degrees.
@@ -110,5 +130,16 @@ mod tests {
         set_enabled(false);
         assert!(!is_enabled());
         assert_eq!(reading(), None, "disable clears the stale reading");
+
+        assert!(!is_refused(), "off is not refused");
+        set_refused();
+        assert!(is_refused() && !is_enabled());
+        request_enable();
+        assert!(!is_refused(), "a new request waits for its own answer");
+        assert!(take_enable_request());
+        set_refused();
+        set_enabled(true);
+        assert!(!is_refused(), "allowed after all");
+        set_enabled(false);
     }
 }

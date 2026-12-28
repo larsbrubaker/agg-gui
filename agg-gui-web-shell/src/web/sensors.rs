@@ -69,6 +69,12 @@ fn install_tilt_listener() {
     agg_gui::tilt::set_enabled(true);
 }
 
+/// Tells the app the answer was no, and draws it.
+fn refuse_tilt() {
+    agg_gui::tilt::set_refused();
+    mark_dirty();
+}
+
 /// iOS 13+ puts `DeviceOrientationEvent.requestPermission` on the
 /// constructor; its presence means the sensor is permission-gated.
 fn device_orientation_needs_permission() -> bool {
@@ -92,9 +98,13 @@ pub(super) fn service_tilt_requests() {
         TILT_PERMISSION_WAIT.with(|c| c.set(true));
         wasm_bindgen_futures::spawn_local(async {
             // Outside a gesture this tells what was decided and never prompts.
-            if ask_tilt_permission().await == TiltAnswer::Granted {
-                TILT_PERMISSION_WAIT.with(|c| c.set(false));
-                install_tilt_listener();
+            match ask_tilt_permission().await {
+                TiltAnswer::Granted => {
+                    TILT_PERMISSION_WAIT.with(|c| c.set(false));
+                    install_tilt_listener();
+                }
+                TiltAnswer::Denied => refuse_tilt(),
+                TiltAnswer::NotAsked => {}
             }
         });
     } else {
@@ -115,7 +125,7 @@ pub(super) fn service_tilt_permission_gesture() {
     wasm_bindgen_futures::spawn_local(async move {
         match answer.await {
             TiltAnswer::Granted => install_tilt_listener(),
-            TiltAnswer::Denied => {}
+            TiltAnswer::Denied => refuse_tilt(),
             TiltAnswer::NotAsked => {
                 TILT_PERMISSION_WAIT.with(|c| c.set(!agg_gui::tilt::is_enabled()));
             }

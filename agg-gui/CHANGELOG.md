@@ -22,6 +22,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Added
 
+- `tilt::is_refused` tells an app the user refused the motion sensor, which a browser may never ask
+  about again; a shell reports it with `tilt::set_refused`.
 - Screen readers can read and edit text: `TextField`, `TextArea`, `NumberEdit` and `DragValue`
   report their text, caret and selection, and take a new selection or a new text. An app only names
   them (`with_access_name`); a placeholder is not a name. A new text goes through the widget's

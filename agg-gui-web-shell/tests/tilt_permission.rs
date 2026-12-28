@@ -1,7 +1,7 @@
 //! Browser test of how the shell gets tilt where the platform asks the user
 //! first (iOS), through the public `start`: one tap that is allowed starts the
 //! readings, whoever asked for it, and after a refusal the shell asks
-//! again only when the app does. (Safari keeps a refusal and answers it without
+//! again only when the app does, and says that it was refused. (Safari keeps a refusal and answers it without
 //! asking; here the page forgets it, to see that the shell called.)
 //!
 //! The browser running this has no such permission, so the page is given one
@@ -132,12 +132,22 @@ async fn one_allowed_tap_starts_tilt_and_a_refusal_can_be_asked_again() {
     tap();
     sleep(200).await;
     assert!(!tilt::is_enabled() && prompts() == 1.0);
+    assert!(tilt::is_refused(), "the app can say so");
+    // Safari has kept that answer: asking again finds it without a tap.
+    tilt::request_enable();
+    assert!(wait_for(tilt::is_refused).await, "still refused");
+    assert_eq!(prompts(), 1.0);
+    // Used up here, so the taps below find nobody waiting.
+    tap();
+    sleep(200).await;
     js("tiltTest.decided = null; tiltTest.answer = 'granted'");
     tap();
     sleep(200).await;
     assert_eq!(prompts(), 1.0, "a refusal is not nagged");
     tilt::request_enable();
     sleep(200).await;
+    assert!(!tilt::is_refused(), "undecided is not refused");
     tap();
     assert!(wait_for(tilt::is_enabled).await, "a later tap asks again");
+    assert!(!tilt::is_refused());
 }

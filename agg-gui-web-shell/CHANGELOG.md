@@ -8,6 +8,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- A refused motion permission is reported through `agg_gui::tilt::is_refused`.
+
 ### Fixed
 
 - Tilt starts after one tap on iOS. Permission the page had already been given (asked for in a tap
