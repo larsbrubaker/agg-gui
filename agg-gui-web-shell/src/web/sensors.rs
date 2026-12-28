@@ -7,20 +7,23 @@
 //! a repaint via [`crate::web::mark_dirty`]. Entry points: the rAF tick
 //! ([`super::frame`]) runs [`service_tilt_requests`] + [`poll_gamepads`]
 //! (and [`super::platform`] reads [`screen_angle_degrees`] for its
-//! fullscreen orientation lock), and the canvas `pointerdown` listener in
-//! [`super::input`] runs [`service_tilt_permission_gesture`] so iOS sees
-//! its permission prompt inside a genuine user gesture.
+//! fullscreen orientation lock), and the canvas listeners in
+//! [`super::input`] run [`service_tilt_permission_gesture`] where a press
+//! counts as the user's own act: as a mouse button goes down, and as a finger
+//! lifts (one coming down is refused), so iOS will show its permission prompt.
 
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsCast;
 
 use super::mark_dirty;
 
 thread_local! {
-    /// Set when the app asked for tilt but the platform gates the
-    /// sensor behind a permission prompt that must run inside a user
-    /// gesture (iOS 13+). The next pointerdown services it.
+    /// Set while the app wants tilt but the platform gates the sensor
+    /// behind a permission prompt that must run inside a user gesture
+    /// (iOS 13+). The next gesture services it.
     static TILT_PERMISSION_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the page's one sensor listener is installed.
+    static TILT_LISTENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The display's rotation relative to the device's natural
@@ -33,7 +36,12 @@ pub(super) fn screen_angle_degrees() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Starts the readings; again, it only says they are on.
 fn install_tilt_listener() {
+    if TILT_LISTENING.with(|c| c.get()) {
+        agg_gui::tilt::set_enabled(true);
+        return;
+    }
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -57,6 +65,7 @@ fn install_tilt_listener() {
     let _ =
         window.add_event_listener_with_callback("deviceorientation", cb.as_ref().unchecked_ref());
     cb.forget();
+    TILT_LISTENING.with(|c| c.set(true));
     agg_gui::tilt::set_enabled(true);
 }
 
@@ -71,44 +80,77 @@ fn device_orientation_needs_permission() -> bool {
         .unwrap_or(false)
 }
 
-/// rAF-side: consume an app tilt request — install immediately where
-/// no permission is needed, otherwise arm the next-gesture prompt.
+/// rAF-side: consume an app tilt request — install immediately where no
+/// permission is needed or it was already given (the page may have asked in a
+/// tap of its own), otherwise leave the prompt to the next gesture.
 pub(super) fn service_tilt_requests() {
     if !agg_gui::tilt::take_enable_request() {
         return;
     }
     if device_orientation_needs_permission() {
+        // Armed before the answer comes, so a tap meanwhile is not wasted.
         TILT_PERMISSION_WAIT.with(|c| c.set(true));
+        wasm_bindgen_futures::spawn_local(async {
+            // Outside a gesture this tells what was decided and never prompts.
+            if ask_tilt_permission().await == TiltAnswer::Granted {
+                TILT_PERMISSION_WAIT.with(|c| c.set(false));
+                install_tilt_listener();
+            }
+        });
     } else {
         install_tilt_listener();
     }
 }
 
-/// Pointerdown-side: run the iOS permission prompt inside the user
-/// gesture it demands, then install the listener on "granted".
+/// Gesture-side: run the iOS permission prompt inside the user gesture it
+/// demands, then install the listener on "granted". A user who says no is
+/// asked again only when the app next requests tilt; a browser that did not
+/// take this for a gesture gets the next one.
 pub(super) fn service_tilt_permission_gesture() {
-    if !TILT_PERMISSION_WAIT.with(|c| c.get()) {
+    if !TILT_PERMISSION_WAIT.with(|c| c.replace(false)) {
         return;
     }
-    TILT_PERMISSION_WAIT.with(|c| c.set(false));
-    let request = js_sys::Reflect::get(&js_sys::global(), &"DeviceOrientationEvent".into())
-        .and_then(|ctor| js_sys::Reflect::get(&ctor, &"requestPermission".into()));
-    let Ok(request) = request else {
-        return;
-    };
-    let Ok(promise) = js_sys::Function::from(request).call0(&JsValue::UNDEFINED) else {
-        return;
-    };
-    let Ok(promise) = promise.dyn_into::<js_sys::Promise>() else {
-        return;
-    };
+    // Called here, not in the task: a gesture ends with its event.
+    let answer = ask_tilt_permission();
     wasm_bindgen_futures::spawn_local(async move {
-        if let Ok(v) = wasm_bindgen_futures::JsFuture::from(promise).await {
-            if v.as_string().as_deref() == Some("granted") {
-                install_tilt_listener();
+        match answer.await {
+            TiltAnswer::Granted => install_tilt_listener(),
+            TiltAnswer::Denied => {}
+            TiltAnswer::NotAsked => {
+                TILT_PERMISSION_WAIT.with(|c| c.set(!agg_gui::tilt::is_enabled()));
             }
         }
     });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TiltAnswer {
+    Granted,
+    Denied,
+    /// The browser would not show the prompt: it saw no user gesture.
+    NotAsked,
+}
+
+/// Calls `DeviceOrientationEvent.requestPermission` at once; the future is
+/// its answer.
+fn ask_tilt_permission() -> impl std::future::Future<Output = TiltAnswer> {
+    let promise = js_sys::Reflect::get(&js_sys::global(), &"DeviceOrientationEvent".into())
+        .and_then(|class| {
+            let ask = js_sys::Reflect::get(&class, &"requestPermission".into())?;
+            ask.dyn_into::<js_sys::Function>()?.call0(&class)
+        })
+        .and_then(|promise| promise.dyn_into::<js_sys::Promise>());
+    async move {
+        let answer = match promise {
+            Ok(promise) => wasm_bindgen_futures::JsFuture::from(promise).await,
+            Err(error) => Err(error),
+        };
+        match answer {
+            Ok(said) if said.as_string().as_deref() == Some("granted") => TiltAnswer::Granted,
+            Ok(_) => TiltAnswer::Denied,
+            Err(_) => TiltAnswer::NotAsked,
+        }
+    }
 }
 
 /// Poll the Web Gamepad API and publish the first live pad

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Fixed
+
+- Tilt starts after one tap on iOS. Permission the page had already been given (asked for in a tap
+  of its own) waited for another tap before readings came, and the shell's own prompt was tried as
+  the finger came down, which iOS refuses; it now runs as the finger lifts, and a try the browser
+  refused is repeated at the next tap.
+
 ## [0.11.0] - 2026-12-26
 
 ### Changed

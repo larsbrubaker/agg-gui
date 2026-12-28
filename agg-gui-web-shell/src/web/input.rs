@@ -278,10 +278,11 @@ pub(super) fn install_pointer_listeners(canvas: &web_sys::HtmlCanvasElement, nee
                 take_focus_on_press(&c);
             }
             super::ime::note_canvas_press();
-            // A pointerdown is a user gesture — when iOS grants tilt access.
-            sensors::service_tilt_permission_gesture();
             let (x, y) = pos(&c, e.client_x(), e.client_y());
             let kind = PointerKind::from_dom(&e.pointer_type());
+            if kind == PointerKind::Mouse {
+                sensors::service_tilt_permission_gesture();
+            }
             if kind == PointerKind::Touch {
                 e.prevent_default();
                 lifecycle::touch_down(e.pointer_id());
@@ -313,6 +314,11 @@ pub(super) fn install_pointer_listeners(canvas: &web_sys::HtmlCanvasElement, nee
             note_input();
         });
     }
+    // A finger or a pen makes a user gesture as it lifts, which is when iOS
+    // may ask for tilt; it coming down is none.
+    add_listener(target, "touchend", |_: web_sys::Event| {
+        sensors::service_tilt_permission_gesture();
+    });
     for (event, cancel) in [("pointerup", false), ("pointercancel", true)] {
         let c = canvas.clone();
         add_listener(target, event, move |e: web_sys::PointerEvent| {
