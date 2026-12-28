@@ -8,7 +8,7 @@
 //! here too. Split out of `app.rs` (800-line guardrail);
 //! pointer input lives in `pointer.rs`, wheel routing stays in `app.rs`.
 
-use super::tree_paths::collect_focusable;
+use super::tree_paths::{collect_focusable, widget_at_path_ref};
 use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::Point;
 use crate::widget::tree::{
@@ -80,6 +80,10 @@ impl App {
             modifiers: mods,
         };
         let modal = active_modal_path(self.root.as_ref());
+        let to_focus = self.focus.as_ref().is_some_and(|focus| {
+            let modal = modal.as_ref();
+            modal.map_or(true, |modal| focus.starts_with(modal))
+        });
         let result = if let Some(path) = modal.clone() {
             // A focused widget INSIDE the modal (a dialog's text field)
             // gets keys first; the modal subtree handles the rest (Esc).
@@ -93,6 +97,9 @@ impl App {
         } else {
             EventResult::Ignored
         };
+        if result.is_consumed() && key == Key::Tab && !mods.alt && to_focus {
+            self.show_focus_moved_within();
+        }
         if !result.is_consumed() {
             // A plain Tab / Shift+Tab the focused widget didn't consume falls
             // back to focus traversal — the default — instead of the
@@ -143,6 +150,19 @@ impl App {
         match self.global_key_handler {
             Some(ref mut handler) => handler(Key::Tab, mods),
             None => false,
+        }
+    }
+
+    /// The focused widget took a Tab. One with several stops of its own (a
+    /// `TabView`'s bar) moved on inside itself, which shows the focus as
+    /// [`Self::advance_focus`] does. A text typed the Tab instead: that moves
+    /// nothing, and must not make a widget focused later show a ring.
+    fn show_focus_moved_within(&mut self) {
+        let text = self.focus.as_deref().is_some_and(|path| {
+            widget_at_path_ref(self.root.as_ref(), path).is_some_and(|w| w.accepts_text_input())
+        });
+        if !text && self.focused_widget_was_told() {
+            self.set_focus_visible(true);
         }
     }
 

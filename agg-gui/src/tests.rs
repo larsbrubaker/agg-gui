@@ -124,6 +124,7 @@ mod nested_child_transform;
 mod press_on_hidden_widget;
 mod stale_capture_ancestor;
 mod stale_path_removed_widget;
+mod tab_key_shows_focus;
 mod try_set_hooks;
 // Loopback HTTP server: native only.
 mod container_fit_in_row;

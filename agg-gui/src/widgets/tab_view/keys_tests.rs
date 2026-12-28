@@ -508,6 +508,51 @@ fn a_press_that_leaves_the_bar_its_focus_takes_the_ring() {
 }
 
 #[test]
+fn a_tab_within_the_bar_brings_back_the_ring_a_press_took() {
+    let (mut menu, _) = deaf(Some(WidgetBase::new()));
+    menu.focusable = false;
+    let (view, _) = two_pages(menu, Spacer::new());
+    let mut app = app_of(view.with_action_button("Pin", || {}));
+    let bare = look(&mut app);
+    key(&mut app, Key::Tab);
+    let on_tabs = look(&mut app);
+    click(&mut app, IN_PAGE);
+    assert!(look(&mut app) == bare);
+    key(&mut app, Key::Tab);
+    let on_button = look(&mut app);
+    assert!(on_button != bare && on_button != on_tabs);
+    click(&mut app, IN_PAGE);
+    assert!(look(&mut app) == bare);
+    app.on_key_down(Key::Tab, SHIFT);
+    assert!(look(&mut app) == on_tabs);
+}
+
+#[test]
+fn tab_goes_round_a_bar_that_is_the_only_stop() {
+    let (mut app, cell, pressed) = bar();
+    key(&mut app, Key::Tab);
+    let on_tabs = look(&mut app);
+    key(&mut app, Key::Tab);
+    assert!(look(&mut app) != on_tabs);
+    key(&mut app, Key::Tab);
+    assert!(on_bar(&app));
+    assert!(look(&mut app) == on_tabs);
+    key(&mut app, SPACE);
+    key(&mut app, Key::ArrowRight);
+    assert_eq!((cell.get(), pressed.get()), (1, 0), "on the tabs");
+    // With another stop it goes on to that one.
+    let (view, _) = two_pages(Spacer::new(), Spacer::new());
+    let column = FlexColumn::new()
+        .add_flex(Box::new(view.with_action_button("Pin", || {})), 1.0)
+        .add(Box::new(Button::new("After", font())));
+    let mut app = app_of(column);
+    for stop in [0, 0, 1, 0] {
+        key(&mut app, Key::Tab);
+        assert_eq!(app.focused_path(), Some([stop].as_slice()));
+    }
+}
+
+#[test]
 fn a_page_the_app_chooses_leaves_the_bar_its_focus_and_place() {
     let (mut app, cell, pressed) = bar();
     key(&mut app, Key::Tab);

@@ -460,7 +460,8 @@ pub struct WidgetBase {
     #[cfg_attr(feature = "reflect", reflect(ignore))]
     pub focus_stamp: crate::focus::FocusStamp,
     /// Whether this widget, while focused, shows that it has the keyboard (a
-    /// focus ring): `true` for focus the keyboard moved here (Tab), `false`
+    /// focus ring): `true` for focus the keyboard moved here (Tab), or on
+    /// inside this widget when it takes the Tab itself and is no text; `false`
     /// once a press gave focus or landed while it was here; a replacement
     /// handed focus after a rebuild gets what the widget it replaced had.
     /// Written only by the [`App`](crate::widget::App) (`focus_change.rs`).

@@ -6,19 +6,20 @@
 //! the page at once; or on the action button, which Tab reaches from the tabs.
 //! They start on the tabs whenever the view gets the focus, also when
 //! Shift+Tab brings it back from the page: the view is not told which way the
-//! focus came.
+//! focus came. A view the app rebuilds is a new one that gets the focus, so its
+//! keys start on the tabs too, even when the old one's were on the button.
 //!
-//! The tabs leave Enter, Space, Up and Down to others, since a dialog's default
-//! action and a scrolling page want them, and no key held with a modifier is
-//! taken, so that an app's shortcuts work.
+//! The tabs leave Enter and Space to a dialog's default action or the app, and
+//! Up and Down, which are no direction of a bar that lies flat, to the app. No
+//! key held with a modifier is taken, so that an app's shortcuts work.
 //!
 //! What a widget in the page or the sidebar ignores bubbles to the view, the
 //! news of its focus and its keys included, and must not be taken for the
 //! view's own. The `App` marks the widget it gives the focus with a fresh
 //! [`FocusStamp`] before it says so: the focus is the view's when its own stamp
 //! is a new one. News that a widget in the view takes never bubbles, so the view
-//! also looks at it on its way down. A popup open in the page is sent the keys while the focus
-//! stays on the bar, so meanwhile they are not the bar's either.
+//! also looks at it on its way down. A popup open in the page is sent the keys
+//! while the focus stays on the bar, so meanwhile they are not the bar's either.
 
 use super::{TabView, ACTION_BTN_W};
 use crate::draw_ctx::DrawCtx;
@@ -121,6 +122,12 @@ impl TabView {
         match (self.bar_part(), key, mods.shift) {
             (Some(BarPart::Tab(_)), Key::Tab, false) if self.action_label.is_some() => {
                 self.move_keys(true);
+            }
+            // On to the next widget. When there is none the focus stays here and
+            // the view hears of no change, so the round starts anew now.
+            (Some(BarPart::Action), Key::Tab, false) => {
+                self.move_keys(false);
+                return EventResult::Ignored;
             }
             (Some(BarPart::Action), Key::Tab, true) if !self.tab_labels.is_empty() => {
                 self.move_keys(false);

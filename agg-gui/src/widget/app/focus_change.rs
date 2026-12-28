@@ -47,8 +47,10 @@
 //! only when a replacement appears.
 //!
 //! Whether focus is shown (`WidgetBase::focus_visible`, a `Button`'s ring)
-//! depends on how it came: a keyboard move (Tab) shows it, a press hides it,
-//! also on a widget that already had focus, and anything else (a requested
+//! depends on how it came: a keyboard move shows it, whether Tab goes on to the
+//! next widget or the focused one takes it to move on inside itself (not one
+//! that accepts text, which types it), a press hides it, also on a widget that
+//! already had focus, and anything else (a requested
 //! focus, a replacement taking over after a rebuild) keeps the last answer,
 //! so a click that rebuilds the clicked button leaves the new one unringed.
 //!
