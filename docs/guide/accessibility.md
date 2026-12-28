@@ -178,6 +178,9 @@ others inside.
 A `TabView` tells its tabs, which one is selected, its action button and the page on show. The name
 you give it stands for the whole view. A `SegmentedControl` is read as a group of radio buttons.
 
+With the keyboard, Tab stops at the bar of a `TabView` before its page: Left, Right, Home and End
+switch the page. Tab again reaches the action button, if there is one, and Enter or Space presses it.
+
 `DocumentTabs` tells each tab, followed by a "Close" button for it, and the + button last. A
 document's state is part of its tab's name: "notes.txt, unsaved", "file missing" or "preview". The
 tooltip is read as extra information. If your app is not in English, give the strip your own words:

@@ -43,6 +43,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   unsaved, missing or a preview. Name the first two with `with_access_name`. An app that is not in
   English gives `DocumentTabs` its words with the new `with_access_names`. For widgets of your own
   there are `AccessRole::TabList` and `AccessRole::Tab`.
+- The tabs of a `TabView` work with the keyboard. Tab stops at the bar, where Left, Right, Home and
+  End show another page, and goes on to the action button, which Enter and Space press. The part that
+  has the keys has a focus ring, and a screen reader is told of it. A click on a tab gives the bar no
+  focus, as before.
 - `TableBuilder::frozen_columns` keeps the first columns of a `Table` at the left edge, in the
   header and the rows, while the others scroll sideways under them. Clicks, hover and resizing go by
   what is seen, and existing cell and header painters work unchanged: their `rect` says where the
@@ -65,6 +69,9 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Changed
 
+- Tab stops at the bar of a `TabView` before the widgets of its page, and once more at its action
+  button, and `App::focus_first` goes to the bar when the view comes first. A test of your app that
+  counts Tab presses, or expects the first one to reach a widget in the page, needs one or two more.
 - A `TabView` with two tabs or more has one more child, the last: an invisible widget that holds the
   pages not on show, which were not in the tree before. The page on show is still the first child and
   the sidebar the second. So a page not on show is listed in the inspector, `find_widget_by_id`,

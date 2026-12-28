@@ -1,7 +1,8 @@
 //! A [`TabView`]'s page when another one takes its place, through [`App`]'s
 //! entry points: what is in it hears how its focus, the hover and a press
 //! ended, whoever switched, and while it is away it takes part in nothing.
-//! What a screen reader is told is in `widgets/access_tests/tab_view.rs`.
+//! What a screen reader is told is in `widgets/access_tests/tab_view.rs`, and
+//! what the keys do on the bar in `keys_tests.rs`, which uses the helpers here.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,24 +18,27 @@ use crate::widgets::{Button, FlexColumn, SizedBox, Slider, Spacer, TextField, Wi
 use crate::{Framebuffer, GfxCtx};
 
 const FONT_BYTES: &[u8] = include_bytes!("../../../../demo/assets/CascadiaCode.ttf");
-const VIEW: Size = Size {
+pub(super) const VIEW: Size = Size {
     width: 800.0,
     height: 400.0,
 };
 /// Inside a page, and inside a sidebar beside it (screen, y down).
-const IN_PAGE: Point = Point { x: 200.0, y: 200.0 };
+pub(super) const IN_PAGE: Point = Point { x: 200.0, y: 200.0 };
 const IN_SIDEBAR: Point = Point { x: 640.0, y: 200.0 };
 /// The second of two tabs.
-const TAB_TWO: Point = Point { x: 600.0, y: 10.0 };
+pub(super) const TAB_TWO: Point = Point { x: 600.0, y: 10.0 };
 
-type Log = Rc<RefCell<Vec<String>>>;
+pub(super) type Log = Rc<RefCell<Vec<String>>>;
 
-fn font() -> Arc<Font> {
+pub(super) fn font() -> Arc<Font> {
     Arc::new(Font::from_slice(FONT_BYTES).expect("font"))
 }
 
 /// Pages "One" and "Two" and the cell that chooses.
-fn two_pages(one: impl Widget + 'static, two: impl Widget + 'static) -> (TabView, Rc<Cell<usize>>) {
+pub(super) fn two_pages(
+    one: impl Widget + 'static,
+    two: impl Widget + 'static,
+) -> (TabView, Rc<Cell<usize>>) {
     let cell = Rc::new(Cell::new(0));
     let view = TabView::new(font())
         .add_tab("One", Box::new(one))
@@ -43,13 +47,13 @@ fn two_pages(one: impl Widget + 'static, two: impl Widget + 'static) -> (TabView
     (view, cell)
 }
 
-fn app_of(root: impl Widget + 'static) -> App {
+pub(super) fn app_of(root: impl Widget + 'static) -> App {
     let mut app = App::new(Box::new(root));
     app.layout(VIEW);
     app
 }
 
-fn show(app: &mut App, cell: &Cell<usize>, page: usize) {
+pub(super) fn show(app: &mut App, cell: &Cell<usize>, page: usize) {
     cell.set(page);
     app.layout(VIEW);
 }
@@ -62,19 +66,19 @@ fn release(app: &mut App, at: Point) {
     app.on_mouse_up(at.x, at.y, MouseButton::Left, Modifiers::default());
 }
 
-fn click(app: &mut App, at: Point) {
+pub(super) fn click(app: &mut App, at: Point) {
     press(app, at);
     release(app, at);
 }
 
-fn type_text(app: &mut App, text: &str) {
+pub(super) fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         app.on_key_down(Key::Char(c), Modifiers::default());
     }
 }
 
 /// The frame as painted.
-fn look(app: &mut App) -> Vec<u8> {
+pub(super) fn look(app: &mut App) -> Vec<u8> {
     let mut frame = Framebuffer::new(VIEW.width as u32, VIEW.height as u32);
     let mut ctx = GfxCtx::new(&mut frame);
     ctx.clear(Color::white());
@@ -84,7 +88,7 @@ fn look(app: &mut App) -> Vec<u8> {
 }
 
 /// A field that logs its edits as "done …" and its changes as "text …".
-fn field(log: &Log) -> TextField {
+pub(super) fn field(log: &Log) -> TextField {
     let (done, changed) = (Rc::clone(log), Rc::clone(log));
     TextField::new(font())
         .on_edit_complete(move |text: &str| done.borrow_mut().push(format!("done {text}")))
@@ -157,7 +161,7 @@ impl Widget for Listener {
     }
 }
 
-fn take(log: &Log) -> Vec<String> {
+pub(super) fn take(log: &Log) -> Vec<String> {
     std::mem::take(&mut *log.borrow_mut())
 }
 

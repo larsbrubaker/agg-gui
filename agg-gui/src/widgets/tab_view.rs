@@ -3,11 +3,14 @@
 //! An optional action button can be placed at the right end of the tab bar.
 //! An optional sidebar widget can be shown to the right of the content area
 //! via [`with_sidebar`], separated by a draggable vertical divider.
-//! What a screen reader is told of it is in `tab_view/access.rs`.
+//! What the keys do on the bar, and the ring that shows where they are, is in
+//! `tab_view/keys.rs`; what a screen reader is told of the view is in
+//! `tab_view/access.rs`.
 
 mod access;
 mod attic;
 pub(crate) use attic::is_attic;
+mod keys;
 mod sidebar;
 
 use std::cell::Cell;
@@ -22,6 +25,9 @@ use crate::layout_props::{clamp_to_limits, HAnchor, Insets, VAnchor, WidgetBase}
 use crate::text::Font;
 use crate::widget::Widget;
 
+#[cfg(test)]
+#[path = "tab_view/keys_tests.rs"]
+mod keys_tests;
 #[cfg(test)]
 #[path = "tab_view/pages_tests.rs"]
 mod pages_tests;
@@ -66,14 +72,19 @@ pub struct TabView {
     /// each layout so external code (state persistence) can drive the
     /// selection too.  Pattern mirrors ScrollView / ToggleSwitch cells.
     active_tab_cell: Option<Rc<Cell<usize>>>,
+    bar: keys::BarFocus,
 }
 
 impl TabView {
     pub fn new(font: Arc<Font>) -> Self {
+        let mut base = WidgetBase::new();
+        // A press on a tab or in the empty part of a page is not a wish to
+        // type at the bar: the focus goes, as with any press on no control.
+        base.focus_on_click = false;
         Self {
             bounds: Rect::default(),
             children: Vec::new(),
-            base: WidgetBase::new(),
+            base,
             tab_labels: Vec::new(),
             active_tab: 0,
             tab_bar_height: 36.0,
@@ -89,6 +100,7 @@ impl TabView {
             sidebar_w: 320.0,
             sidebar_dragging: false,
             active_tab_cell: None,
+            bar: keys::BarFocus::default(),
         }
     }
 
@@ -299,6 +311,10 @@ impl Widget for TabView {
         &mut self.children
     }
 
+    fn is_focusable(&self) -> bool {
+        self.bar_part().is_some()
+    }
+
     fn margin(&self) -> Insets {
         self.base.margin
     }
@@ -467,6 +483,8 @@ impl Widget for TabView {
             }
         }
 
+        self.paint_ring(ctx);
+
         // Vertical sidebar divider (painted in content area, under children)
         if self.sidebar_showing() {
             let div_x = self.divider_x();
@@ -519,6 +537,13 @@ impl Widget for TabView {
         part: Option<u64>,
     ) -> bool {
         self.run_access_action(action, part)
+    }
+
+    fn preview_event(&mut self, event: &Event) -> EventResult {
+        if matches!(event, Event::FocusGained) {
+            self.focus_goes_below();
+        }
+        EventResult::Ignored
     }
 
     fn on_event(&mut self, event: &Event) -> EventResult {
@@ -577,6 +602,9 @@ impl Widget for TabView {
                 }
                 EventResult::Ignored
             }
+            Event::KeyDown { key, modifiers } => self.bar_key(key, *modifiers),
+            Event::FocusGained => self.focus_gained(),
+            Event::FocusLost => self.focus_lost(),
             _ => EventResult::Ignored,
         }
     }

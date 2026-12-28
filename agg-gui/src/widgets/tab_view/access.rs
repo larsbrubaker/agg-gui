@@ -9,9 +9,18 @@
 //!
 //! The tab told as selected is the one whose page is on show. A selection the
 //! app has written to the shared cell since the last layout is told with its
-//! page, after the next one. A view with no size shows no bar and tells of none.
+//! page, after the next one.
+//!
+//! While the view has the focus it is told on the part that has the keys
+//! (`tab_view/keys.rs`): the selected tab or the action button. Those two can
+//! be asked for; another tab can't, for its keys would show its page. While the
+//! view has no focus, or its page has it, the part named is the one the keys
+//! would start on, and nothing is told of it.
+//!
+//! A view with no size shows no bar and tells of none.
 
-use super::{TabView, ACTION_BTN_W};
+use super::keys::BarPart;
+use super::TabView;
 use crate::access::{
     AccessAction, AccessActionKind, AccessNode, AccessPosition, AccessRole, AccessVirtualChild,
 };
@@ -30,19 +39,23 @@ impl TabView {
         }
         let (bar_y, bar_h) = (self.content_height(), self.bar_height());
         let count = self.tab_labels.len();
+        node.active_child = self.bar_part().map(|part| match part {
+            BarPart::Tab(i) => i as u64,
+            BarPart::Action => ACTION,
+        });
         if count > 0 {
-            let tab_w = self.tabs_width() / count as f64;
             let mut list = AccessNode::new(AccessRole::TabList);
             for (i, label) in self.tab_labels.iter().enumerate() {
-                list = list.with_virtual_child(AccessVirtualChild::new(
-                    i as u64,
-                    Rect::new(i as f64 * tab_w, bar_y, tab_w, bar_h),
-                    AccessNode::new(AccessRole::Tab)
-                        .with_name(label.as_str())
-                        .with_selected(i == self.active_tab)
-                        .with_position(AccessPosition::new(i, count))
-                        .with_action(AccessActionKind::Click),
-                ));
+                let mut tab = AccessNode::new(AccessRole::Tab)
+                    .with_name(label.as_str())
+                    .with_selected(i == self.active_tab)
+                    .with_position(AccessPosition::new(i, count))
+                    .with_action(AccessActionKind::Click);
+                if i == self.active_tab {
+                    tab = tab.with_action(AccessActionKind::Focus);
+                }
+                let bounds = self.part_rect(BarPart::Tab(i));
+                list = list.with_virtual_child(AccessVirtualChild::new(i as u64, bounds, tab));
             }
             let bounds = Rect::new(0.0, bar_y, self.tabs_width(), bar_h);
             node = node.with_virtual_child(AccessVirtualChild::new(LIST, bounds, list));
@@ -50,29 +63,42 @@ impl TabView {
         if let Some(label) = &self.action_label {
             node = node.with_virtual_child(AccessVirtualChild::new(
                 ACTION,
-                Rect::new(self.tabs_width(), bar_y, ACTION_BTN_W, bar_h),
+                self.part_rect(BarPart::Action),
                 AccessNode::new(AccessRole::Button)
                     .with_name(label.as_str())
                     .with_toggled(access_toggled(self.action_active))
-                    .with_action(AccessActionKind::Click),
+                    .with_action(AccessActionKind::Click)
+                    .with_action(AccessActionKind::Focus),
             ));
         }
         node
     }
 
-    /// Press the tab or the action button `part`, as the mouse does.
+    /// Press the tab or the action button `part`, as the mouse does, or put the
+    /// keys on it, once the `App` has given the view the focus.
     pub(super) fn run_access_action(&mut self, action: &AccessAction, part: Option<u64>) -> bool {
-        if *action != AccessAction::Click {
-            return false;
-        }
+        let focus = match action {
+            AccessAction::Click => false,
+            AccessAction::Focus => true,
+            _ => return false,
+        };
         if part == Some(ACTION) && self.action_label.is_some() {
-            self.press_action();
+            match focus {
+                true => self.move_keys(true),
+                false => self.press_action(),
+            }
             return true;
         }
         let tab = part.and_then(|key| usize::try_from(key).ok());
         let Some(tab) = tab.filter(|&i| i < self.tab_labels.len()) else {
             return false;
         };
+        if focus {
+            if tab == self.active_tab {
+                self.move_keys(false);
+            }
+            return tab == self.active_tab;
+        }
         self.press_tab(tab);
         true
     }

@@ -48,7 +48,9 @@ fn a_tab_view_holds_its_tabs_its_button_and_the_page_on_show() {
     let two = screen.named("Two");
     assert_eq!(two.node.position, Some(AccessPosition::new(1, 2)));
     assert_eq!(two.node.actions, [AccessActionKind::Click]);
-    assert!(!two.focusable, "the bar takes no focus");
+    assert!(!two.focusable, "the keys go to the tab on show");
+    assert_eq!(screen.named("One").node.actions, CLICK_FOCUS);
+    assert_eq!(screen.named("Pin").node.actions, CLICK_FOCUS);
     assert_eq!(selected(&screen), [Some(true), Some(false)]);
     assert!(screen.tree.update(&screen.app, "Test").is_empty());
 }
@@ -166,9 +168,9 @@ fn a_hidden_sidebar_is_not_told_and_not_reached() {
     let sidebar = Box::new(Button::new("Side", font()));
     let mut screen = screen_of(pages().with_sidebar(sidebar, Rc::clone(&show)));
     assert!(screen.find("Side").is_none());
-    for _ in 0..3 {
+    for stop in ["One", "In one", "One", "In one"] {
         screen.key(Key::Tab, Modifiers::default());
-        assert_eq!(screen.focused(), "In one");
+        assert_eq!(screen.focused(), stop);
     }
     show.set(true);
     screen.frame();
@@ -212,4 +214,57 @@ fn a_press_on_the_tab_on_show_wins_over_what_the_app_chose_before() {
     screen.frame();
     assert_eq!(cell.get(), 0);
     assert_eq!(selected(&screen), [Some(true), Some(false)]);
+}
+
+#[test]
+fn the_focus_is_told_on_the_part_of_the_bar_that_has_the_keys() {
+    let none = Modifiers::default();
+    let mut screen = screen_of(pages().with_action_button("Pin", || {}));
+    screen.key(Key::Tab, none);
+    assert_eq!(screen.focused(), "One");
+    screen.key(Key::ArrowRight, none);
+    assert_eq!(screen.focused(), "Two");
+    assert_eq!(selected(&screen), [Some(false), Some(true)]);
+    screen.key(Key::Tab, none);
+    assert_eq!(screen.focused(), "Pin");
+    screen.key(Key::Tab, none);
+    assert_eq!(screen.focused(), "In two", "the page's own");
+    let actions = |name: &str| screen.named(name).node.actions;
+    assert_eq!(actions("Two"), CLICK_FOCUS);
+    assert_eq!(actions("One"), [AccessActionKind::Click]);
+}
+
+#[test]
+fn a_part_of_the_bar_asked_for_takes_the_focus() {
+    let (count, add) = counter();
+    let add = RefCell::new(add);
+    let mut screen = screen_of(pages().with_action_button("Pin", move || (add.borrow_mut())()));
+    let id = |screen: &Screen, name: &str| screen.named(name).id;
+    let (one, two, pin) = (id(&screen, "One"), id(&screen, "Two"), id(&screen, "Pin"));
+    let inside = id(&screen, "In one");
+    assert!(screen.act(inside, AccessAction::Focus));
+    assert!(screen.act(pin, AccessAction::Focus));
+    assert_eq!(screen.focused(), "Pin");
+    screen.key(Key::Enter, Modifiers::default());
+    assert_eq!(count.get(), 1);
+    assert!(screen.act(one, AccessAction::Focus));
+    assert_eq!(screen.focused(), "One");
+    assert!(!screen.act(two, AccessAction::Focus), "it would switch");
+    assert_eq!(screen.focused(), "One");
+    assert_eq!(selected(&screen), [Some(true), Some(false)]);
+    // The view as a whole: its keys stay where they are.
+    let view = screen.role(AccessRole::Group).id;
+    assert!(screen.act(pin, AccessAction::Focus) && screen.act(view, AccessAction::Focus));
+    assert_eq!(screen.focused(), "Pin");
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn a_tab_clicked_while_the_bar_has_the_focus_leaves_it_there() {
+    let mut screen = screen_of(pages());
+    screen.key(Key::Tab, Modifiers::default());
+    assert!(screen.click("Two"));
+    assert_eq!(screen.focused(), "Two");
+    screen.key(Key::ArrowLeft, Modifiers::default());
+    assert_eq!(screen.focused(), "One");
 }
