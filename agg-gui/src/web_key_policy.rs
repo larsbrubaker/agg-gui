@@ -194,6 +194,24 @@ pub(crate) fn should_prevent_default(k: &Key, mods: Modifiers) -> bool {
     }
 }
 
+/// `mods` as the app is to see them while AltGr is down (`alt_graph`, the
+/// event's `getModifierState("AltGraph")`). Windows sends AltGr, the key that
+/// types `@`, `{` or `€` on many keyboards, as Ctrl and Alt together, and
+/// browsers pass both on; a text field would take the symbol for a shortcut
+/// and drop it. winit leaves both out for the native shells, and so does this.
+/// Ctrl or Alt by itself is the user's own: Firefox on macOS calls Option
+/// AltGraph too.
+// Only the wasm `web_adapter` calls this outside the tests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn without_alt_graph(mods: Modifiers, alt_graph: bool) -> Modifiers {
+    let both = alt_graph && mods.ctrl && mods.alt;
+    Modifiers {
+        ctrl: mods.ctrl && !both,
+        alt: mods.alt && !both,
+        ..mods
+    }
+}
+
 /// Whether the keydown is a bare Ctrl/Cmd+C or Ctrl/Cmd+X (no Shift, no Alt),
 /// the chords that run the browser's copy and cut commands. The app's handler
 /// copies into the in-process clipboard on the keydown, and the command's
@@ -275,6 +293,24 @@ mod tests {
 
     fn f(n: u8) -> Key {
         Key::F(n)
+    }
+
+    #[test]
+    fn alt_graph_types_a_symbol_and_is_not_ctrl_and_alt() {
+        let of = |ctrl, alt| Modifiers {
+            shift: true,
+            ctrl,
+            alt,
+            meta: false,
+        };
+        // AltGr on Windows: only Shift is left.
+        assert_eq!(without_alt_graph(of(true, true), true), of(false, false));
+        // Ctrl+Alt held by themselves, and Option in Firefox on macOS.
+        assert_eq!(without_alt_graph(of(true, true), false), of(true, true));
+        assert_eq!(without_alt_graph(of(false, true), true), of(false, true));
+        // The page does not get the symbol as well.
+        let mods = without_alt_graph(of(true, true), true);
+        assert!(should_prevent_default(&Key::Char('@'), mods));
     }
 
     #[test]
