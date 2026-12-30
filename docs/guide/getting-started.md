@@ -91,14 +91,14 @@ Make these the dependencies in `Cargo.toml`, so each platform gets its own shell
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-agg-gui = "0.10"
+agg-gui = "0.11"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-agg-gui = { version = "0.10", features = ["clipboard"] }
-agg-gui-shell = "0.12"
+agg-gui = { version = "0.11", features = ["clipboard"] }
+agg-gui-shell = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-agg-gui-web-shell = "0.11"
+agg-gui-web-shell = "0.12"
 wasm-bindgen = "0.2"
 ```
 

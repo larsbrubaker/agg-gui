@@ -6,11 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.12.0] - 2026-12-30
 
 ### Added
 
 - A refused motion permission is reported through `agg_gui::tilt::is_refused`.
+
+### Changed
+
+- Requires agg-gui 0.11 and agg-gui-wgpu 0.13.
 
 ### Fixed
 

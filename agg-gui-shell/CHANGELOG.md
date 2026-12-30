@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.13.0] - 2026-12-30
 
 ### Added
 
@@ -17,6 +17,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - Screen readers are told of tabs and tab lists as such.
 - A `Table`'s rows, cells and column headers are passed on to screen readers. AccessKit does not pass
   on whether a table's row is selected on Windows and macOS.
+
+### Changed
+
+- Requires agg-gui 0.11 and agg-gui-wgpu 0.13.
 
 ## [0.12.0] - 2026-12-26
 

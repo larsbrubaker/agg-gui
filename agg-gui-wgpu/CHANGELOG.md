@@ -6,12 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
-## [Unreleased]
+## [0.13.0] - 2026-12-30
 
 ### Breaking
 
 - `WgpuPipelines::solid_pipeline` and `WgpuPipelines::solid_bgl` are gone: only turned text used them,
   and it is drawn by the pipeline of shapes now.
+
+### Changed
+
+- Requires agg-gui 0.11.
 
 ### Fixed
 

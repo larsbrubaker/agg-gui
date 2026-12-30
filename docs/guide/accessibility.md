@@ -3,8 +3,8 @@
 This page shows how to make your app usable with a screen reader: which controls to name, and how
 to test that you named them all.
 
-Screen reader support came with agg-gui 0.10. **Text fields, text areas, tabs and segmented
-controls are not released yet:** they are on agg-gui's `main` branch and come with the next release.
+Screen reader support came with agg-gui 0.10; text fields, text areas, tables, tabs and segmented
+controls with 0.11.
 
 ## What your users get
 
