@@ -109,12 +109,13 @@ fn physical_key(e: &web_sys::KeyboardEvent) -> String {
 }
 
 fn modifiers_of(e: &web_sys::KeyboardEvent) -> Modifiers {
-    Modifiers {
+    let mods = Modifiers {
         shift: e.shift_key(),
         ctrl: e.ctrl_key(),
         alt: e.alt_key(),
         meta: e.meta_key(),
-    }
+    };
+    crate::web_key_policy::without_alt_graph(mods, e.get_modifier_state("AltGraph"))
 }
 
 /// Install window-level keyboard + clipboard listeners that feed an
