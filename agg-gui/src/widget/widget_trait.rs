@@ -208,6 +208,14 @@ pub trait Widget {
         false
     }
 
+    /// Whether Tab stays among the widgets in this one while its modal layer
+    /// shows: `true` for a dialog. A popup (an open list or menu) keeps the
+    /// default `false`: it holds no widgets to go to, so Tab leaves it for
+    /// the next widget of the dialog around it, or of the app.
+    fn modal_keeps_focus(&self) -> bool {
+        false
+    }
+
     /// Whether, while this widget is the active modal, pointer moves and
     /// wheel turns outside its bounds reach the widgets under the pointer as
     /// usual: their hover state and cursor (a splitter's resize pointer)

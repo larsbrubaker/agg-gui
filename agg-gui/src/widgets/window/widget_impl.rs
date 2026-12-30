@@ -276,6 +276,10 @@ impl Widget for Window {
         self.modal && self.requested_visible()
     }
 
+    fn modal_keeps_focus(&self) -> bool {
+        true
+    }
+
     fn layout(&mut self, available: Size) -> Size {
         // Pull runtime-driven flag cells (demo checkboxes → live window
         // behaviour). Read before anything else so this frame's collapse /

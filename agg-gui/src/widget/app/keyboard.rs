@@ -13,7 +13,7 @@ use crate::event::{Event, EventResult, Key, Modifiers};
 use crate::geometry::Point;
 use crate::widget::tree::{
     activate_action_at, active_modal_path, cancel_action_path, default_action_path, dispatch_event,
-    dispatch_unconsumed_key,
+    dispatch_unconsumed_key, focus_scope_path,
 };
 use crate::widget::App;
 
@@ -167,12 +167,13 @@ impl App {
     }
 
     /// Move focus to the next (or previous) focusable widget in paint order,
-    /// round and round. While a modal shows, only its own widgets count:
-    /// focus must not reach what the pointer cannot.
+    /// round and round. While a dialog shows, only its own widgets count:
+    /// focus must not reach what the pointer cannot. An open popup (a
+    /// drop-down list, a context menu) is no such limit: Tab leaves it.
     pub(super) fn advance_focus(&mut self, forward: bool) {
         self.set_focus_visible(true);
         let mut all: Vec<Vec<usize>> = Vec::new();
-        let mut within = active_modal_path(self.root.as_ref()).unwrap_or_default();
+        let mut within = focus_scope_path(self.root.as_ref()).unwrap_or_default();
         if let Some(scope) = widget_at_path_ref(self.root.as_ref(), &within) {
             collect_focusable(scope, &mut within, &mut all);
         }

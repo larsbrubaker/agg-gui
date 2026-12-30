@@ -410,6 +410,10 @@ impl Widget for ModalSheet {
         self.visible.get()
     }
 
+    fn modal_keeps_focus(&self) -> bool {
+        true
+    }
+
     /// A dialog that, while it shows, hides everything behind it from a screen
     /// reader too. It draws no title, so the app names it (`with_access_name`).
     fn access_node(&self) -> Option<AccessNode> {

@@ -155,6 +155,22 @@ pub fn active_modal_path(widget: &dyn Widget) -> Option<Vec<usize>> {
     }
 }
 
+/// Return the path to the topmost showing dialog, the widget Tab must stay in:
+/// an active modal that answers [`Widget::modal_keeps_focus`]. Found in the
+/// order of [`active_modal_path`], past any open popup inside the dialog.
+pub(crate) fn focus_scope_path(widget: &dyn Widget) -> Option<Vec<usize>> {
+    if !widget.is_visible() {
+        return None;
+    }
+    for (i, child) in widget.children().iter().enumerate().rev() {
+        if let Some(mut sub_path) = focus_scope_path(child.as_ref()) {
+            sub_path.insert(0, i);
+            return Some(sub_path);
+        }
+    }
+    (widget.has_active_modal() && widget.modal_keeps_focus()).then(Vec::new)
+}
+
 /// Path to the first visible widget, in depth-first paint order, that
 /// answers `true` to `pred`. Subtrees that own an active modal are skipped
 /// when `skip_modals` is set — the `App` uses that for the root-level
