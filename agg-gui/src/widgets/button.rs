@@ -573,7 +573,8 @@ impl Widget for Button {
             self.theme.background
         };
         let (disabled_bg, disabled_stroke, disabled_text) = Self::disabled_colors(&v);
-        // A disabled ghost button stays clear: only its label and icon dim.
+        // A disabled ghost button stays clear: only its label, its icon and
+        // an outline it was given dim.
         let clear = self.is_clear_when_disabled();
         let bg = match (enabled, clear) {
             (true, _) => base_bg,
@@ -644,7 +645,7 @@ impl Widget for Button {
             child.set_label_color(label_color);
         }
 
-        if !enabled && !clear {
+        if !enabled && (!clear || self.outlined) {
             ctx.set_stroke_color(disabled_stroke);
             ctx.set_line_width(1.0);
             ctx.begin_path();

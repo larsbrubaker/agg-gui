@@ -240,3 +240,74 @@ fn a_disabled_ghost_button_paints_no_box() {
     assert_ne!(icon, clear, "the icon still shows");
     assert_ne!(icon, full, "and is dimmed");
 }
+
+/// Paints a disabled ghost button on red and returns the picture.
+fn disabled_ghost(label: &str, outlined: bool) -> Framebuffer {
+    let font = std::sync::Arc::new(crate::text::Font::from_slice(TEST_FONT).expect("font"));
+    let mut button = Button::new(label, font)
+        .with_ghost()
+        .with_active_fn(|| false)
+        .with_enabled_fn(|| false)
+        .with_min_size(Size::new(60.0, 28.0));
+    if outlined {
+        button = button.with_outlined();
+    }
+    let used = button.layout(Size::new(100.0, 40.0));
+    button.set_bounds(Rect::new(0.0, 0.0, used.width, used.height));
+    let mut fb = Framebuffer::new(used.width as u32, used.height as u32);
+    let mut gfx = GfxCtx::new(&mut fb);
+    gfx.clear(Color::rgb(1.0, 0.0, 0.0));
+    crate::widget::paint_subtree(&mut button, &mut gfx);
+    drop(gfx);
+    fb
+}
+
+/// A ghost button that has an outline keeps it when disabled, in the colour every disabled
+/// button's outline has, and still has no fill.
+#[test]
+fn a_disabled_outlined_ghost_button_keeps_a_dimmed_outline() {
+    for visuals in [
+        crate::theme::Visuals::light(),
+        crate::theme::Visuals::dark(),
+    ] {
+        crate::theme::set_visuals(visuals.clone());
+        let fb = disabled_ghost("", true);
+        let stroke = Button::disabled_colors(&visuals).1;
+        let edge = sample(&fb, 0, fb.height() / 2);
+        let expected = [
+            stroke.r * stroke.a + 1.0 - stroke.a,
+            stroke.g * stroke.a,
+            stroke.b * stroke.a,
+        ];
+        for (got, want) in edge.iter().zip(expected) {
+            assert!(
+                (f32::from(*got) - want * 255.0).abs() <= 3.0,
+                "outline {edge:?}, not {expected:?}"
+            );
+        }
+        assert_eq!(sample(&fb, 5, fb.height() / 2)[..3], [255, 0, 0], "no fill");
+    }
+    crate::theme::set_visuals(crate::theme::Visuals::dark());
+}
+
+/// The label of a disabled ghost button is drawn, in the disabled text colour.
+#[test]
+fn a_disabled_ghost_buttons_label_is_dimmed() {
+    let visuals = crate::theme::Visuals::light();
+    crate::theme::set_visuals(visuals.clone());
+    let fb = disabled_ghost("HHHH", false);
+    let pixels = (0..fb.height()).flat_map(|y| (0..fb.width()).map(move |x| (x, y)));
+    // The background is pure red, so the least red pixel is the most covered.
+    let ink = pixels
+        .map(|(x, y)| sample(&fb, x, y))
+        .min_by_key(|p| p[0])
+        .expect("pixels");
+    let dim = Button::disabled_colors(&visuals).2;
+    let want = 255.0 * (dim.r * dim.a + 1.0 - dim.a);
+    assert!(
+        (f32::from(ink[0]) - want).abs() <= 6.0,
+        "ink {ink:?}, not {dim:?}"
+    );
+    assert!(dim != visuals.text_color, "the theme dims disabled text");
+    crate::theme::set_visuals(crate::theme::Visuals::dark());
+}

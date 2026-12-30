@@ -462,3 +462,76 @@ fn a_tipped_control_is_one_tab_stop() {
     let button = |name: &str| (AccessRole::Button, name.to_owned());
     assert_eq!(told[1..], [button("Cut"), button("Copy")]);
 }
+
+/// A control that takes focus by Tab but not by a press leaves the wrapper
+/// without it too: the press clears the focus, as it does with no tip around
+/// the control, and the keys go to nobody.
+#[test]
+fn a_press_the_wrapped_control_declines_does_not_focus_the_tooltip() {
+    use crate::widgets::{Button, FlexRow};
+    use crate::{App, WidgetBase};
+    let clicks = Rc::new(RefCell::new(0));
+    let counted = Rc::clone(&clicks);
+    let mut button = Button::new("", test_font()).on_click(move || *counted.borrow_mut() += 1);
+    let base: &mut WidgetBase = button.widget_base_mut().expect("a base");
+    base.focus_on_click = false;
+    let tipped = Tooltip::new(Box::new(button), "a tip", test_font());
+    let mut app = App::new(Box::new(FlexRow::new().add(Box::new(tipped))));
+    app.layout(Size::new(300.0, 40.0));
+    let b = app.root().children()[0].bounds();
+    let (x, y) = (b.x + b.width / 2.0, 40.0 - b.y - b.height / 2.0);
+
+    app.on_mouse_down(x, y, MouseButton::Left, Modifiers::default());
+    assert_eq!(app.focused_path(), None);
+    app.on_mouse_up(x, y, MouseButton::Left, Modifiers::default());
+    assert_eq!(*clicks.borrow(), 1, "the press was on the button");
+    assert_eq!(app.focused_path(), None);
+
+    // Tab still finds the control itself.
+    app.on_key_down(Key::Tab, Modifiers::default());
+    assert_eq!(app.focused_path(), Some(&[0, 0][..]));
+}
+
+/// A focusable control that lets presses through, so that the wrapper is the
+/// widget under them.
+struct PassesPresses(ClickChild);
+
+impl Widget for PassesPresses {
+    fn bounds(&self) -> Rect {
+        self.0.bounds()
+    }
+    fn set_bounds(&mut self, bounds: Rect) {
+        self.0.set_bounds(bounds);
+    }
+    fn children(&self) -> &[Box<dyn Widget>] {
+        self.0.children()
+    }
+    fn children_mut(&mut self) -> &mut Vec<Box<dyn Widget>> {
+        self.0.children_mut()
+    }
+    fn is_focusable(&self) -> bool {
+        true
+    }
+    fn hit_test(&self, _local_pos: Point) -> bool {
+        false
+    }
+    fn layout(&mut self, available: Size) -> Size {
+        self.0.layout(available)
+    }
+    fn paint(&mut self, _ctx: &mut dyn DrawCtx) {}
+    fn on_event(&mut self, _event: &Event) -> EventResult {
+        EventResult::Ignored
+    }
+}
+
+/// A press the control lets through lands on the wrapper, which does not take
+/// the focus in the control's place.
+#[test]
+fn a_press_through_the_wrapped_control_does_not_focus_the_tooltip() {
+    let child = PassesPresses(ClickChild::new(Arc::default()));
+    let tipped = Tooltip::new(Box::new(child), "a tip", test_font());
+    let mut app = crate::App::new(Box::new(tipped));
+    app.layout(Size::new(100.0, 40.0));
+    app.on_mouse_down(50.0, 20.0, MouseButton::Left, Modifiers::default());
+    assert_eq!(app.focused_path(), None);
+}
