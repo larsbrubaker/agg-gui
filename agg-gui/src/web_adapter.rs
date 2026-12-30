@@ -22,6 +22,7 @@ use wasm_bindgen::JsCast;
 
 use crate::cursor::CursorIcon;
 use crate::event::{Key, Modifiers};
+use crate::platform::{platform_from_name, Platform};
 
 /// Attribute that marks the web shell's hidden input element (the one the
 /// browser's input method composes into while a canvas text widget has
@@ -108,6 +109,14 @@ fn physical_key(e: &web_sys::KeyboardEvent) -> String {
     }
 }
 
+/// The platform the browser runs on, asked of the browser itself:
+/// `current_platform` knows it only once the shell has told it.
+fn browser_platform() -> Platform {
+    web_sys::window()
+        .and_then(|window| window.navigator().user_agent().ok())
+        .map_or(Platform::Other, |name| platform_from_name(&name))
+}
+
 fn modifiers_of(e: &web_sys::KeyboardEvent) -> Modifiers {
     let mods = Modifiers {
         shift: e.shift_key(),
@@ -115,7 +124,8 @@ fn modifiers_of(e: &web_sys::KeyboardEvent) -> Modifiers {
         alt: e.alt_key(),
         meta: e.meta_key(),
     };
-    crate::web_key_policy::without_alt_graph(mods, e.get_modifier_state("AltGraph"))
+    let alt_graph = e.get_modifier_state("AltGraph");
+    crate::web_key_policy::without_alt_graph(mods, alt_graph, browser_platform())
 }
 
 /// Install window-level keyboard + clipboard listeners that feed an

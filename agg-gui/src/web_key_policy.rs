@@ -18,6 +18,7 @@
 use std::cell::RefCell;
 
 use crate::event::{Key, Modifiers};
+use crate::platform::Platform;
 
 std::thread_local! {
     /// Lowercased keys an app claimed through [`claim_web_shortcut`].
@@ -39,7 +40,7 @@ const BUILT_IN_CLAIMS: [char; 5] = ['c', 'x', 'a', 'z', 'y'];
 /// app, so the browser's own action for it (Ctrl/Cmd+S "Save Page As",
 /// Ctrl/Cmd+Shift+S, Ctrl/Cmd+P print, ...) does not run. Claim only
 /// shortcuts the app handles. Alt combinations are never claimed (Alt+Left is
-/// history back; AltGr characters report Ctrl+Alt), and neither are bare
+/// history back), and neither are bare
 /// Ctrl/Cmd+C and Ctrl/Cmd+X, whose browser copy and cut commands carry the
 /// app's copy to the system clipboard. Matching ignores case.
 /// Native builds have no browser, so a claim changes nothing there.
@@ -149,7 +150,8 @@ pub fn is_web_key_claimed(key: &Key) -> bool {
 /// [`claim_web_shortcut`] or [`claim_web_key_chord`]. Bare Ctrl/Cmd+C and Ctrl/Cmd+X are still
 /// forwarded to the app but never suppressed
 /// ([`runs_browser_clipboard_command`]). Alt combos (Alt+Left = history
-/// back, AltGr chars report ctrl+alt) are never suppressed.
+/// back) are never suppressed; an AltGr symbol is no Alt combo by the time it
+/// gets here ([`without_alt_graph`]) and is suppressed as any typed character.
 ///
 /// F1 is the one F-key claimed: desktop apps bind it to their own help,
 /// and the browser's F1 (opening the browser's help page in a new tab)
@@ -195,16 +197,17 @@ pub(crate) fn should_prevent_default(k: &Key, mods: Modifiers) -> bool {
 }
 
 /// `mods` as the app is to see them while AltGr is down (`alt_graph`, the
-/// event's `getModifierState("AltGraph")`). Windows sends AltGr, the key that
+/// event's `getModifierState("AltGraph")`) in a browser on `platform`. Windows sends AltGr, the key that
 /// types `@`, `{` or `€` on many keyboards, as Ctrl and Alt together, and
 /// browsers pass both on; a text field would take the symbol for a shortcut
 /// and drop it. winit leaves both out for the native shells, and so does this.
-/// Ctrl or Alt by itself is the user's own: Firefox on macOS calls Option
-/// AltGraph too.
+/// Ctrl or Alt by itself is the user's own. So are both on a Mac, which has no
+/// AltGr: Firefox there calls Option AltGraph, and Ctrl+Option is a shortcut.
+/// The demo's own bridge has the same rule (`modifiersOf` in `demo/src/app.ts`).
 // Only the wasm `web_adapter` calls this outside the tests.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) fn without_alt_graph(mods: Modifiers, alt_graph: bool) -> Modifiers {
-    let both = alt_graph && mods.ctrl && mods.alt;
+pub(crate) fn without_alt_graph(mods: Modifiers, alt_graph: bool, platform: Platform) -> Modifiers {
+    let both = alt_graph && mods.ctrl && mods.alt && platform != Platform::MacOS;
     Modifiers {
         ctrl: mods.ctrl && !both,
         alt: mods.alt && !both,
@@ -303,14 +306,33 @@ mod tests {
             alt,
             meta: false,
         };
+        let on_windows = |mods, alt_graph| without_alt_graph(mods, alt_graph, Platform::Windows);
         // AltGr on Windows: only Shift is left.
-        assert_eq!(without_alt_graph(of(true, true), true), of(false, false));
-        // Ctrl+Alt held by themselves, and Option in Firefox on macOS.
-        assert_eq!(without_alt_graph(of(true, true), false), of(true, true));
-        assert_eq!(without_alt_graph(of(false, true), true), of(false, true));
+        assert_eq!(on_windows(of(true, true), true), of(false, false));
+        // Ctrl+Alt held by themselves, and either one with AltGr.
+        assert_eq!(on_windows(of(true, true), false), of(true, true));
+        assert_eq!(on_windows(of(false, true), true), of(false, true));
+        assert_eq!(on_windows(of(true, false), true), of(true, false));
         // The page does not get the symbol as well.
-        let mods = without_alt_graph(of(true, true), true);
+        let mods = on_windows(of(true, true), true);
         assert!(should_prevent_default(&Key::Char('@'), mods));
+    }
+
+    /// Firefox on macOS reports Option as AltGraph: Ctrl+Option, with Shift or
+    /// Cmd too, still reaches the app whole.
+    #[test]
+    fn ctrl_option_on_a_mac_is_a_shortcut() {
+        for (shift, meta) in [(false, false), (true, false), (false, true)] {
+            for ctrl in [false, true] {
+                let mods = Modifiers {
+                    shift,
+                    ctrl,
+                    alt: true,
+                    meta,
+                };
+                assert_eq!(without_alt_graph(mods, true, Platform::MacOS), mods);
+            }
+        }
     }
 
     #[test]

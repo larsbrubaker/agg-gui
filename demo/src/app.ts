@@ -221,14 +221,33 @@ canvas.addEventListener("wheel", (e) => {
   (wasmModule["on_mouse_wheel"] as WheelFn)(x, y, delta_y);
 }, { passive: false });
 
+const IS_APPLE = /mac|iphone|ipad|ios/i.test(detectClientPlatform());
+
+/**
+ * The modifiers the app is to see: AltGr on Windows arrives as Ctrl+Alt, which
+ * would make a shortcut of the symbol it types. Firefox on macOS calls Option
+ * AltGraph, and Ctrl+Option there is the user's own. The same rule as
+ * `without_alt_graph` in agg-gui's `web_key_policy.rs`.
+ */
+function modifiersOf(e: KeyboardEvent) {
+  const altGr = !IS_APPLE && e.ctrlKey && e.altKey && e.getModifierState("AltGraph");
+  return {
+    shift: e.shiftKey,
+    ctrl: e.ctrlKey && !altGr,
+    alt: e.altKey && !altGr,
+    meta: e.metaKey,
+  };
+}
+
 function forwardKeyDown(e: KeyboardEvent, fromMobileTextInput = false) {
   if (!wasmModule) return;
+  const mods = modifiersOf(e);
   if (
     fromMobileTextInput &&
     e.key.length === 1 &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !e.altKey
+    !mods.ctrl &&
+    !mods.meta &&
+    !mods.alt
   ) {
     // Printable key on the hidden textarea: let the browser's DEFAULT text
     // insertion run. Do NOT call preventDefault here — canceling keydown also
@@ -245,7 +264,7 @@ function forwardKeyDown(e: KeyboardEvent, fromMobileTextInput = false) {
   }
   // Ctrl+V / Meta+V: don't intercept here — we handle paste via the 'paste'
   // DOM event so we get the system clipboard text synchronously.
-  if ((e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "V")) return;
+  if ((mods.ctrl || mods.meta) && (e.key === "v" || e.key === "V")) return;
   // Plain Ctrl+C / Meta+C and Ctrl+X / Meta+X: forward to the app FIRST so it
   // copies or cuts the current selection into its internal clipboard buffer
   // (on_key_down runs synchronously, ahead of the browser's default action),
@@ -261,12 +280,12 @@ function forwardKeyDown(e: KeyboardEvent, fromMobileTextInput = false) {
   // capture-all preventDefault below, exactly as before — otherwise we'd let
   // their browser defaults through and regress that behaviour.
   if (
-    (e.ctrlKey || e.metaKey) &&
-    !e.shiftKey &&
-    !e.altKey &&
+    (mods.ctrl || mods.meta) &&
+    !mods.shift &&
+    !mods.alt &&
     (e.key === "c" || e.key === "C" || e.key === "x" || e.key === "X")
   ) {
-    (wasmModule["on_key_down"] as KeyFn)(e.key, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+    (wasmModule["on_key_down"] as KeyFn)(e.key, mods.shift, mods.ctrl, mods.alt, mods.meta);
     return;
   }
   // Capture Tab. The canvas hosts a full application that owns Tab: it is a
@@ -280,7 +299,7 @@ function forwardKeyDown(e: KeyboardEvent, fromMobileTextInput = false) {
   // OS/browser-reserved (unaffected by preventDefault on plain Tab), and
   // clicking outside the canvas still moves focus away.
   e.preventDefault();
-  (wasmModule["on_key_down"] as KeyFn)(e.key, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+  (wasmModule["on_key_down"] as KeyFn)(e.key, mods.shift, mods.ctrl, mods.alt, mods.meta);
 }
 
 canvas.addEventListener("keydown", (e) => forwardKeyDown(e));
