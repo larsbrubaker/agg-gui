@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Breaking
+
+- `WgpuPipelines::solid_pipeline` and `WgpuPipelines::solid_bgl` are gone: only turned text used them,
+  and it is drawn by the pipeline of shapes now.
+
+### Fixed
+
+- Text drawn through a rotation or a shear has smoothed edges. They were steps.
+- Curves are divided for the transform they are drawn through, as in agg-gui's software renderers.
+  On a 2x screen they had half the points they should, and round shapes drawn through a scale showed
+  corners.
+
 ## [0.12.0] - 2026-12-26
 
 ### Changed

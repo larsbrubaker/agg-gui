@@ -70,6 +70,17 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - `Table` has a `WidgetBase`, so `with_access_name`, `with_tooltip` and `with_origin` work on it.
   Directly in an `AbsoluteLayout` or `GroupBox` it is now placed by `with_origin`, as other widgets
   are, and no longer where `set_bounds` put it.
+- `grid::GridView::mirrored` runs a grid's columns from right to left, as in a sheet of Hebrew or
+  Arabic. Spans, areas, panes and hits are where things are on screen, so painting and hit testing
+  need no change.
+- `grid::LineSizes::space_before` keeps a line of a grid apart from the one before it: the margins
+  between the pages of a sheet, or room above each group of a list. It is 0 unless you say otherwise.
+- `draw_ctx::defaults::append_arc_for`, `append_circle_for` and `append_rounded_rect_for`, for a renderer of
+  your own: they divide a round shape for the transform it will be drawn through, which
+  `curve_approximation_scale` measures. `GlyphCache::get_or_insert_smoothed` gives a glyph with a
+  smoothed edge, made under a `GlyphStretch`.
+- `Widget::modal_keeps_focus`: a modal widget of your own that has several controls returns `true`, so
+  that Tab goes round them. The default is `false`, for a popup, which Tab leaves.
 
 ### Changed
 
@@ -89,6 +100,10 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   that keeps a press or a drag has to end it on `Event::MouseCaptureLost` too, not only on `MouseUp`,
   or it comes back still pressed. A drag of your own that
   has to go on while its widget is hidden must be held by a widget that stays visible.
+- While a `ModalSheet` shows, Tab and Ctrl+Tab go round its own widgets, also in one made with
+  `with_key_passthrough`. Tab was lost there, and Ctrl+Tab went on to the widgets behind the sheet.
+- A `Tooltip` takes no focus itself. A control in one was two Tab stops, the first of which took no
+  keys: a test of your app that counts Tab presses needs one fewer for each.
 - `find_widget_by_id`, `find_widget_by_id_mut` and `find_widget_by_type` prefer a widget outside
   hidden subtrees, where they took the first in paint order.
 - `TextArea::selection()`, `TextArea::selected_text()` and its `Widget::text_selection` give ends
@@ -104,6 +119,13 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- Symbols typed with AltGr (`@`, `{`, `€`) reach text fields in browsers on Windows, which report the
+  key as Ctrl and Alt together. A field took them for shortcuts and dropped them.
+- Circles, arcs and rounded rectangles drawn larger than their own units, through a scale or a zoom,
+  are round. They showed the corners of the segments they are made of.
+- A disabled ghost button stays clear, with its label and icon dimmed. It was drawn as a filled box.
+- `GlyphCache` has a bound (about 20 MB) and is emptied when it is met. It grew without end while text
+  was zoomed.
 - The keyboard focus, the pointer and a held press stay in their place when a list whose widgets have
   a `WidgetBase` is dropped and built again. The app knew widgets by their heap address alone, and new
   rows often get the old ones' addresses in another order: Enter could press another row's button, and
