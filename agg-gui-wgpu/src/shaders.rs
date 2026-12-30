@@ -10,34 +10,9 @@
 //! `#[repr(C)]` structs defined in `pipelines.rs`.
 
 // ---------------------------------------------------------------------------
-// Solid color pipeline (flat fill / stroke)
-// ---------------------------------------------------------------------------
-// group(0) binding(0): SolidUniforms { resolution, pad, color }
-
-pub(crate) const SOLID_WGSL: &str = "
-struct SolidUniforms {
-    resolution: vec2<f32>,
-    pad: vec2<f32>,
-    color: vec4<f32>,
-}
-@group(0) @binding(0) var<uniform> u: SolidUniforms;
-
-struct VIn { @location(0) pos: vec2<f32> }
-struct VOut { @builtin(position) clip_pos: vec4<f32> }
-
-@vertex fn vs_main(in: VIn) -> VOut {
-    let ndc = (in.pos / u.resolution) * 2.0 - 1.0;
-    return VOut(vec4<f32>(ndc, 0.0, 1.0));
-}
-@fragment fn fs_main() -> @location(0) vec4<f32> {
-    return u.color;
-}
-";
-
-// ---------------------------------------------------------------------------
 // AA solid color pipeline (tess2 edge-flag halo strips)
 // ---------------------------------------------------------------------------
-// Same uniforms as solid; extra per-vertex alpha attribute for analytic AA.
+// One colour; a per-vertex alpha attribute for analytic AA.
 // group(0) binding(0): SolidUniforms { resolution, pad, color }
 
 pub(crate) const AA_SOLID_WGSL: &str = "

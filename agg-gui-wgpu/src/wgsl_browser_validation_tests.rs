@@ -30,7 +30,6 @@ use crate::wgsl_uniformity::check_module;
 fn registry() -> Vec<(&'static str, &'static str)> {
     use crate::shaders::*;
     vec![
-        ("SOLID_WGSL", SOLID_WGSL),
         ("AA_SOLID_WGSL", AA_SOLID_WGSL),
         ("AA_TEXTURE_WGSL", AA_TEXTURE_WGSL),
         ("GRADIENT_WGSL", GRADIENT_WGSL),

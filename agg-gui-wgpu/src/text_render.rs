@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use agg_gui::color::Color;
 use agg_gui::draw_ctx::DrawCtx;
-use agg_gui::gl_renderer::AaTexVertex;
+use agg_gui::gl_renderer::{AaTexVertex, GlyphStretch};
 use agg_gui::text::{with_shaped_glyphs_with, TextShapeHints};
 
 use crate::lcd_tiles::{upload_lcd_tiles, write_lcd_tiles, LcdTile};
@@ -151,15 +151,16 @@ impl WgpuGfxCtx {
         hints: &TextShapeHints,
     ) {
         let ctm = *self.ctm();
-        let ctm_scale = (ctm.sx * ctm.sx + ctm.shy * ctm.shy).sqrt().max(1e-6);
         let font_size = self.font_size;
         let width_scale = agg_gui::font_settings::current_width();
         let italic_shear =
             agg_gui::font_settings::current_faux_italic() / 3.0 + font.faux_italic_shear();
         let hint_y = agg_gui::font_settings::hinting_enabled();
         let interval_px = agg_gui::font_settings::current_interval() * font_size;
-        let tess_size = font_size * ctm_scale;
-        let inv_scale = 1.0 / ctm_scale;
+        let Some((stretch, turn)) = stretch_and_turn(&ctm, font_size, width_scale, italic_shear)
+        else {
+            return; // Squashed flat: there is nothing to see.
+        };
 
         let mut all_verts: Vec<AaTexVertex> = Vec::new();
         let mut all_idx: Vec<u32> = Vec::new();
@@ -177,17 +178,15 @@ impl WgpuGfxCtx {
 
                 if let Some(cached) =
                     self.glyph_cache
-                        .get_or_insert_smoothed(render_font, glyph.glyph_id, tess_size)
+                        .get_or_insert_smoothed(render_font, glyph.glyph_id, stretch)
                 {
                     let base = all_verts.len() as u32;
+                    let (mut origin_x, mut origin_y) = (gx, gy);
+                    ctm.transform(&mut origin_x, &mut origin_y);
                     for v in &cached.verts {
-                        let vx_f64 = v.pos[0] as f64 * inv_scale;
-                        let vy_f64 = v.pos[1] as f64 * inv_scale;
-                        let (mut px, mut py) = (
-                            gx + vx_f64 * width_scale + vy_f64 * italic_shear,
-                            gy + vy_f64,
-                        );
-                        ctm.transform(&mut px, &mut py);
+                        let (vx, vy) = (f64::from(v.pos[0]), f64::from(v.pos[1]));
+                        let px = origin_x + turn[0][0] * vx + turn[1][0] * vy;
+                        let py = origin_y + turn[0][1] * vx + turn[1][1] * vy;
                         all_verts.push(AaTexVertex {
                             pos: [px as f32, py as f32],
                             uv: v.uv,
@@ -541,6 +540,34 @@ impl WgpuGfxCtx {
 
         result
     }
+}
+
+/// What `ctm` does to a glyph of `font_size` that is widened by `width_scale`
+/// and leant by `italic_shear`, in two steps: the stretch its smoothed mesh is
+/// made under, and the turn that places it, as the device directions of the
+/// mesh's x and y axes. The turn keeps lengths, so the mesh's one-pixel edges
+/// stay so whatever the scales are. `None` when the glyph is squashed flat.
+fn stretch_and_turn(
+    ctm: &agg_gui::TransAffine,
+    font_size: f64,
+    width_scale: f64,
+    italic_shear: f64,
+) -> Option<(GlyphStretch, [[f64; 2]; 2])> {
+    // Where the glyph's x and y axes go, one em of each.
+    let em = |x: f64, y: f64| {
+        [
+            font_size * (ctm.sx * x + ctm.shx * y),
+            font_size * (ctm.shy * x + ctm.sy * y),
+        ]
+    };
+    let (across, up) = (em(width_scale, 0.0), em(italic_shear, 1.0));
+    let xx = across[0].hypot(across[1]);
+    let x_axis = across.map(|v| v / xx);
+    let xy = x_axis[0] * up[0] + x_axis[1] * up[1];
+    let rest = [up[0] - xy * x_axis[0], up[1] - xy * x_axis[1]];
+    let yy = rest[0].hypot(rest[1]);
+    let y_axis = rest.map(|v| v / yy);
+    (xx > 1e-6 && yy > 1e-6).then_some((GlyphStretch { xx, xy, yy }, [x_axis, y_axis]))
 }
 
 /// Where the outline path puts a glyph's baseline, in the context's own

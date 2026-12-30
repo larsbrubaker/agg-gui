@@ -26,7 +26,7 @@ mod halo_aa_tesselator_tests;
 pub mod tess2_bridge;
 
 pub use aa_texture_mesh::{tessellate_path_aa_texture, AaTexVertex};
-pub use glyph_cache::GlyphCache;
+pub use glyph_cache::{GlyphCache, GlyphStretch};
 pub use tess2_bridge::{
     agg_path_to_contours, expand_aa_halo, install_tess_panic_logger, tessellate_circle,
     tessellate_fill, tessellate_interior, tessellate_interior_with_rule, tessellate_path,

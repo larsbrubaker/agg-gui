@@ -34,6 +34,8 @@ enum Place {
     Rotate(f64),
     /// A horizontal shear (`shx`) on top of the scale, no rotation.
     Shear(f64),
+    /// Scaled by different amounts across and up the text, then turned.
+    Uneven(f64, f64, f64),
     Plain,
 }
 
@@ -47,6 +49,10 @@ fn apply(ctx: &mut dyn DrawCtx, place: Place, scale: f64) {
             t.shx = k;
             // Same translate and scale as above, plus the shear.
             ctx.set_transform(t);
+        }
+        Place::Uneven(deg, across, up) => {
+            ctx.rotate(deg.to_radians());
+            ctx.scale(across, up);
         }
         Place::Plain => {}
     }
@@ -98,6 +104,10 @@ impl Ink {
 }
 
 fn software(place: Place, scale: f64, font: &Arc<Font>) -> Ink {
+    software_text("HHHH", place, scale, font)
+}
+
+fn software_text(text: &str, place: Place, scale: f64, font: &Arc<Font>) -> Ink {
     let side = (LOGICAL as f64 * scale) as u32;
     let mut fb = Framebuffer::new(side, side);
     {
@@ -108,7 +118,7 @@ fn software(place: Place, scale: f64, font: &Arc<Font>) -> Ink {
         ctx.set_font_size(12.0);
         ctx.set_fill_color(Color::rgba(0.0, 0.0, 0.0, 1.0));
         apply(&mut ctx, place, scale);
-        DrawCtx::fill_text(&mut ctx, "HHHH", -20.0, -4.0);
+        DrawCtx::fill_text(&mut ctx, text, -20.0, -4.0);
     }
     Ink::from_rgba_top_first(&fb.pixels_flipped(), side, side)
 }
@@ -136,12 +146,21 @@ fn wgpu_ctx(
 }
 
 fn wgpu_render(place: Place, scale: f64, font: &Arc<Font>) -> Option<(Ink, Vec<u8>)> {
+    wgpu_render_text("HHHH", place, scale, font)
+}
+
+fn wgpu_render_text(
+    text: &str,
+    place: Place,
+    scale: f64,
+    font: &Arc<Font>,
+) -> Option<(Ink, Vec<u8>)> {
     let (device, queue) = try_device()?;
     let side = (LOGICAL as f64 * scale) as u32;
     let target = Target::new(Arc::clone(&device), Arc::clone(&queue), side, side);
     let mut ctx = wgpu_ctx(&device, &queue, side, font);
     apply(&mut ctx, place, scale);
-    ctx.fill_text("HHHH", -20.0, -4.0);
+    ctx.fill_text(text, -20.0, -4.0);
     ctx.flush_to_surface(&target.view);
     let data = target.read();
     if let Ok(dir) = std::env::var("AGG_GUI_CAPTURE_DIR") {
@@ -164,10 +183,17 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     let sw = software(place, scale, &font);
     let g = gpu.stats().expect("wgpu drew no ink");
     let s = sw.stats().expect("software drew no ink");
-    // The two rasterisers' anti-aliasing puts an edge pixel in or out, and
-    // shades some edges a little differently, which moves the centroid of a
-    // long text without moving a letter: both agree to one pixel. Pixel for
-    // pixel is `turned_text_is_smoothed_as_the_software_backends_is`.
+    // The two rasterisers' anti-aliasing puts an edge pixel in or out: the box
+    // agrees to one pixel and the centroid to three quarters of one. At a
+    // quarter turn the centroid is 0.8 off. An 'H' has the ends of its bar in
+    // line with a stem's corners, tess2 puts that side of the stem on
+    // triangles with no area, and `tessellate_path_aa_texture` gives those no
+    // fade, so the stem loses its partly covered pixels there. That is a fault
+    // of the mesh, for shapes as for text, and the limit is 0.75 once it is mended.
+    let centroid = match place {
+        Place::Rotate(90.0) => 0.85,
+        _ => 0.75,
+    };
     for (i, name) in [
         "min x",
         "max x",
@@ -180,7 +206,7 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     .enumerate()
     {
         assert!(
-            (g[i] - s[i]).abs() <= 1.0,
+            (g[i] - s[i]).abs() <= if i < 4 { 1.0 } else { centroid },
             "{place:?} at {scale}x: ink {name} is {} on wgpu and {} on the software \
              backend (wgpu {g:?}, software {s:?})",
             g[i],
@@ -244,6 +270,35 @@ fn turned_text_is_smoothed_as_the_software_backends_is() {
                 100.0 * apart / ink
             );
         }
+    }
+}
+
+/// Text stretched one way has edges one device pixel soft both ways. The
+/// dashes' long edges are all there is to see: they match the software
+/// backend's, which a fade stretched with the letters (several pixels wide,
+/// or a fraction of one) does not.
+#[test]
+fn turned_text_with_uneven_scale_has_edges_one_pixel_soft() {
+    let font = font();
+    for place in [
+        Place::Uneven(90.0, 1.0, 4.0),
+        Place::Uneven(30.0, 1.0, 4.0),
+        Place::Uneven(30.0, 4.0, 1.0),
+        Place::Uneven(-60.0, -1.0, 6.0),
+    ] {
+        let Some((gpu, _)) = wgpu_render_text("\u{2014}\u{2014}", place, 1.0, &font) else {
+            eprintln!("SKIP: no GPU adapter");
+            return;
+        };
+        let sw = software_text("\u{2014}\u{2014}", place, 1.0, &font);
+        let pairs = gpu.dark.iter().zip(&sw.dark);
+        let apart: f64 = pairs.map(|(g, s)| f64::from(g.abs_diff(*s))).sum();
+        let ink: f64 = sw.dark.iter().map(|d| f64::from(*d)).sum();
+        assert!(
+            apart < 0.2 * ink,
+            "{place:?}: {:.0}% of the ink is elsewhere",
+            100.0 * apart / ink
+        );
     }
 }
 

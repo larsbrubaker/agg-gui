@@ -20,14 +20,14 @@ use bytemuck::{Pod, Zeroable};
 use crate::bind_group_layouts::{mk_tex1_bgl, mk_tex2_bgl, mk_uniform_bgl};
 use crate::shaders::{
     AA_SOLID_WGSL, AA_TEXTURE_WGSL, GRADIENT_WGSL, LAYER_WGSL, LCB_FLATTEN_WGSL, LCB_WGSL,
-    LCD_WGSL, SOLID_WGSL, TEXT_GRAY_WGSL, TEX_DOWNSAMPLE_3X_WGSL, TEX_DOWNSAMPLE_4X_WGSL, TEX_WGSL,
+    LCD_WGSL, TEXT_GRAY_WGSL, TEX_DOWNSAMPLE_3X_WGSL, TEX_DOWNSAMPLE_4X_WGSL, TEX_WGSL,
 };
 
 // ---------------------------------------------------------------------------
 // Uniform structs (byte layouts must exactly match WGSL structs in shaders.rs)
 // ---------------------------------------------------------------------------
 
-/// 32-byte uniform block for the solid and AA-solid pipelines.
+/// 32-byte uniform block for the AA-solid pipeline.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct SolidUniforms {
@@ -158,10 +158,6 @@ const BLEND_PREMUL: wgpu::BlendState = wgpu::BlendState {
 /// `pub(crate)` so external code can hold a `&WgpuPipelines` but cannot
 /// reach in and rebuild individual pipelines.
 pub struct WgpuPipelines {
-    // ── Solid colour ─────────────────────────────────────────────────────────
-    pub solid_pipeline: wgpu::RenderPipeline,
-    pub solid_bgl: wgpu::BindGroupLayout,
-
     // ── AA solid colour (per-vertex alpha from tess2 halo strip) ─────────────
     pub aa_solid_pipeline: wgpu::RenderPipeline,
     pub aa_solid_bgl: wgpu::BindGroupLayout,
@@ -286,7 +282,6 @@ impl WgpuPipelines {
         });
 
         // ── Shader modules ───────────────────────────────────────────────────
-        let solid_sm = mk_shader(device, "solid", SOLID_WGSL);
         let aa_solid_sm = mk_shader(device, "aa_solid", AA_SOLID_WGSL);
         let gradient_sm = mk_shader(device, "gradient", GRADIENT_WGSL);
         let aa_texture_sm = mk_shader(device, "aa_texture", AA_TEXTURE_WGSL);
@@ -296,7 +291,6 @@ impl WgpuPipelines {
         let lcb_sm = mk_shader(device, "lcb", LCB_WGSL);
 
         // ── Bind group layouts ───────────────────────────────────────────────
-        let solid_bgl = mk_uniform_bgl(device, "solid", size_of::<SolidUniforms>() as u64);
         let aa_solid_bgl = mk_uniform_bgl(device, "aa_solid", size_of::<SolidUniforms>() as u64);
         let gradient_bgl0 = mk_uniform_bgl(
             device,
@@ -317,7 +311,6 @@ impl WgpuPipelines {
         let lcb_bgl1 = mk_tex2_bgl(device, "lcb1");
 
         // ── Pipeline layouts ─────────────────────────────────────────────────
-        let solid_pl = mk_layout(device, "solid", &[&solid_bgl]);
         let aa_solid_pl = mk_layout(device, "aa_solid", &[&aa_solid_bgl]);
         let gradient_pl = mk_layout(device, "gradient", &[&gradient_bgl0, &gradient_bgl1]);
         let aa_texture_pl = mk_layout(device, "aa_texture", &[&aa_texture_bgl0, &aa_texture_bgl1]);
@@ -329,11 +322,6 @@ impl WgpuPipelines {
         // ── Shared vertex attribute slices ───────────────────────────────────
         // Defined once here so that every VertexBufferLayout below can borrow them
         // without moving them (they outlive all the pipeline create calls below).
-        let pos2_attrs = [wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: 0,
-            shader_location: 0,
-        }];
         let pos2_alpha_attrs = [
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x2,
@@ -362,11 +350,6 @@ impl WgpuPipelines {
         // Convenience closures — return a fresh VertexBufferLayout borrowing the
         // attribute arrays above.  Closures rather than values avoid requiring
         // VertexBufferLayout to be Copy (it only derives Clone).
-        let vbl_pos2 = || wgpu::VertexBufferLayout {
-            array_stride: 8,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &pos2_attrs,
-        };
         let vbl_pos2_alpha = || wgpu::VertexBufferLayout {
             array_stride: 12,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -379,18 +362,6 @@ impl WgpuPipelines {
         };
 
         // ── Render pipelines ─────────────────────────────────────────────────
-        let solid_pipeline = build_pipeline(
-            device,
-            "solid",
-            &solid_pl,
-            &solid_sm,
-            &solid_sm,
-            &[vbl_pos2()],
-            surface_format,
-            Some(BLEND_STANDARD),
-            wgpu::ColorWrites::ALL,
-            sample_count,
-        );
         let aa_solid_pipeline = build_pipeline(
             device,
             "aa_solid",
@@ -597,8 +568,6 @@ impl WgpuPipelines {
         );
 
         Self {
-            solid_pipeline,
-            solid_bgl,
             aa_solid_pipeline,
             aa_solid_bgl,
             aa_texture_pipeline,

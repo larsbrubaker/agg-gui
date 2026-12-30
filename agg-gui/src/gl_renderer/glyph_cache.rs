@@ -22,12 +22,17 @@
 //! * **Glyph-local coordinates** — the CTM is applied at draw time
 //!   (`transform_pt(pen_x + vx, y + vy)`), which is correct for any affine
 //!   transform including rotation.
-//! * **`None` entries are cached too** — so glyphs without smoothed (space,
+//! * **`None` entries are cached too** — so glyphs without an outline (space,
 //!   tab) never re-enter the shaper.
-//! * The cache is **never cleared between frames** (`reset()` must NOT call
-//!   `glyph_cache.clear()`); it grows until the widget tree changes fonts or
-//!   sizes, then entries for the old parameters simply become dead weight
-//!   (acceptable for typical UI workloads).
+//! * The cache is **not cleared between frames** (`reset()` must NOT call
+//!   `glyph_cache.clear()`), but it has a bound: text that zooms or turns
+//!   without end asks for a new size on every frame. The mesh that would take
+//!   it past [`MAX_VERTICES`] empties it first, and the glyphs still in use
+//!   come back as they are drawn. That is safe in the middle of a frame: a
+//!   mesh is lent only until the next lookup, so callers copy its vertices.
+//! * **Smoothed meshes are made in device pixels** ([`GlyphStretch`]): their
+//!   edges are soft over one unit, so a stretch goes into the mesh and only
+//!   the turn, which keeps lengths, is left for the caller.
 
 use std::collections::HashMap;
 
@@ -63,6 +68,33 @@ pub struct SmoothGlyph {
     pub indices: Vec<u32>,
 }
 
+/// How a glyph's em square lies in device pixels before it is turned: the
+/// glyph point `(x, y)`, in ems, goes to `(xx * x + xy * y, yy * y)`. Any
+/// transform is such a stretch followed by a turn (or a mirroring turn),
+/// which keeps lengths, so a one-pixel edge stays one pixel wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphStretch {
+    pub xx: f64,
+    pub xy: f64,
+    pub yy: f64,
+}
+
+impl GlyphStretch {
+    /// Steps per pixel a stretch is rounded to. Rounding errors, which differ
+    /// from angle to angle, then do not make a mesh of their own for each
+    /// angle of turning text; a glyph moves by less than one can see.
+    const STEPS: f64 = 256.0;
+
+    fn in_steps(self) -> [i64; 3] {
+        [self.xx, self.xy, self.yy].map(|v| (v * Self::STEPS).round() as i64)
+    }
+}
+
+/// The vertices the cache holds at most, a glyph with no outline counting as
+/// one. Smoothed letters have some hundreds each, so this is thousands of
+/// letters, in about 20 MB.
+pub const MAX_VERTICES: usize = 1 << 20;
+
 /// Per-frame glyph vertex cache shared by one [`GlGfxCtx`] instance.
 ///
 /// Create once alongside `GlGfxCtx::new` and keep alive for the lifetime of
@@ -71,7 +103,11 @@ pub struct GlyphCache {
     /// `None` entries represent glyphs with no visible outline (spaces, tabs).
     entries: HashMap<GlyphKey, Option<CachedGlyph>>,
     /// The same with smoothed edges.
-    smoothed: HashMap<GlyphKey, Option<SmoothGlyph>>,
+    smoothed: HashMap<SmoothKey, Option<SmoothGlyph>>,
+    /// Vertices held, by the count of [`MAX_VERTICES`].
+    held: usize,
+    /// [`MAX_VERTICES`]; tests set less.
+    max_vertices: usize,
 }
 
 impl GlyphCache {
@@ -80,6 +116,8 @@ impl GlyphCache {
         GlyphCache {
             entries: HashMap::new(),
             smoothed: HashMap::new(),
+            held: 0,
+            max_vertices: MAX_VERTICES,
         }
     }
 
@@ -93,33 +131,46 @@ impl GlyphCache {
             glyph_id,
             size_bits: size.to_bits(),
         };
-        self.entries
-            .entry(key)
-            .or_insert_with(|| tessellate_glyph(font, glyph_id, size))
-            .as_ref()
+        if !self.entries.contains_key(&key) {
+            let mesh = tessellate_glyph(font, glyph_id, size);
+            self.make_room(mesh.as_ref().map_or(0, |m| m.verts.len()));
+            self.entries.insert(key.clone(), mesh);
+        }
+        self.entries.get(&key)?.as_ref()
     }
 
-    /// The mesh for `(font, glyph_id, size)` with smoothed edges, as
+    /// The mesh for a glyph under `stretch` with smoothed edges, as
     /// [`tessellate_path_aa_texture`] makes one for a shape. Its edges are
-    /// smooth over one unit, so tessellate at the size in device pixels and
-    /// place the vertices with a transform that does not scale: they may be
-    /// turned. Tessellated on first access; `None` for glyphs with no visible
-    /// outline.
+    /// smooth over one unit, one device pixel: place the vertices with a
+    /// transform that does not scale. They may be turned. Tessellated on first
+    /// access; `None` for glyphs with no visible outline.
     pub fn get_or_insert_smoothed(
         &mut self,
         font: &Font,
         glyph_id: u16,
-        size: f64,
+        stretch: GlyphStretch,
     ) -> Option<&SmoothGlyph> {
-        let key = GlyphKey {
+        let key = SmoothKey {
             font_shape_id: font.shape_id(),
             glyph_id,
-            size_bits: size.to_bits(),
+            stretch: stretch.in_steps(),
         };
-        self.smoothed
-            .entry(key)
-            .or_insert_with(|| tessellate_smoothed(font, glyph_id, size))
-            .as_ref()
+        if !self.smoothed.contains_key(&key) {
+            let mesh = tessellate_smoothed(font, glyph_id, stretch);
+            self.make_room(mesh.as_ref().map_or(0, |m| m.verts.len()));
+            self.smoothed.insert(key.clone(), mesh);
+        }
+        self.smoothed.get(&key)?.as_ref()
+    }
+
+    /// Count a mesh of `vertices` as held, dropping every other one first if
+    /// they do not all fit.
+    fn make_room(&mut self, vertices: usize) {
+        let vertices = vertices.max(1);
+        if self.held + vertices > self.max_vertices {
+            self.clear();
+        }
+        self.held += vertices;
     }
 
     /// Number of entries (including None entries for non-outline glyphs).
@@ -138,6 +189,7 @@ impl GlyphCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.smoothed.clear();
+        self.held = 0;
     }
 }
 
@@ -160,6 +212,14 @@ struct GlyphKey {
     /// Exact bit pattern of the `f64` size — guarantees identical sizes share
     /// a single entry even under floating-point representation.
     size_bits: u64,
+}
+
+/// As [`GlyphKey`], with the [`GlyphStretch`] in rounded steps for the size.
+#[derive(Hash, Eq, PartialEq, Clone)]
+struct SmoothKey {
+    font_shape_id: u64,
+    glyph_id: u16,
+    stretch: [i64; 3],
 }
 
 /// Tessellate one glyph's outline at origin (0, 0) and return the mesh,
@@ -196,12 +256,19 @@ fn tessellate_glyph(font: &Font, glyph_id: u16, size: f64) -> Option<CachedGlyph
     Some(CachedGlyph { verts, indices })
 }
 
-/// One glyph's outline at origin (0, 0) as a font means it: filled non-zero,
-/// so strokes that overlap are one shape, with no edges inside it.
-fn tessellate_smoothed(font: &Font, glyph_id: u16, size: f64) -> Option<SmoothGlyph> {
+/// One glyph's outline at origin (0, 0), under `stretch`, as a font means it:
+/// filled non-zero, so strokes that overlap are one shape, with no edges
+/// inside it.
+fn tessellate_smoothed(font: &Font, glyph_id: u16, stretch: GlyphStretch) -> Option<SmoothGlyph> {
+    let GlyphStretch { xx, xy, yy } = stretch;
+    // Curves are flattened at the larger scale, fine enough for both.
+    let size = xx.abs().max(yy.abs());
     let mut path = PathStorage::new();
     for contour in flatten_glyph_at_origin(font, glyph_id, size)? {
-        let mut points = contour.iter().map(|p| (f64::from(p[0]), f64::from(p[1])));
+        let mut points = contour.iter().map(|p| {
+            let (x, y) = (f64::from(p[0]) / size, f64::from(p[1]) / size);
+            (xx * x + xy * y, yy * y)
+        });
         let Some((x, y)) = points.next() else {
             continue;
         };
@@ -285,6 +352,67 @@ mod tests {
             1,
             "None is cached to avoid re-entering the shaper"
         );
+    }
+
+    /// The smoothed mesh of 'O' at `size` pixels an em, copied as a caller does.
+    fn smoothed_o(cache: &mut GlyphCache, font: &Font, size: f64) -> Vec<AaTexVertex> {
+        let gid = crate::text::shape_glyphs(font, "O", 14.0)[0].glyph_id;
+        let stretch = GlyphStretch {
+            xx: size,
+            xy: 0.0,
+            yy: size,
+        };
+        let mesh = cache.get_or_insert_smoothed(font, gid, stretch);
+        mesh.expect("O has an outline").verts.clone()
+    }
+
+    /// Text that zooms without end asks for a new size every frame: the cache
+    /// stays within its bound, hands out the same mesh after it has dropped
+    /// it, and holds even glyphs with no outline to the bound.
+    #[test]
+    fn endless_zooming_keeps_the_cache_within_its_bound() {
+        let font = test_font();
+        let mut cache = GlyphCache::new();
+        let first = smoothed_o(&mut cache, &font, 14.0);
+        cache.max_vertices = 20 * first.len();
+        let gid = crate::text::shape_glyphs(&font, "O", 14.0)[0].glyph_id;
+        let space = crate::text::shape_glyphs(&font, " ", 14.0)[0].glyph_id;
+        let mut dropped = false;
+        for frame in 0..500 {
+            let before = cache.len();
+            let size = 14.0 + f64::from(frame) * 0.1;
+            smoothed_o(&mut cache, &font, size);
+            cache.get_or_insert(&font, gid, size);
+            cache.get_or_insert(&font, space, size);
+            dropped |= cache.len() < before;
+
+            let plain = cache.entries.values().flatten().map(|m| m.verts.len());
+            let smooth = cache.smoothed.values().flatten().map(|m| m.verts.len());
+            let held = plain.sum::<usize>() + smooth.sum::<usize>();
+            assert!(held <= cache.max_vertices, "{held} vertices");
+            assert!(cache.len() <= cache.max_vertices);
+        }
+        assert!(dropped, "the bound was met");
+        assert_eq!(smoothed_o(&mut cache, &font, 14.0), first);
+
+        // A mesh larger than the whole bound is still handed out.
+        cache.max_vertices = 1;
+        let alone = smoothed_o(&mut GlyphCache::new(), &font, 99.0);
+        assert_eq!(smoothed_o(&mut cache, &font, 99.0), alone);
+        assert_eq!(cache.len(), 1);
+    }
+
+    /// The size of turned text comes out of a square root and differs in its
+    /// last bits from angle to angle: those share one mesh.
+    #[test]
+    fn turning_text_reuses_its_smoothed_mesh() {
+        let font = test_font();
+        let mut cache = GlyphCache::new();
+        for degrees in 0..360 {
+            let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+            smoothed_o(&mut cache, &font, 14.0 * (sin * sin + cos * cos).sqrt());
+        }
+        assert_eq!(cache.len(), 1);
     }
 
     /// Different sizes must produce separate cache entries.
