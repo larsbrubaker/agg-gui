@@ -22,7 +22,7 @@
 //! * **Glyph-local coordinates** — the CTM is applied at draw time
 //!   (`transform_pt(pen_x + vx, y + vy)`), which is correct for any affine
 //!   transform including rotation.
-//! * **`None` entries are cached too** — so glyphs without outlines (space,
+//! * **`None` entries are cached too** — so glyphs without smoothed (space,
 //!   tab) never re-enter the shaper.
 //! * The cache is **never cleared between frames** (`reset()` must NOT call
 //!   `glyph_cache.clear()`); it grows until the widget tree changes fonts or
@@ -31,7 +31,11 @@
 
 use std::collections::HashMap;
 
-use crate::gl_renderer::tessellate_fill;
+use agg_rust::basics::PATH_FLAGS_NONE;
+use agg_rust::path_storage::PathStorage;
+
+use crate::draw_ctx::FillRule;
+use crate::gl_renderer::{tessellate_fill, tessellate_path_aa_texture, AaTexVertex};
 use crate::text::{flatten_glyph_at_origin, Font};
 
 // ---------------------------------------------------------------------------
@@ -51,6 +55,14 @@ pub struct CachedGlyph {
     pub indices: Vec<u32>,
 }
 
+/// One glyph's mesh with smoothed edges at a specific pixel size, in
+/// glyph-local pixels (see [`GlyphCache::get_or_insert_smoothed`]).
+pub struct SmoothGlyph {
+    pub verts: Vec<AaTexVertex>,
+    /// Every three consecutive values index a triangle into `verts`.
+    pub indices: Vec<u32>,
+}
+
 /// Per-frame glyph vertex cache shared by one [`GlGfxCtx`] instance.
 ///
 /// Create once alongside `GlGfxCtx::new` and keep alive for the lifetime of
@@ -58,6 +70,8 @@ pub struct CachedGlyph {
 pub struct GlyphCache {
     /// `None` entries represent glyphs with no visible outline (spaces, tabs).
     entries: HashMap<GlyphKey, Option<CachedGlyph>>,
+    /// The same with smoothed edges.
+    smoothed: HashMap<GlyphKey, Option<SmoothGlyph>>,
 }
 
 impl GlyphCache {
@@ -65,6 +79,7 @@ impl GlyphCache {
     pub fn new() -> Self {
         GlyphCache {
             entries: HashMap::new(),
+            smoothed: HashMap::new(),
         }
     }
 
@@ -84,14 +99,37 @@ impl GlyphCache {
             .as_ref()
     }
 
+    /// The mesh for `(font, glyph_id, size)` with smoothed edges, as
+    /// [`tessellate_path_aa_texture`] makes one for a shape. Its edges are
+    /// smooth over one unit, so tessellate at the size in device pixels and
+    /// place the vertices with a transform that does not scale: they may be
+    /// turned. Tessellated on first access; `None` for glyphs with no visible
+    /// outline.
+    pub fn get_or_insert_smoothed(
+        &mut self,
+        font: &Font,
+        glyph_id: u16,
+        size: f64,
+    ) -> Option<&SmoothGlyph> {
+        let key = GlyphKey {
+            font_shape_id: font.shape_id(),
+            glyph_id,
+            size_bits: size.to_bits(),
+        };
+        self.smoothed
+            .entry(key)
+            .or_insert_with(|| tessellate_smoothed(font, glyph_id, size))
+            .as_ref()
+    }
+
     /// Number of entries (including None entries for non-outline glyphs).
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + self.smoothed.len()
     }
 
     /// True when no glyphs have been cached yet.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.smoothed.is_empty()
     }
 
     /// Discard all cached tessellations.  Only needed when the GL context is
@@ -99,6 +137,7 @@ impl GlyphCache {
     /// surface).
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.smoothed.clear();
     }
 }
 
@@ -155,6 +194,25 @@ fn tessellate_glyph(font: &Font, glyph_id: u16, size: f64) -> Option<CachedGlyph
     let verts: Vec<[f32; 2]> = verts_flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
 
     Some(CachedGlyph { verts, indices })
+}
+
+/// One glyph's outline at origin (0, 0) as a font means it: filled non-zero,
+/// so strokes that overlap are one shape, with no edges inside it.
+fn tessellate_smoothed(font: &Font, glyph_id: u16, size: f64) -> Option<SmoothGlyph> {
+    let mut path = PathStorage::new();
+    for contour in flatten_glyph_at_origin(font, glyph_id, size)? {
+        let mut points = contour.iter().map(|p| (f64::from(p[0]), f64::from(p[1])));
+        let Some((x, y)) = points.next() else {
+            continue;
+        };
+        path.move_to(x, y);
+        for (x, y) in points {
+            path.line_to(x, y);
+        }
+        path.close_polygon(PATH_FLAGS_NONE);
+    }
+    let (verts, indices) = tessellate_path_aa_texture(&mut path, FillRule::NonZero)?;
+    Some(SmoothGlyph { verts, indices })
 }
 
 /// Returns `true` if the contour winds counter-clockwise in Y-up space

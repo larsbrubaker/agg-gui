@@ -164,8 +164,10 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     let sw = software(place, scale, &font);
     let g = gpu.stats().expect("wgpu drew no ink");
     let s = sw.stats().expect("software drew no ink");
-    // The two rasterisers' anti-aliasing puts an edge pixel in or out: the box
-    // agrees to one pixel and the centroid to half of one.
+    // The two rasterisers' anti-aliasing puts an edge pixel in or out, and
+    // shades some edges a little differently, which moves the centroid of a
+    // long text without moving a letter: both agree to one pixel. Pixel for
+    // pixel is `turned_text_is_smoothed_as_the_software_backends_is`.
     for (i, name) in [
         "min x",
         "max x",
@@ -178,7 +180,7 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     .enumerate()
     {
         assert!(
-            (g[i] - s[i]).abs() <= if i < 4 { 1.0 } else { 0.75 },
+            (g[i] - s[i]).abs() <= 1.0,
             "{place:?} at {scale}x: ink {name} is {} on wgpu and {} on the software \
              backend (wgpu {g:?}, software {s:?})",
             g[i],
@@ -211,6 +213,36 @@ fn sheared_text_matches_the_software_backend_at_1x_1_5x_and_2x() {
     for &scale in &[1.0, 1.5, 2.0] {
         if !assert_same_ink(Place::Shear(0.5), scale) {
             return;
+        }
+    }
+}
+
+/// Turned text has soft edges, as shapes and level text do: pixel for pixel it
+/// is close to the software backend's, which it is not when each pixel is
+/// either ink or paper.
+#[test]
+fn turned_text_is_smoothed_as_the_software_backends_is() {
+    let font = font();
+    for place in [
+        Place::Rotate(30.0),
+        Place::Rotate(45.0),
+        Place::Rotate(90.0),
+        Place::Shear(0.5),
+    ] {
+        for scale in [1.0, 1.5, 2.0] {
+            let Some((gpu, _)) = wgpu_render(place, scale, &font) else {
+                eprintln!("SKIP: no GPU adapter");
+                return;
+            };
+            let sw = software(place, scale, &font);
+            let pairs = gpu.dark.iter().zip(&sw.dark);
+            let apart: f64 = pairs.map(|(g, s)| f64::from(g.abs_diff(*s))).sum();
+            let ink: f64 = sw.dark.iter().map(|d| f64::from(*d)).sum();
+            assert!(
+                apart < 0.2 * ink,
+                "{place:?} at {scale}x: {:.0}% of the ink is elsewhere",
+                100.0 * apart / ink
+            );
         }
     }
 }

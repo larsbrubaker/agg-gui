@@ -65,35 +65,6 @@ pub(crate) fn prepare_all(
                 }));
             }
 
-            DrawCommand::Solid {
-                verts,
-                indices,
-                color,
-                global_alpha,
-                clip,
-            } => {
-                if verts.is_empty() || indices.is_empty() {
-                    continue;
-                }
-                let a = (color.a * global_alpha).clamp(0.0, 1.0);
-                let uniforms = SolidUniforms {
-                    resolution: [cur_vp.0, cur_vp.1],
-                    _pad: [0.0; 2],
-                    color: [color.r, color.g, color.b, a],
-                };
-                let ub = alloc_uniform(device, arenas, bytemuck::bytes_of(&uniforms));
-                let bg0 = bind_groups.uniform(device, &pipelines.solid_bgl, &ub);
-                let vb = alloc_vertex(device, arenas, bytemuck::cast_slice(verts.as_slice()));
-                let ib = alloc_index(device, arenas, bytemuck::cast_slice(indices.as_slice()));
-                out.push(Prepared::Solid {
-                    vb,
-                    ib,
-                    index_count: indices.len() as u32,
-                    bg0,
-                    clip: *clip,
-                });
-            }
-
             DrawCommand::AaSolid {
                 verts,
                 indices,

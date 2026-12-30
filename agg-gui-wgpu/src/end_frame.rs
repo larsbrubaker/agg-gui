@@ -65,14 +65,6 @@ impl PreparedSlice {
 pub(crate) enum Prepared {
     /// Pass-level clear — handled via `LoadOp::Clear` on the next pass open.
     Clear(wgpu::Color),
-    /// Solid colour (no AA).
-    Solid {
-        vb: PreparedSlice,
-        ib: PreparedSlice,
-        index_count: u32,
-        bg0: UniformBind,
-        clip: Option<[i32; 4]>,
-    },
     /// AA solid (per-vertex alpha from tess2 halo strips).
     AaSolid {
         vb: PreparedSlice,
@@ -552,22 +544,6 @@ fn execute_one(
     match item {
         Prepared::Clear(_) => {
             // LoadOp::Clear was used at pass open; mid-frame Clears ignored.
-        }
-        Prepared::Solid {
-            vb,
-            ib,
-            index_count,
-            bg0,
-            clip,
-        } => {
-            if !apply_clip(pass, *clip, vp) {
-                return;
-            }
-            pass.set_pipeline(&pipelines.solid_pipeline);
-            bg0.set(pass);
-            pass.set_vertex_buffer(0, vb.wgpu_slice());
-            pass.set_index_buffer(ib.wgpu_slice(), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..*index_count, 0, 0..1);
         }
         Prepared::AaSolid {
             vb,
