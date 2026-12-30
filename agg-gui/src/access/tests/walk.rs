@@ -237,8 +237,11 @@ fn only_a_modal_that_says_so_hides_the_rest() {
             plain(vec![sheet]).at(5.0, 5.0, 100.0, 90.0),
         ])
     };
-    let mut app = sheet(true);
+    // The sheet shows after "behind" got the focus, which Tab cannot give it since.
+    let mut app = app_of(vec![button("behind")]);
     tab(&mut app, 1);
+    let sheet_layer = root_children(&mut sheet(true)).remove(1);
+    root_children(&mut app).push(sheet_layer);
     let update = full(&app);
     assert_eq!(
         outline(&update),

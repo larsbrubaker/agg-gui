@@ -531,6 +531,8 @@ impl Widget for ModalSheet {
             Event::KeyDown {
                 key: Key::Enter, ..
             } if self.handle_enter() => EventResult::Consumed,
+            // Tab goes on to the app, which moves focus within the sheet.
+            Event::KeyDown { key: Key::Tab, .. } => EventResult::Ignored,
             // Swallow every other key the panel content didn't take:
             // keystrokes must not fall through to shortcut handlers
             // behind the sheet (a piano app's key-to-note routing, say).

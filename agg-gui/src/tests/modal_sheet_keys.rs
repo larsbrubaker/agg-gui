@@ -241,3 +241,46 @@ fn a_sheet_keeps_ctrl_tab_from_the_global_handler() {
     );
     assert!(heard.borrow().is_empty(), "nor is the sheet's content");
 }
+
+/// Tab moves between a showing sheet's own widgets and wraps at its last one:
+/// the sheet does not swallow it, and nothing behind the sheet gets focus.
+/// Ctrl+Tab, which skips the widgets, stays inside too.
+#[test]
+fn tab_goes_round_the_sheets_own_fields() {
+    use crate::widgets::TextField;
+    use crate::FlexColumn;
+
+    for ctrl in [false, true] {
+        let texts: Vec<Rc<RefCell<String>>> = (0..3).map(|_| Rc::default()).collect();
+        let field = |i: usize| -> Box<dyn Widget> {
+            let field = TextField::new(font()).with_text_cell(Rc::clone(&texts[i]));
+            Box::new(field.with_focus_id(50 + i as u64))
+        };
+        let content = FlexColumn::new().add(field(1)).add(field(2));
+        let sheet = ModalSheet::new(Rc::new(Cell::new(true)), Box::new(content));
+        let root = Stack::new().add(field(0)).add(Box::new(sheet));
+        let mut app = App::new(Box::new(root));
+        crate::focus::request_focus(51);
+        app.layout(Size::new(400.0, 300.0));
+
+        let tab = |app: &mut App, shift: bool| {
+            let mods = Modifiers {
+                ctrl,
+                shift,
+                ..Default::default()
+            };
+            app.on_key_down(Key::Tab, mods);
+            app.layout(Size::new(400.0, 300.0));
+        };
+        for key in ['a', 'b', 'c'] {
+            app.on_key_down(Key::Char(key), Modifiers::default());
+            tab(&mut app, false);
+        }
+        tab(&mut app, true);
+        app.on_key_down(Key::Char('d'), Modifiers::default());
+        app.layout(Size::new(400.0, 300.0));
+
+        let said: Vec<String> = texts.iter().map(|t| t.borrow().clone()).collect();
+        assert_eq!(said, ["", "acd", "b"], "ctrl: {ctrl}");
+    }
+}
