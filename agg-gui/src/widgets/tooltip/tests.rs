@@ -5,6 +5,8 @@ use super::*;
 use crate::draw_ctx::DrawCtx;
 use crate::event::{Key, Modifiers, MouseButton};
 use crate::text::Font;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use web_time::Instant;
 
@@ -425,4 +427,38 @@ fn custom_timings_from_initial_delay_derive_reshow_and_autopop() {
     let derived = TooltipTimings::from_initial_delay(initial);
     assert_eq!(derived.reshow_delay, initial / 5);
     assert_eq!(derived.autopop, initial * 10);
+}
+
+/// The wrapper is no control of its own: Tab goes from one tipped button to
+/// the next, and a screen reader is told of the buttons alone.
+#[test]
+fn a_tipped_control_is_one_tab_stop() {
+    use crate::widgets::{Button, FlexRow};
+    use crate::{AccessExt, AccessRole, AccessTree, App};
+    let presses = Rc::new(RefCell::new(Vec::new()));
+    let button = |name: &'static str| {
+        let to = Rc::clone(&presses);
+        let button = Button::new("", test_font())
+            .on_click(move || to.borrow_mut().push(name))
+            .with_access_name(name);
+        Box::new(Tooltip::new(Box::new(button), "a tip", test_font()))
+    };
+    let row = FlexRow::new().add(button("Cut")).add(button("Copy"));
+    let mut app = App::new(Box::new(row));
+    app.layout(Size::new(300.0, 40.0));
+    for _ in 0..2 {
+        app.on_key_down(Key::Tab, Modifiers::default());
+        app.on_key_down(Key::Char(' '), Modifiers::default());
+        app.on_key_up(Key::Char(' '), Modifiers::default());
+    }
+    assert_eq!(*presses.borrow(), ["Cut", "Copy"]);
+
+    let told: Vec<_> = AccessTree::new()
+        .update(&app, "")
+        .nodes
+        .into_iter()
+        .map(|n| (n.node.role, n.node.name.unwrap_or_default()))
+        .collect();
+    let button = |name: &str| (AccessRole::Button, name.to_owned());
+    assert_eq!(told[1..], [button("Cut"), button("Copy")]);
 }
