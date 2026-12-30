@@ -1,6 +1,6 @@
-//! How finely the software rasterisers flatten curves.
+//! How finely the renderers flatten curves.
 //!
-//! `GfxCtx` and `LcdGfxCtx` flatten a path's curves (`ConvCurve`) in user
+//! `GfxCtx`, `LcdGfxCtx` and agg-gui-wgpu's `WgpuGfxCtx` flatten a path's curves (`ConvCurve`) in user
 //! space and transform the straight segments to pixels afterwards, so AGG's
 //! curve tolerance (half a unit at approximation scale 1) is measured in user
 //! units.  [`curve_approximation_scale`] makes it half a *pixel* whatever the
@@ -16,7 +16,7 @@ use agg_rust::trans_affine::TransAffine;
 /// The `ConvCurve` approximation scale for curves drawn through `transform`:
 /// the square root of its absolute determinant (its area scale), or 1 for a
 /// degenerate or non-finite transform.
-pub(crate) fn curve_approximation_scale(transform: &TransAffine) -> f64 {
+pub fn curve_approximation_scale(transform: &TransAffine) -> f64 {
     let scale = transform.determinant().abs().sqrt();
     if scale.is_finite() && scale > 0.0 {
         scale

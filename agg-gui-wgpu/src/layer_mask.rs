@@ -73,6 +73,9 @@ impl WgpuGfxCtx {
         // along the same outline line up.
         let tess = {
             let mut curves = ConvCurve::new(&mut self.path);
+            curves.set_approximation_scale(agg_gui::draw_ctx::defaults::curve_approximation_scale(
+                &ctm,
+            ));
             let mut transformed = ConvTransform::new(&mut curves, ctm);
             agg_gui::gl_renderer::tessellate_path_aa(
                 &mut transformed,

@@ -86,6 +86,7 @@ impl GfxCtx<'_> {
         // Device-space bounds of the path under the current CTM.
         let bounds = {
             let mut curves = ConvCurve::new(&mut self.path);
+            curves.set_approximation_scale(curve_approximation_scale(&ctm));
             let mut transformed = ConvTransform::new(&mut curves, ctm);
             bounding_rect_single(&mut transformed, 0)
         };
@@ -186,10 +187,7 @@ impl GfxCtx<'_> {
             return;
         };
         let mut outline = PathStorage::new();
-        let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-        let mut rr = RoundedRect::new(x, y, x + w, y + h, r);
-        rr.normalize_radius();
-        outline.concat_path(&mut rr, 0);
+        crate::draw_ctx::defaults::append_rounded_rect_for(&mut outline, &ctm, x, y, w, h, r);
         let mut mask_fb = Framebuffer::new(layer.fb.width(), layer.fb.height());
         let white = agg_rust::color::Rgba8::new(255, 255, 255, 255);
         rasterize_fill(

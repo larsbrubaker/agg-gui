@@ -12,6 +12,7 @@
 
 use super::*;
 
+use agg_gui::draw_ctx::defaults::{append_circle_for, curve_approximation_scale};
 use agg_gui::draw_ctx::FillRule;
 use agg_gui::gl_renderer::{tessellate_path_aa, tessellate_path_aa_texture, AA_HALO_WIDTH};
 use agg_rust::conv_curve::ConvCurve;
@@ -44,6 +45,7 @@ impl WgpuGfxCtx {
         if has_gradient {
             let tess = {
                 let mut curves = ConvCurve::new(&mut self.path);
+                curves.set_approximation_scale(curve_approximation_scale(&transform));
                 let mut transformed = ConvTransform::new(&mut curves, transform);
                 tessellate_path_aa(&mut transformed, AA_HALO_WIDTH, fill_rule)
             };
@@ -55,6 +57,7 @@ impl WgpuGfxCtx {
 
         let tess = {
             let mut curves = ConvCurve::new(&mut self.path);
+            curves.set_approximation_scale(curve_approximation_scale(&transform));
             let mut transformed = ConvTransform::new(&mut curves, transform);
             tessellate_path_aa_texture(&mut transformed, fill_rule)
         };
@@ -69,7 +72,7 @@ impl WgpuGfxCtx {
         let transform = *self.ctm();
         let (cx, cy) = centers[0];
         let mut circle = PathStorage::new();
-        agg_gui::draw_ctx::defaults::append_circle(&mut circle, cx, cy, radius);
+        append_circle_for(&mut circle, &transform, cx, cy, radius);
         let mut path = ConvTransform::new(&mut circle, transform);
         let Some((template, indices)) = tessellate_path_aa_texture(&mut path, self.fill_rule)
         else {
@@ -135,6 +138,7 @@ impl WgpuGfxCtx {
         if has_gradient {
             let tess = {
                 let mut curves = ConvCurve::new(&mut self.path);
+                curves.set_approximation_scale(curve_approximation_scale(&transform));
                 if dashes.is_empty() {
                     let mut stroke = ConvStroke::new(&mut curves);
                     stroke.set_width(width);
@@ -163,6 +167,7 @@ impl WgpuGfxCtx {
 
         let tess = {
             let mut curves = ConvCurve::new(&mut self.path);
+            curves.set_approximation_scale(curve_approximation_scale(&transform));
             if dashes.is_empty() {
                 let mut stroke = ConvStroke::new(&mut curves);
                 stroke.set_width(width);
