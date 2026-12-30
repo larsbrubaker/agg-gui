@@ -437,13 +437,6 @@ impl Widget for Tooltip {
         )]
     }
 
-    fn is_focusable(&self) -> bool {
-        self.children
-            .first()
-            .map(|c| c.is_focusable())
-            .unwrap_or(false)
-    }
-
     /// A transparent wrapper: a wrapped menu host keeps its focus rule.
     fn keeps_focus_on_press(&self) -> bool {
         self.children
