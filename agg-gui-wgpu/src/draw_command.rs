@@ -24,14 +24,6 @@ use crate::LayerRoundedClip;
 /// render target into a single `wgpu::RenderPass`, which avoids the
 /// render-pass borrow lifetime conflict inherent to wgpu's API.
 pub(crate) enum DrawCommand {
-    /// Solid-color fill/stroke (no AA halo).
-    Solid {
-        verts: Vec<[f32; 2]>,
-        indices: Vec<u32>,
-        color: Color,
-        global_alpha: f32,
-        clip: Option<[i32; 4]>,
-    },
     /// AA solid-color fill/stroke (per-vertex alpha from tess2 halo strips).
     AaSolid {
         verts: Vec<[f32; 3]>,

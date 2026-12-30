@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use agg_gui::color::Color;
 use agg_gui::draw_ctx::DrawCtx;
+use agg_gui::gl_renderer::AaTexVertex;
 use agg_gui::text::{with_shaped_glyphs_with, TextShapeHints};
 
 use crate::lcd_tiles::{upload_lcd_tiles, write_lcd_tiles, LcdTile};
@@ -38,8 +39,8 @@ impl WgpuGfxCtx {
     ///   path that feeds `draw_lcd_mask_arc` (LCD subpixel while `lcd_mode`
     ///   is on, grayscale otherwise).
     /// - **Grayscale outline** otherwise — tessellates glyph outlines via the
-    ///   shared `GlyphCache` (XY triangles, no per-vertex alpha) and submits
-    ///   them as solid-coloured triangles via `DrawCommand::Solid`.  A mask is
+    ///   shared `GlyphCache` and submits them with a smoothed edge, as shapes
+    ///   have, via `DrawCommand::AaTexture`.  A mask is
     ///   an axis-aligned bitmap blitted at the transformed origin, so it
     ///   cannot follow a rotation or shear; the outline path runs every vertex
     ///   through the CTM, as the software `GfxCtx` does.
@@ -160,7 +161,7 @@ impl WgpuGfxCtx {
         let tess_size = font_size * ctm_scale;
         let inv_scale = 1.0 / ctm_scale;
 
-        let mut all_verts: Vec<[f32; 2]> = Vec::new();
+        let mut all_verts: Vec<AaTexVertex> = Vec::new();
         let mut all_idx: Vec<u32> = Vec::new();
         let mut pen_x = x;
 
@@ -176,18 +177,21 @@ impl WgpuGfxCtx {
 
                 if let Some(cached) =
                     self.glyph_cache
-                        .get_or_insert(render_font, glyph.glyph_id, tess_size)
+                        .get_or_insert_smoothed(render_font, glyph.glyph_id, tess_size)
                 {
                     let base = all_verts.len() as u32;
-                    for &[vx, vy] in &cached.verts {
-                        let vx_f64 = vx as f64 * inv_scale;
-                        let vy_f64 = vy as f64 * inv_scale;
+                    for v in &cached.verts {
+                        let vx_f64 = v.pos[0] as f64 * inv_scale;
+                        let vy_f64 = v.pos[1] as f64 * inv_scale;
                         let (mut px, mut py) = (
                             gx + vx_f64 * width_scale + vy_f64 * italic_shear,
                             gy + vy_f64,
                         );
                         ctm.transform(&mut px, &mut py);
-                        all_verts.push([px as f32, py as f32]);
+                        all_verts.push(AaTexVertex {
+                            pos: [px as f32, py as f32],
+                            uv: v.uv,
+                        });
                     }
                     all_idx.extend(cached.indices.iter().map(|&i| i + base));
                 }
@@ -197,7 +201,7 @@ impl WgpuGfxCtx {
         });
 
         if !all_verts.is_empty() {
-            self.commands.push(DrawCommand::Solid {
+            self.commands.push(DrawCommand::AaTexture {
                 verts: all_verts,
                 indices: all_idx,
                 color,
