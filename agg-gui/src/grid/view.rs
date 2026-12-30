@@ -125,7 +125,9 @@ pub struct Pane {
 /// One frame's view of a grid.
 ///
 /// Line edges are rounded to whole device pixels, so neighbours meet without
-/// a gap or a blurred line, and a position is on the line painted there.
+/// a gap or a blurred line, and a position is on the line painted there. With
+/// [space between lines](LineSizes::space_before) a position in it is on no
+/// line, and what shows there is the app's to paint.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct GridView<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> {
@@ -326,7 +328,9 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
 
     /// The scroll position that shows all of `range`, or its start when it
     /// does not fit, moving as little as possible. A range that starts in a
-    /// frozen line is taken as in view that way. In whole device pixels, and
+    /// frozen line is taken as in view that way. Scrolled back to, it comes
+    /// with the space before it, as far as there is room for that, so that the
+    /// margin over a first line can be got back to. In whole device pixels, and
     /// no further than [`max_scroll`](Self::max_scroll).
     pub fn scroll_to(&self, range: CellRange) -> (f64, f64) {
         (
@@ -370,8 +374,14 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
         self.snapped(self.lines.start(line))
     }
 
+    /// Content position where the line before `line` ends, and the space
+    /// before `line` begins.
+    fn end_before(&self, line: usize) -> f64 {
+        self.snapped(self.lines.start(line) - self.lines.space_before(line))
+    }
+
     fn frozen_len(&self) -> f64 {
-        self.edge(self.frozen)
+        self.end_before(self.frozen)
     }
 
     fn scrolled_from(&self) -> f64 {
@@ -392,7 +402,7 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
     fn span(&self, first: usize, last: usize) -> (f64, f64) {
         (
             self.edge(first) + self.offset(first),
-            self.edge(last.saturating_add(1)) + self.offset(last),
+            self.end_before(last.saturating_add(1)) + self.offset(last),
         )
     }
 
@@ -405,7 +415,13 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
             next = axis.lines.span_after(span);
             // The next line's start rather than `span.end()`, which can add
             // up differently in the last digit and round to another pixel.
-            let end = next.map_or_else(|| axis.lines.total(), |n| n.start);
+            let end = next.map_or_else(
+                || {
+                    let end = axis.lines.count();
+                    axis.lines.start(end) - axis.lines.space_before(end)
+                },
+                |n| n.start - axis.lines.space_before(n.line),
+            );
             Some((
                 span.line,
                 axis.snapped(span.start) + offset,
@@ -426,7 +442,7 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
         }
     }
 
-    /// The line painted at a content position.
+    /// The line painted at a content position, or after the space there.
     fn line_at(&self, pos: f64) -> Option<usize> {
         let pos = self.settled(pos);
         if pos.is_nan() || pos < 0.0 {
@@ -436,10 +452,10 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
         let mut line = found.or_else(|| self.last())?;
         // Edges are painted up to half a device pixel from where they are, so
         // the line painted here may be a neighbour.
-        while pos >= self.edge(line + 1) {
+        while pos >= self.end_before(line + 1) {
             line = self.lines.next_sized(line + 1)?;
         }
-        while pos < self.edge(line) {
+        while pos < self.end_before(line) {
             line = self.lines.prev_sized(line.checked_sub(1)?)?;
         }
         Some(line)
@@ -458,12 +474,27 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
         }
     }
 
+    /// The line painted at a screen position; `None` in the space between two.
     fn at(&self, pos: f64) -> Option<usize> {
-        self.line_at(self.to_content(pos))
+        let pos = self.to_content(pos);
+        let line = self.line_at(pos)?;
+        (self.settled(pos) >= self.edge(line)).then_some(line)
     }
 
     fn nearest(&self, pos: f64) -> Option<usize> {
-        self.at(pos.max(self.header)).or_else(|| self.last())
+        let pos = self.to_content(pos.max(self.header));
+        let Some(line) = self.line_at(pos) else {
+            return self.last();
+        };
+        // In the space between two, the one whose edge is nearer.
+        let before = line
+            .checked_sub(1)
+            .and_then(|l| self.lines.prev_sized(l))
+            .filter(|_| pos < self.edge(line));
+        match before {
+            Some(before) if pos - self.end_before(line) < self.edge(line) - pos => Some(before),
+            _ => Some(line),
+        }
     }
 
     /// The scrolled lines, then the frozen ones.
@@ -493,6 +524,10 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
         while self.edge(last) >= to {
             last = self.lines.prev_sized(last.checked_sub(1)?)?;
         }
+        // Only the space before a line is in view.
+        if last < first {
+            return None;
+        }
         Some(first..last + 1)
     }
 
@@ -509,10 +544,14 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
     fn scroll_to(&self, first: usize, last: usize) -> f64 {
         let mut scroll = (self.scroll * self.scale).round() / self.scale;
         if first >= self.frozen {
-            // Its end in view, unless that takes its start out.
-            scroll = scroll
-                .max(self.scroll_for_end(self.edge(last.saturating_add(1))))
-                .min(self.edge(first) - self.frozen_len());
+            let end = self.scroll_for_end(self.end_before(last.saturating_add(1)));
+            let start = self.edge(first) - self.frozen_len();
+            scroll = if scroll > start {
+                start.min(end.max(self.end_before(first) - self.frozen_len()))
+            } else {
+                // Its end in view, unless that takes its start out.
+                scroll.max(end).min(start)
+            };
         }
         self.settled(scroll).clamp(0.0, self.max_scroll())
     }

@@ -4,6 +4,7 @@
 
 mod lines;
 mod motion;
+mod space;
 mod view;
 
 use super::LineSizes;

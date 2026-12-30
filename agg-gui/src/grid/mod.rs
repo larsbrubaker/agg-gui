@@ -21,7 +21,8 @@
 //! Everywhere, a line owns its start and not its end, so each position has
 //! one owner, the line painted there. A line of size zero (a hidden one) owns
 //! nothing: it is never at a position, never in view, and a cursor never
-//! stops on it.
+//! stops on it. Lines can be kept apart ([`LineSizes::space_before`]); the
+//! space between them is in view and scrolls, and nothing in it is hit.
 //!
 //! [`Table`](crate::widgets::Table) uses `lines` and `motion`: its body is a widget
 //! inside a [`ScrollView`](crate::widgets::ScrollView), which already does

@@ -13,7 +13,8 @@ pub struct LineSpan {
 }
 
 impl LineSpan {
-    /// Where the line ends, which is where the next one starts.
+    /// Where the line ends, which is where the next one starts unless there is
+    /// space between them ([`LineSizes::space_before`]).
     pub fn end(&self) -> f64 {
         self.start + self.size
     }
@@ -26,7 +27,8 @@ impl LineSpan {
 /// never negative, and `at` returns the line whose `start` is at or before
 /// the position and whose end is after it. The other methods follow from
 /// them; override one where the storage has a shorter way (`[f64]` does, so
-/// that stepping from line to line never adds up the sizes again). The other
+/// that stepping from line to line never adds up the sizes again). Lines meet
+/// unless [`space_before`](Self::space_before) keeps them apart. The other
 /// methods look lines up with `at`, so `at` must not call them, except one
 /// that is overridden.
 pub trait LineSizes {
@@ -40,8 +42,20 @@ pub trait LineSizes {
     fn size(&self, line: usize) -> f64;
 
     /// The line that owns `pos`: `None` before 0, and from the end of the
-    /// last line on. Never a zero-size line.
+    /// last line on. Never a zero-size line. The space before a line is the
+    /// line's own here, so a position in it gives the line after it.
     fn at(&self, pos: f64) -> Option<usize>;
+
+    /// Empty space between the line before `line` and `line`, in which nothing
+    /// is painted and nothing is hit: the margins between the pages of a
+    /// sheet, or room above each group of a list. It is part of
+    /// [`start`](Self::start), which is where `line` itself starts, and not of
+    /// [`size`](Self::size). 0 for a zero-size line; a group that starts with
+    /// hidden lines has its space before the first one shown. At
+    /// [`count`](Self::count) and past it, the space after the last line.
+    fn space_before(&self, _line: usize) -> f64 {
+        0.0
+    }
 
     /// All lines together.
     fn total(&self) -> f64 {
