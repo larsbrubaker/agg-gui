@@ -200,3 +200,43 @@ fn panel_left_icon_in_a_button_uses_the_theme_text_colour() {
     }
     crate::theme::set_visuals(crate::theme::Visuals::dark());
 }
+
+/// A disabled ghost button stays clear, as an idle one is: only its dimmed icon shows, with no
+/// box around it that would make it stand out from the tools beside it that can be used.
+#[test]
+fn a_disabled_ghost_button_paints_no_box() {
+    let font = std::sync::Arc::new(crate::text::Font::from_slice(TEST_FONT).expect("font"));
+    let visuals = crate::theme::Visuals::light();
+    crate::theme::set_visuals(visuals.clone());
+    let paint = |enabled: bool| {
+        let mut button = Button::new("", std::sync::Arc::clone(&font))
+            .with_ghost()
+            .with_active_fn(|| false)
+            .with_enabled_fn(move || enabled)
+            .with_min_size(Size::new(30.0, 28.0))
+            .with_icon_painter(|ctx, size, color| {
+                ctx.set_fill_color(color);
+                ctx.begin_path();
+                ctx.rect(size.width / 2.0 - 3.0, size.height / 2.0 - 3.0, 6.0, 6.0);
+                ctx.fill();
+            });
+        let used = button.layout(Size::new(100.0, 40.0));
+        button.set_bounds(Rect::new(0.0, 0.0, used.width, used.height));
+        let mut fb = Framebuffer::new(used.width as u32, used.height as u32);
+        let mut gfx = GfxCtx::new(&mut fb);
+        gfx.clear(Color::rgb(1.0, 0.0, 0.0));
+        crate::widget::paint_subtree(&mut button, &mut gfx);
+        drop(gfx);
+        let (w, h) = (used.width as u32, used.height as u32);
+        let near_edge = sample(&fb, 0, h / 2);
+        let inside = sample(&fb, 5, h / 2);
+        (near_edge, inside, sample(&fb, w / 2, h / 2))
+    };
+    let (edge, inside, icon) = paint(false);
+    let (_, clear, full) = paint(true);
+    assert_eq!(clear[..3], [255, 0, 0], "an idle ghost button is clear");
+    assert_eq!(inside, clear, "no fill");
+    assert_eq!(edge, clear, "no outline");
+    assert_ne!(icon, clear, "the icon still shows");
+    assert_ne!(icon, full, "and is dimmed");
+}

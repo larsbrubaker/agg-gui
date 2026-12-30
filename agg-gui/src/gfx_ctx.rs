@@ -26,7 +26,6 @@ use agg_rust::rasterizer_scanline_aa::RasterizerScanlineAa;
 use agg_rust::renderer_base::RendererBase;
 use agg_rust::renderer_scanline::render_scanlines_aa_solid;
 use agg_rust::rendering_buffer::RowAccessor;
-use agg_rust::rounded_rect::RoundedRect;
 use agg_rust::scanline_u::ScanlineU8;
 use agg_rust::trans_affine::TransAffine;
 
@@ -464,8 +463,9 @@ impl<'a> GfxCtx<'a> {
         end_angle: f64,
         ccw: bool,
     ) {
-        crate::draw_ctx::defaults::append_arc(
+        crate::draw_ctx::defaults::append_arc_for(
             &mut self.path,
+            &self.state.transform,
             cx,
             cy,
             r,
@@ -477,7 +477,13 @@ impl<'a> GfxCtx<'a> {
 
     /// Full circle at `(cx, cy)` with radius `r`.
     pub fn circle(&mut self, cx: f64, cy: f64, r: f64) {
-        crate::draw_ctx::defaults::append_circle(&mut self.path, cx, cy, r);
+        crate::draw_ctx::defaults::append_circle_for(
+            &mut self.path,
+            &self.state.transform,
+            cx,
+            cy,
+            r,
+        );
     }
 
     /// Axis-aligned rectangle — bottom-left `(x, y)`, size `w × h`.
@@ -491,10 +497,15 @@ impl<'a> GfxCtx<'a> {
 
     /// Rounded rectangle — bottom-left `(x, y)`, size `w × h`, corner radius `r`.
     pub fn rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-        let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-        let mut rr = RoundedRect::new(x, y, x + w, y + h, r);
-        rr.normalize_radius();
-        self.path.concat_path(&mut rr, 0);
+        crate::draw_ctx::defaults::append_rounded_rect_for(
+            &mut self.path,
+            &self.state.transform,
+            x,
+            y,
+            w,
+            h,
+            r,
+        );
     }
 
     pub fn close_path(&mut self) {

@@ -15,6 +15,8 @@ mod adapter_caps_tests;
 mod bind_group_reuse_tests;
 #[path = "clip_path_readback_tests.rs"]
 mod clip_path_readback_tests;
+#[path = "curve_scale_readback_tests.rs"]
+mod curve_scale_readback_tests;
 #[path = "dead_sweep_tests.rs"]
 mod dead_sweep_tests;
 #[path = "frame_release_tests.rs"]

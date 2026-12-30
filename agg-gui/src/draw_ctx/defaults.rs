@@ -18,7 +18,10 @@
 use agg_rust::arc::Arc as AggArc;
 use agg_rust::basics::is_vertex;
 use agg_rust::path_storage::PathStorage;
+use agg_rust::rounded_rect::RoundedRect;
 use agg_rust::trans_affine::TransAffine;
+
+pub use crate::curve_flattening::curve_approximation_scale;
 
 // ---------------------------------------------------------------------------
 // Circular arcs on a PathStorage
@@ -43,7 +46,40 @@ pub fn append_arc(
     end_angle: f64,
     ccw: bool,
 ) {
+    append_arc_for(
+        path,
+        &TransAffine::new(),
+        cx,
+        cy,
+        r,
+        start_angle,
+        end_angle,
+        ccw,
+    );
+}
+
+/// How finely an arc drawn through `transform` is divided.  An arc is laid
+/// down as straight segments when it is appended, so one drawn larger than its
+/// own units has to be divided further or its corners show.  One drawn smaller
+/// keeps the division it has at its own size.
+fn arc_scale(transform: &TransAffine) -> f64 {
+    curve_approximation_scale(transform).max(1.0)
+}
+
+/// [`append_arc`] for a path that will be drawn through `transform`.
+#[allow(clippy::too_many_arguments)]
+pub fn append_arc_for(
+    path: &mut PathStorage,
+    transform: &TransAffine,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    start_angle: f64,
+    end_angle: f64,
+    ccw: bool,
+) {
     let mut arc = AggArc::new(cx, cy, r, r, start_angle, end_angle, ccw);
+    arc.set_approximation_scale(arc_scale(transform));
     let (mut x, mut y) = (0.0, 0.0);
     if is_vertex(path.last_vertex_xy(&mut x, &mut y)) {
         path.join_path(&mut arc, 0);
@@ -56,9 +92,41 @@ pub fn append_arc(
 /// every `PathStorage`-backed [`crate::draw_ctx::DrawCtx::circle`].  Unlike
 /// [`append_arc`] it never joins the current subpath.
 pub fn append_circle(path: &mut PathStorage, cx: f64, cy: f64, r: f64) {
+    append_circle_for(path, &TransAffine::new(), cx, cy, r);
+}
+
+/// [`append_circle`] for a path that will be drawn through `transform`.
+pub fn append_circle_for(
+    path: &mut PathStorage,
+    transform: &TransAffine,
+    cx: f64,
+    cy: f64,
+    r: f64,
+) {
     let mut arc = AggArc::new(cx, cy, r, r, 0.0, std::f64::consts::TAU, true);
+    arc.set_approximation_scale(arc_scale(transform));
     path.concat_path(&mut arc, 0);
     path.close_polygon(agg_rust::basics::PATH_FLAGS_NONE);
+}
+
+/// Append a rounded rectangle (bottom-left `(x, y)`, corner radius `r`, no
+/// larger than fits) to a `path` that will be drawn through `transform` — the
+/// body of every `PathStorage`-backed
+/// [`crate::draw_ctx::DrawCtx::rounded_rect`].
+pub fn append_rounded_rect_for(
+    path: &mut PathStorage,
+    transform: &TransAffine,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+) {
+    let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    let mut rr = RoundedRect::new(x, y, x + w, y + h, r);
+    rr.normalize_radius();
+    rr.set_approximation_scale(arc_scale(transform));
+    path.concat_path(&mut rr, 0);
 }
 
 // ---------------------------------------------------------------------------

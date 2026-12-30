@@ -377,6 +377,12 @@ impl Button {
         }
     }
 
+    /// Whether being disabled leaves this button without a box: a ghost button has none while
+    /// idle, so a grey one would make it stand out just when it cannot be used.
+    fn is_clear_when_disabled(&self) -> bool {
+        self.ghost && !self.is_active()
+    }
+
     /// Construct a label child from the button's current state.
     ///
     /// Called from `new()`, `with_theme()`, and `with_font_size()` so the
@@ -566,8 +572,14 @@ impl Widget for Button {
         } else {
             self.theme.background
         };
-        let (disabled_bg, disabled_stroke, _) = Self::disabled_colors(&v);
-        let bg = if enabled { base_bg } else { disabled_bg };
+        let (disabled_bg, disabled_stroke, disabled_text) = Self::disabled_colors(&v);
+        // A disabled ghost button stays clear: only its label and icon dim.
+        let clear = self.is_clear_when_disabled();
+        let bg = match (enabled, clear) {
+            (true, _) => base_bg,
+            (false, true) => Color::transparent(),
+            (false, false) => disabled_bg,
+        };
         ctx.set_fill_color(bg);
         ctx.begin_path();
         ctx.rounded_rect(0.0, 0.0, w, h, r);
@@ -621,7 +633,9 @@ impl Widget for Button {
         // through the dyn Widget keeps Button agnostic of the concrete
         // Label type — `set_label_color` is a default no-op that Label
         // overrides, see `Widget::set_label_color`.
-        let label_color = if muted {
+        let label_color = if !enabled && clear {
+            disabled_text
+        } else if muted {
             v.text_color
         } else {
             self.theme.label_color
@@ -630,7 +644,7 @@ impl Widget for Button {
             child.set_label_color(label_color);
         }
 
-        if !enabled {
+        if !enabled && !clear {
             ctx.set_stroke_color(disabled_stroke);
             ctx.set_line_width(1.0);
             ctx.begin_path();
@@ -657,6 +671,15 @@ impl Widget for Button {
                 .and_then(|f| f(&v))
                 .unwrap_or(v.text_color);
             self.paint_leading_icon(ctx, self.icon_left_x(), h, color, enabled);
+            return;
+        }
+
+        if !enabled && self.is_clear_when_disabled() {
+            // `paint` gave the label its disabled colour; there is no box to cover it with.
+            let (_, _, disabled_text) = Self::disabled_colors(&v);
+            let label_x = self.children.first().map_or(0.0, |c| c.bounds().x);
+            let group_x = (label_x - self.icon_block_w()).max(0.0);
+            self.paint_leading_icon(ctx, group_x, h, disabled_text, false);
             return;
         }
 

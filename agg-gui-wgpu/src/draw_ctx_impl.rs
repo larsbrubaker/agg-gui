@@ -15,7 +15,6 @@ use agg_gui::draw_ctx::{DrawCtx, PaintNesting};
 use agg_gui::text::{measure_text_metrics_with, TextMetrics, TextShapeHints};
 use agg_gui::CompOp;
 use agg_rust::basics::PATH_FLAGS_NONE;
-use agg_rust::rounded_rect::RoundedRect;
 
 impl DrawCtx for WgpuGfxCtx {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -192,8 +191,10 @@ impl DrawCtx for WgpuGfxCtx {
     }
 
     fn arc_to(&mut self, cx: f64, cy: f64, r: f64, start_angle: f64, end_angle: f64, ccw: bool) {
-        agg_gui::draw_ctx::defaults::append_arc(
+        let transform = *self.ctm();
+        agg_gui::draw_ctx::defaults::append_arc_for(
             &mut self.path,
+            &transform,
             cx,
             cy,
             r,
@@ -204,7 +205,8 @@ impl DrawCtx for WgpuGfxCtx {
     }
 
     fn circle(&mut self, cx: f64, cy: f64, r: f64) {
-        agg_gui::draw_ctx::defaults::append_circle(&mut self.path, cx, cy, r);
+        let transform = *self.ctm();
+        agg_gui::draw_ctx::defaults::append_circle_for(&mut self.path, &transform, cx, cy, r);
     }
 
     fn fill_disjoint_circles(&mut self, centers: &[(f64, f64)], radius: f64) {
@@ -227,10 +229,16 @@ impl DrawCtx for WgpuGfxCtx {
     }
 
     fn rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-        let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-        let mut rr = RoundedRect::new(x, y, x + w, y + h, r);
-        rr.normalize_radius();
-        self.path.concat_path(&mut rr, 0);
+        let transform = *self.ctm();
+        agg_gui::draw_ctx::defaults::append_rounded_rect_for(
+            &mut self.path,
+            &transform,
+            x,
+            y,
+            w,
+            h,
+            r,
+        );
     }
 
     fn close_path(&mut self) {

@@ -116,9 +116,10 @@ impl Widget for Popup {
 /// A field, focused, and beside it `popup`.
 fn field_and(popup: Box<dyn Widget>) -> App {
     let mut app = app_of(vec![button("field")]);
+    // Focused before the popup shows: a modal keeps Tab to itself.
+    tab(&mut app, 1);
     root_children(&mut app).push(popup);
     app.layout(VIEW);
-    tab(&mut app, 1);
     assert_eq!(app.focused_path(), Some(&[0][..]));
     app
 }

@@ -40,7 +40,6 @@ use agg_rust::conv_stroke::ConvStroke;
 use agg_rust::gsv_text::GsvText;
 use agg_rust::math_stroke::{LineCap, LineJoin};
 use agg_rust::path_storage::PathStorage;
-use agg_rust::rounded_rect::RoundedRect;
 use agg_rust::trans_affine::TransAffine;
 
 use crate::color::Color;
@@ -375,8 +374,9 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
         self.path.curve3(cx, cy, x, y);
     }
     fn arc_to(&mut self, cx: f64, cy: f64, r: f64, start_angle: f64, end_angle: f64, ccw: bool) {
-        crate::draw_ctx::defaults::append_arc(
+        crate::draw_ctx::defaults::append_arc_for(
             &mut self.path,
+            &self.state.transform,
             cx,
             cy,
             r,
@@ -386,7 +386,13 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
         );
     }
     fn circle(&mut self, cx: f64, cy: f64, r: f64) {
-        crate::draw_ctx::defaults::append_circle(&mut self.path, cx, cy, r);
+        crate::draw_ctx::defaults::append_circle_for(
+            &mut self.path,
+            &self.state.transform,
+            cx,
+            cy,
+            r,
+        );
     }
     fn rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         self.path.move_to(x, y);
@@ -396,10 +402,15 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
         self.path.close_polygon(PATH_FLAGS_NONE);
     }
     fn rounded_rect(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
-        let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
-        let mut rr = RoundedRect::new(x, y, x + w, y + h, r);
-        rr.normalize_radius();
-        self.path.concat_path(&mut rr, 0);
+        crate::draw_ctx::defaults::append_rounded_rect_for(
+            &mut self.path,
+            &self.state.transform,
+            x,
+            y,
+            w,
+            h,
+            r,
+        );
     }
     fn close_path(&mut self) {
         self.path.close_polygon(PATH_FLAGS_NONE);

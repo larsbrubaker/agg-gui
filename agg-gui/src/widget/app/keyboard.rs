@@ -166,11 +166,16 @@ impl App {
         }
     }
 
-    /// Move focus to the next (or previous) focusable widget in paint order.
+    /// Move focus to the next (or previous) focusable widget in paint order,
+    /// round and round. While a modal shows, only its own widgets count:
+    /// focus must not reach what the pointer cannot.
     pub(super) fn advance_focus(&mut self, forward: bool) {
         self.set_focus_visible(true);
         let mut all: Vec<Vec<usize>> = Vec::new();
-        collect_focusable(self.root.as_ref(), &mut vec![], &mut all);
+        let mut within = active_modal_path(self.root.as_ref()).unwrap_or_default();
+        if let Some(scope) = widget_at_path_ref(self.root.as_ref(), &within) {
+            collect_focusable(scope, &mut within, &mut all);
+        }
         if all.is_empty() {
             return;
         }
