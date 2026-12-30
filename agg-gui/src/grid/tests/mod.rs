@@ -3,6 +3,7 @@
 //! their own.
 
 mod lines;
+mod mirrored;
 mod motion;
 mod space;
 mod view;

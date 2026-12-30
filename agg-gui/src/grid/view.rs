@@ -141,15 +141,22 @@ pub struct GridView<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> {
     pub header_h: f64,
     /// Rows at the top that do not scroll.
     pub frozen_rows: usize,
-    /// Columns at the left that do not scroll.
+    /// Columns at the left, or the right when mirrored, that do not scroll.
     pub frozen_cols: usize,
-    /// Distance scrolled right and down in screen pixels, 0 or more. Give it
+    /// Distance scrolled along the columns and down in screen pixels, 0 or more. Give it
     /// in whole device pixels, or the scrolled edges fall between pixels.
     pub scroll: (f64, f64),
     /// Screen pixels for each unit of line size; above 0.
     pub zoom: f64,
     /// Device pixels per logical pixel; above 0.
     pub scale: f64,
+    /// Columns run from right to left, as in a sheet of Hebrew or Arabic: the
+    /// first one is at the right, with the row headers beside it, and
+    /// scrolling goes to the left. What this view gives is where things are on
+    /// screen, turned over already, so an [`Area`]'s `left` is still its left.
+    /// `scroll` still grows away from the first column, and `header_w` and
+    /// `frozen_cols` still count from the side the columns start at.
+    pub mirrored: bool,
 }
 
 impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
@@ -168,7 +175,31 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
             scroll: (0.0, 0.0),
             zoom: 1.0,
             scale: 1.0,
+            mirrored: false,
         }
+    }
+
+    /// Where the columns of a mirrored view start: the right edge, on a whole
+    /// device pixel so that theirs are too. `None` for one that is not.
+    fn start_edge(&self) -> Option<f64> {
+        self.mirrored
+            .then(|| (self.width * self.scale).round() / self.scale)
+    }
+
+    /// From along the columns to on the screen.
+    fn turned(&self, span: (f64, f64)) -> (f64, f64) {
+        turned(self.start_edge(), span)
+    }
+
+    /// A position on the screen as one along the columns.
+    fn along(&self, x: f64) -> f64 {
+        let Some(edge) = self.start_edge() else {
+            return x;
+        };
+        // An edge on screen belongs to what is painted right of it, which
+        // here is the column before. Far less than a pixel, and more than
+        // `Axis::settled` takes for an error of rounding.
+        (edge - x - 1e-4 / self.scale).max(0.0)
     }
 
     fn row_axis(&self) -> Axis<'a, R> {
@@ -207,18 +238,15 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
 
     /// The area that holds cells: all but the headers.
     pub fn cells(&self) -> Area {
-        Area::new(self.header_w, self.header_h, self.width, self.height)
+        let (left, right) = self.turned((self.header_w, self.width));
+        Area::new(left, self.header_h, right, self.height)
     }
 
     /// The part of [`cells`](Self::cells) that scrolls. Empty, with its edges
     /// crossed, when the frozen part takes all the room.
     pub fn scrolled(&self) -> Area {
-        Area::new(
-            self.col_axis().scrolled_from(),
-            self.row_axis().scrolled_from(),
-            self.width,
-            self.height,
-        )
+        let (left, right) = self.turned((self.col_axis().scrolled_from(), self.width));
+        Area::new(left, self.row_axis().scrolled_from(), right, self.height)
     }
 
     /// Top and bottom of `row`, in view or not.
@@ -228,7 +256,7 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
 
     /// Left and right of `col`, in view or not.
     pub fn col_span(&self, col: usize) -> (f64, f64) {
-        self.col_axis().span(col, col)
+        self.turned(self.col_axis().span(col, col))
     }
 
     /// Where `cell` is, in view or not.
@@ -240,7 +268,7 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
     /// last. For a range that is partly frozen these can be out of order,
     /// since its scrolled part may be under the frozen one.
     pub fn range(&self, range: CellRange) -> Area {
-        let (left, right) = self.col_axis().span(range.first.col, range.last.col);
+        let (left, right) = self.turned(self.col_axis().span(range.first.col, range.last.col));
         let (top, bottom) = self.row_axis().span(range.first.row, range.last.row);
         Area::new(left, top, right, bottom)
     }
@@ -255,12 +283,17 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
         self.row_axis().spans(rows)
     }
 
-    /// [`row_spans`](Self::row_spans) for columns: left and right.
+    /// [`row_spans`](Self::row_spans) for columns: left and right. They come
+    /// in the order they count, so from right to left when mirrored.
     pub fn col_spans(
         &self,
         cols: Range<usize>,
     ) -> impl Iterator<Item = (usize, f64, f64)> + use<'a, R, C> {
-        self.col_axis().spans(cols)
+        let edge = self.start_edge();
+        self.col_axis().spans(cols).map(move |(col, from, to)| {
+            let (left, right) = turned(edge, (from, to));
+            (col, left, right)
+        })
     }
 
     /// What `p` is on; `None` outside the grid and past its last line.
@@ -268,13 +301,14 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
         if !Area::new(0.0, 0.0, self.width, self.height).contains(p) {
             return None;
         }
-        match (p.x < self.header_w, p.y < self.header_h) {
+        let x = self.along(p.x);
+        match (x < self.header_w, p.y < self.header_h) {
             (true, true) => Some(GridHit::Corner),
             (true, false) => self.row_axis().at(p.y).map(GridHit::RowHeader),
-            (false, true) => self.col_axis().at(p.x).map(GridHit::ColHeader),
+            (false, true) => self.col_axis().at(x).map(GridHit::ColHeader),
             (false, false) => Some(GridHit::Cell(CellPos::new(
                 self.row_axis().at(p.y)?,
-                self.col_axis().at(p.x)?,
+                self.col_axis().at(x)?,
             ))),
         }
     }
@@ -293,7 +327,7 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
 
     /// [`nearest_row`](Self::nearest_row) for the column at `x`.
     pub fn nearest_col(&self, x: f64) -> Option<usize> {
-        self.col_axis().nearest(x)
+        self.col_axis().nearest(self.along(x))
     }
 
     /// The rows in view, for drawing their header: each part of the grid that
@@ -306,16 +340,21 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
 
     /// [`row_bands`](Self::row_bands) for columns: left and right.
     pub fn col_bands(&self) -> impl Iterator<Item = (Range<usize>, f64, f64)> {
-        self.col_axis().bands().into_iter().flatten()
+        let edge = self.start_edge();
+        let bands = self.col_axis().bands().into_iter().flatten();
+        bands.map(move |(cols, from, to)| {
+            let (left, right) = turned(edge, (from, to));
+            (cols, left, right)
+        })
     }
 
     /// The parts of the grid with anything to draw, at most four. The
     /// scrolled part is first and the one frozen both ways last.
     pub fn panes(&self) -> Vec<Pane> {
-        let cols = self.col_axis().bands();
+        let cols: Vec<Band> = self.col_bands().collect();
         let mut panes = Vec::new();
         for (rows, top, bottom) in self.row_axis().bands().into_iter().flatten() {
-            for (cols, left, right) in cols.iter().flatten() {
+            for (cols, left, right) in &cols {
                 panes.push(Pane {
                     rows: rows.clone(),
                     cols: cols.clone(),
@@ -344,6 +383,15 @@ impl<'a, R: LineSizes + ?Sized, C: LineSizes + ?Sized> GridView<'a, R, C> {
     /// one.
     pub fn max_scroll(&self) -> (f64, f64) {
         (self.col_axis().max_scroll(), self.row_axis().max_scroll())
+    }
+}
+
+/// A span along the columns, on the screen. `start` is where the columns of a
+/// mirrored view start.
+fn turned(start: Option<f64>, (from, to): (f64, f64)) -> (f64, f64) {
+    match start {
+        Some(edge) => (edge - to, edge - from),
+        None => (from, to),
     }
 }
 
@@ -482,7 +530,8 @@ impl<'a, L: LineSizes + ?Sized> Axis<'a, L> {
     }
 
     fn nearest(&self, pos: f64) -> Option<usize> {
-        let pos = self.to_content(pos.max(self.header));
+        // Settled again: adding the scroll can leave it just short of an edge.
+        let pos = self.settled(self.to_content(pos.max(self.header)));
         let Some(line) = self.line_at(pos) else {
             return self.last();
         };
