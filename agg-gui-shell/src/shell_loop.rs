@@ -357,7 +357,7 @@ impl<H: ShellHost> ShellLoop<H> {
                 let Some(key) = winit_adapter::key_event(&key_event, self.input.modifiers()) else {
                     return;
                 };
-                self.forward(match key_event.state {
+                let event = match key_event.state {
                     ElementState::Pressed => ForwarderEvent::KeyDown {
                         key,
                         modifiers: None,
@@ -369,7 +369,9 @@ impl<H: ShellHost> ShellLoop<H> {
                         key,
                         modifiers: None,
                     },
-                });
+                };
+                let code = winit_adapter::physical_key(&key_event.physical_key);
+                agg_gui::event::with_physical_key(code, || self.forward(event));
             }
 
             // The input method: composition text and committed text. Plain

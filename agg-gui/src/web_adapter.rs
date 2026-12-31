@@ -101,12 +101,13 @@ pub(crate) fn targets_dom_editor(event: &web_sys::Event) -> bool {
 /// even when a modifier changes the `key` text between them; the `key` text
 /// where the browser reports no code.
 fn physical_key(e: &web_sys::KeyboardEvent) -> String {
-    let code = e.code();
-    if code.is_empty() {
-        e.key()
-    } else {
-        code
-    }
+    code_of(e).unwrap_or_else(|| e.key())
+}
+
+/// `e`'s physical key, where the browser reports one (an on-screen keyboard
+/// has none).
+fn code_of(e: &web_sys::KeyboardEvent) -> Option<String> {
+    Some(e.code()).filter(|code| !code.is_empty() && code != "Unidentified")
 }
 
 /// The platform the browser runs on, asked of the browser itself:
@@ -225,7 +226,7 @@ pub fn install_keyboard_listeners_while(
             held.borrow_mut().pressed(&physical_key(&e));
             let copies = crate::web_key_policy::runs_browser_clipboard_command(&k, mods);
             let before = crate::wasm_clipboard::generation();
-            (on_key.borrow_mut())(k, mods, true);
+            crate::event::with_physical_key(code_of(&e), || (on_key.borrow_mut())(k, mods, true));
             if copies {
                 chord_copied_nothing.set(crate::wasm_clipboard::generation() == before);
             }
@@ -247,7 +248,10 @@ pub fn install_keyboard_listeners_while(
                 return;
             }
             if let Some(k) = key(&e.key()) {
-                (on_key.borrow_mut())(k, modifiers_of(&e), false);
+                let mods = modifiers_of(&e);
+                crate::event::with_physical_key(code_of(&e), || {
+                    (on_key.borrow_mut())(k, mods, false)
+                });
             }
         })
     };

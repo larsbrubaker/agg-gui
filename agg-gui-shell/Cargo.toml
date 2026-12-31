@@ -31,7 +31,7 @@ reflect = ["agg-gui/reflect", "agg-gui-wgpu/reflect"]
 # `winit-adapter` is the point of this crate: the winit -> agg-gui input
 # mapping. The rest of agg-gui's default features (reflect, clipboard) are the
 # consumer's choice, so they are off here.
-agg-gui = { path = "../agg-gui", version = "0.11.0", default-features = false, features = [
+agg-gui = { path = "../agg-gui", version = "0.11.3", default-features = false, features = [
     "winit-adapter",
 ] }
 agg-gui-wgpu = { path = "../agg-gui-wgpu", version = "0.13.0", default-features = false }

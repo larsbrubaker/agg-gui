@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [0.11.3] - 2026-12-31
+
+### Added
+
+- `physical_key` tells which key a `KeyDown` or `KeyUp` is of, whatever it types: Shift and Option
+  change an event's `key` while the key is down, so an app that tracks held keys could lose one or
+  keep it. A shell of your own delivers key events inside `with_physical_key`;
+  `winit_adapter::physical_key` names winit's keys for it.
+
 ## [0.11.2] - 2026-12-31
 
 ### Security

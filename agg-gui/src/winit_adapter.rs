@@ -110,6 +110,16 @@ pub fn key_event(event: &WinitKeyEvent, mods: Modifiers) -> Option<Key> {
     key(&shortcut_logical_key(event, mods))
 }
 
+/// The physical key's W3C `KeyboardEvent.code` name, for
+/// [`crate::event::with_physical_key`]. winit names its codes as the W3C does,
+/// but for the Command / Windows keys (`"SuperLeft"`).
+pub fn physical_key(key: &winit::keyboard::PhysicalKey) -> Option<String> {
+    match key {
+        winit::keyboard::PhysicalKey::Code(code) => Some(format!("{code:?}")),
+        winit::keyboard::PhysicalKey::Unidentified(_) => None,
+    }
+}
+
 #[cfg(any(
     target_os = "windows",
     target_os = "macos",
@@ -249,6 +259,23 @@ mod tests {
             ),
             Key::Char('v')
         );
+    }
+
+    #[test]
+    fn physical_keys_have_the_browsers_names() {
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        for (code, name) in [
+            (KeyCode::KeyZ, "KeyZ"),
+            (KeyCode::Slash, "Slash"),
+            (KeyCode::ShiftLeft, "ShiftLeft"),
+            (KeyCode::ArrowLeft, "ArrowLeft"),
+            (KeyCode::Digit1, "Digit1"),
+        ] {
+            assert_eq!(
+                physical_key(&PhysicalKey::Code(code)).as_deref(),
+                Some(name)
+            );
+        }
     }
 
     #[test]

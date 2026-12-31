@@ -395,6 +395,38 @@ pub(crate) fn set_current_modifiers(mods: Modifiers) -> bool {
 }
 
 thread_local! {
+    static PHYSICAL_KEY: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The physical key behind the [`Event::KeyDown`] or [`Event::KeyUp`] being
+/// delivered, by its W3C `KeyboardEvent.code` name (`"KeyZ"`, `"Slash"`,
+/// `"ShiftLeft"`), or `None` when the shell does not know it.
+///
+/// An event's `key` is what the key types, which Shift and Option change
+/// while it is down: a key pressed as `/` can repeat and be released as `?`.
+/// A game that tracks which keys are held tells them apart by this instead.
+/// It is no event field because one would break every `KeyDown { key,
+/// modifiers }` pattern in downstream apps.
+pub fn physical_key() -> Option<String> {
+    PHYSICAL_KEY.with(|k| k.borrow().clone())
+}
+
+/// Run `deliver`, which delivers a key event, with `code` as its
+/// [`physical_key`]. For platform shells, and for tests of what reads it.
+pub fn with_physical_key<R>(code: Option<String>, deliver: impl FnOnce() -> R) -> R {
+    /// Puts the outer key back, also when `deliver` panics.
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PHYSICAL_KEY.with(|k| *k.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(PHYSICAL_KEY.with(|k| k.replace(code)));
+    deliver()
+}
+
+thread_local! {
     static WINDOW_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
@@ -461,5 +493,21 @@ impl EventResult {
     /// result.  `ConsumedQuiet` and `Ignored` return `false`.
     pub const fn requests_redraw(self) -> bool {
         matches!(self, EventResult::Consumed)
+    }
+}
+
+#[cfg(test)]
+mod physical_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_physical_key_is_known_only_while_its_event_is_delivered() {
+        assert_eq!(physical_key(), None);
+        with_physical_key(Some("KeyZ".into()), || {
+            assert_eq!(physical_key().as_deref(), Some("KeyZ"));
+            with_physical_key(None, || assert_eq!(physical_key(), None));
+            assert_eq!(physical_key().as_deref(), Some("KeyZ"));
+        });
+        assert_eq!(physical_key(), None);
     }
 }
