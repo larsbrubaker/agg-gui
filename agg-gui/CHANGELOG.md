@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Fixed
+
+- On the GPU, edges between corners in line are soft, in shapes and in turned text. The side of an
+  'H's stem, whose corners are in line with the ends of the bar, could be hard and stepped.
+
 ## [0.11.0] - 2026-12-30
 
 ### Breaking

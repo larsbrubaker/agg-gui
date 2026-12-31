@@ -41,7 +41,12 @@
 //! - 2 → [`draw_2_edge_triangle`] — two AA edges + non-AA filler
 //! - 3 → [`draw_3_edge_triangle`] — three AA edges meeting at the
 //!   incentre (agg-sharp uses the centroid; see the helpers for why)
+//!
+//! An edge fades towards the inside of its own triangle.  Between corners in
+//! line that can be a triangle without width, so [`super::sliver_triangles`]
+//! first moves those edges to triangles that have some.
 
+use super::sliver_triangles::absorb_slivers;
 use crate::draw_ctx::FillRule;
 use crate::gl_renderer::tess2_bridge::{
     agg_path_to_contours, to_tess_winding_rule, try_tessellate,
@@ -83,7 +88,7 @@ pub fn tessellate_path_aa_texture<VS: VertexSource>(
         flags: Vec<u8>,
         vcount: usize,
     }
-    let out = try_tessellate(
+    let mut out = try_tessellate(
         &contours,
         to_tess_winding_rule(fill_rule),
         "tessellate_path_aa_texture",
@@ -97,6 +102,7 @@ pub fn tessellate_path_aa_texture<VS: VertexSource>(
         },
     )?;
 
+    absorb_slivers(&out.verts, &mut out.indices, &mut out.flags);
     let in_verts = &out.verts;
     let in_indices = &out.indices;
     let edge_flags = &out.flags;

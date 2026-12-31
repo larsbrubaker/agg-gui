@@ -23,6 +23,9 @@ mod aa_texture_mesh_tests;
 pub mod glyph_cache;
 #[cfg(test)]
 mod halo_aa_tesselator_tests;
+mod sliver_triangles;
+#[cfg(test)]
+mod sliver_triangles_tests;
 pub mod tess2_bridge;
 
 pub use aa_texture_mesh::{tessellate_path_aa_texture, AaTexVertex};

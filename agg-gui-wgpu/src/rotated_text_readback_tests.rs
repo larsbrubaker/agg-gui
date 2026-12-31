@@ -184,16 +184,7 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     let g = gpu.stats().expect("wgpu drew no ink");
     let s = sw.stats().expect("software drew no ink");
     // The two rasterisers' anti-aliasing puts an edge pixel in or out: the box
-    // agrees to one pixel and the centroid to three quarters of one. At a
-    // quarter turn the centroid is 0.8 off. An 'H' has the ends of its bar in
-    // line with a stem's corners, tess2 puts that side of the stem on
-    // triangles with no area, and `tessellate_path_aa_texture` gives those no
-    // fade, so the stem loses its partly covered pixels there. That is a fault
-    // of the mesh, for shapes as for text, and the limit is 0.75 once it is mended.
-    let centroid = match place {
-        Place::Rotate(90.0) => 0.85,
-        _ => 0.75,
-    };
+    // agrees to one pixel and the centroid to three quarters of one.
     for (i, name) in [
         "min x",
         "max x",
@@ -206,7 +197,7 @@ fn assert_same_ink(place: Place, scale: f64) -> bool {
     .enumerate()
     {
         assert!(
-            (g[i] - s[i]).abs() <= if i < 4 { 1.0 } else { centroid },
+            (g[i] - s[i]).abs() <= if i < 4 { 1.0 } else { 0.75 },
             "{place:?} at {scale}x: ink {name} is {} on wgpu and {} on the software \
              backend (wgpu {g:?}, software {s:?})",
             g[i],
