@@ -231,7 +231,7 @@ fn decide(s: &KeyboardState, g: &CursorGesture, pos: Point) -> Decision {
         GestureKind::SpaceSlide if vertical_first => Decision::Drop,
         GestureKind::SpaceSlide if dx.abs() >= ENGAGE_DISTANCE => Decision::Engage,
         GestureKind::DeleteSelect => {
-            let repeating = s.key_repeat.is_some_and(|r| r.last_fired_at.is_some());
+            let repeating = s.key_repeat.is_some_and(|r| r.fired > 0);
             if repeating || vertical_first {
                 Decision::Drop
             } else if dx <= -DELETE_WORD_STEP {

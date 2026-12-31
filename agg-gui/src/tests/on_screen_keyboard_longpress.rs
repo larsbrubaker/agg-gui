@@ -153,7 +153,7 @@ fn a_key_without_alternates_types_once_however_long_it_is_held() {
     field.set_text("abcdefgh");
     field.set_cursor_position(8);
     let bs = center(key_of("Backspace").rect);
-    hold(&mut phone, bs, Duration::from_millis(1000));
+    hold(&mut phone, bs, Duration::from_millis(600));
     let left = phone
         .app
         .root_mut()

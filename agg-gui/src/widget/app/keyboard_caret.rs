@@ -39,6 +39,11 @@ impl App {
         let ops = caret_ops::drain();
         let keys = crate::widgets::on_screen_keyboard::drain_synthetic_keys();
         if ops.is_empty() && keys.is_empty() {
+            // A hold that put the suggestions off has ended: work them out
+            // now, before the next key asks for an autocorrect.
+            if SUGGESTIONS_DUE.with(|d| d.get()) && !osk::is_repeating() {
+                self.refresh_strip();
+            }
             return;
         }
         ON_SCREEN_DISPATCH.with(|d| d.set(true));
@@ -51,9 +56,17 @@ impl App {
         ON_SCREEN_DISPATCH.with(|d| d.set(false));
         // A gesture's restore puts a selection back without a key.
         self.remember_told_selection();
+        self.refresh_strip();
+    }
+
+    /// Fill the suggestion strip for the field's caret; while a held
+    /// Backspace repeats, blank it and leave the search until the hold ends.
+    fn refresh_strip(&self) {
+        let repeating = osk::is_repeating();
+        SUGGESTIONS_DUE.with(|d| d.set(repeating));
         match self.focused_caret() {
-            Some(caret) => osk::refresh_suggestions(&caret),
-            None => osk::clear_suggestions(),
+            Some(caret) if !repeating => osk::refresh_suggestions(&caret),
+            _ => osk::clear_suggestions(),
         }
     }
 
@@ -300,4 +313,7 @@ thread_local! {
     /// Set while [`App::dispatch_keyboard_queue`] runs the on-screen
     /// keyboard's keys, so they don't blank the suggestion strip.
     static ON_SCREEN_DISPATCH: Cell<bool> = const { Cell::new(false) };
+    /// A held Backspace changed the field and the strip hasn't followed yet
+    /// ([`App::refresh_strip`]).
+    static SUGGESTIONS_DUE: Cell<bool> = const { Cell::new(false) };
 }

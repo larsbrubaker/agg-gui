@@ -237,14 +237,13 @@ fn a_finger_held_still_on_backspace_deletes_while_it_is_down() {
     let mut phone = android("abcdefghijkl", 12);
     let finger = Finger::down(&mut phone, center(key_of("Backspace").rect));
     let left = |phone: &mut Phone| text_field(phone).text().len();
-    wait(&mut phone, Duration::from_millis(400));
+    wait(&mut phone, Duration::from_millis(350));
     assert_eq!(left(&mut phone), 12, "nothing before the repeat delay");
-    // The first repeat at 450 ms, then one every 70 ms, which frames 50 ms
-    // apart see every other frame: 450, 550, ..., 950.
-    wait(&mut phone, Duration::from_millis(100));
+    // The first repeat at 400 ms, then one every 50 ms.
+    wait(&mut phone, Duration::from_millis(50));
     assert_eq!(left(&mut phone), 11, "the first repeat, finger still down");
-    wait(&mut phone, Duration::from_millis(500));
-    assert_eq!(left(&mut phone), 6, "one every 100 ms, finger still down");
+    wait(&mut phone, Duration::from_millis(250));
+    assert_eq!(left(&mut phone), 6, "one every 50 ms, finger still down");
     finger.lift(&mut phone);
     assert_eq!(left(&mut phone), 6, "the lift adds no extra Backspace");
 }
@@ -265,8 +264,8 @@ fn a_backspace_that_has_started_repeating_selects_no_words() {
     let _clock = crate::clock::scoped_virtual(None);
     let mut phone = android("abcdefghijkl", 12);
     let mut finger = Finger::down(&mut phone, center(key_of("Backspace").rect));
-    // Two repeats (at 450 and 550 ms), then the finger slides left.
-    wait(&mut phone, Duration::from_millis(600));
+    // Two repeats (at 400 and 450 ms), then the finger slides left.
+    wait(&mut phone, Duration::from_millis(450));
     finger.slide_by(&mut phone, -3.0 * DELETE_WORD_STEP, 0.0);
     assert_eq!(text_field(&mut phone).selection(), "", "no word selection");
     finger.lift(&mut phone);

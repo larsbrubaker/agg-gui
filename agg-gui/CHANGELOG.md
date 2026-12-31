@@ -169,6 +169,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ### Fixed
 
+- A held Backspace on the on-screen keyboard deletes at the speed of Android's own keyboard: it
+  starts after 400 ms (was 450), repeats 20 times a second (was at most 14, and fewer the slower
+  the app's frames), and after 20 repeats deletes two characters each time. Word suggestions
+  wait until the key is let go, so searching for them no longer slows the deletion.
+
 - Enter follows a focused `Hyperlink`, which Tab could reach but no key could activate. Space does
   not, as in browsers.
 
