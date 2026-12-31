@@ -233,9 +233,25 @@ impl GfxCtx<'_> {
         let parent_clip = self.state.clip;
         // Composite: src = layer.fb, dst = now-active framebuffer.
         if let Some(top) = self.layer_stack.last_mut() {
-            composite_framebuffers(&mut top.fb, &layer.fb, ox, oy, layer.alpha, parent_clip);
+            composite_framebuffers(
+                &mut top.fb,
+                &layer.fb,
+                ox,
+                oy,
+                layer.alpha,
+                false,
+                parent_clip,
+            );
         } else {
-            composite_framebuffers(self.base_fb, &layer.fb, ox, oy, layer.alpha, parent_clip);
+            composite_framebuffers(
+                self.base_fb,
+                &layer.fb,
+                ox,
+                oy,
+                layer.alpha,
+                false,
+                parent_clip,
+            );
         }
     }
 }

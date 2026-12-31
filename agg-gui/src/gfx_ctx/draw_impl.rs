@@ -540,7 +540,7 @@ impl crate::draw_ctx::DrawCtx for GfxCtx<'_> {
         }
         if !super::composite::opaque_under(fb, footprint, clip) {
             if let Some(src) = super::composite::collapsed_lcd_framebuffer(color, alpha, w, h) {
-                composite_framebuffers(fb, &src, sx, sy, ga as f64, clip);
+                composite_framebuffers(fb, &src, sx, sy, ga as f64, false, clip);
             }
             return;
         }
@@ -707,6 +707,7 @@ impl GfxCtx<'_> {
         // buttons) inside a faded subtree fade uniformly with the rest of the
         // group.
         let ga = self.state.global_alpha;
+        let add = self.state.blend_mode == CompOp::Plus;
         let fb = active_fb(self.base_fb, &mut self.layer_stack);
         let window = super::axis_blit::BlitWindow::new(fb.width(), fb.height(), clip);
         let axis_aligned = t.shx.abs() < 1e-9 && t.shy.abs() < 1e-9;
@@ -720,7 +721,7 @@ impl GfxCtx<'_> {
             )
         };
         if let Some((pixels, x0, y0)) = blit {
-            composite_framebuffers(fb, &pixels, x0, y0, ga, clip);
+            composite_framebuffers(fb, &pixels, x0, y0, ga, add, clip);
         }
     }
 }

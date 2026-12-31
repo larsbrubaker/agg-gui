@@ -694,6 +694,7 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
     ) {
         let transform = self.state.transform;
         let global_alpha = self.state.global_alpha as f32;
+        let add = self.state.blend_mode == CompOp::Plus;
         let clip = self.state.clip;
         image::draw_image_rgba(
             self.active_buffer(),
@@ -706,6 +707,7 @@ impl<'a> DrawCtx for LcdGfxCtx<'a> {
             dst_h,
             &transform,
             global_alpha,
+            add,
             clip,
         );
     }

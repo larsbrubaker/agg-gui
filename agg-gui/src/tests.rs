@@ -128,6 +128,7 @@ mod stale_path_removed_widget;
 mod tab_key_shows_focus;
 mod try_set_hooks;
 // Loopback HTTP server: native only.
+mod additive_image_blit;
 mod container_fit_in_row;
 mod ctrl_page_keys;
 mod ime_input;

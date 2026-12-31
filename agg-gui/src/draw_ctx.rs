@@ -88,6 +88,10 @@ pub trait DrawCtx {
     fn set_line_cap(&mut self, cap: LineCap);
     fn set_miter_limit(&mut self, limit: f64);
     fn set_line_dash(&mut self, dashes: &[f64], offset: f64);
+    /// How solid fills and strokes and grayscale text meet what is behind
+    /// them. Pictures (`draw_image_rgba` and its kin) know two ways: over it,
+    /// and with `CompOp::Plus` adding their light to it, which leaves the
+    /// target's alpha as it is.
     fn set_blend_mode(&mut self, mode: CompOp);
     fn set_global_alpha(&mut self, alpha: f64);
     fn set_fill_rule(&mut self, rule: FillRule);

@@ -18,6 +18,12 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   have known holes: `dark-light` is 3 (it was 1). An app whose `Cargo.lock` already holds zbus 5
   runs `cargo update -p zbus -p zvariant`, to be at 5.19.2 and 5.15.2 or later.
 
+### Added
+
+- Pictures (`draw_image_rgba`, `draw_image_rgba_arc`, `draw_image_rgba_corners` and the rest) drawn
+  under `CompOp::Plus` add their light to what is behind them, for fire and glows. They ignored the
+  blend mode.
+
 ### Changed
 
 - On Linux and the BSDs, `detect_system_theme` follows the desktop portal's light or dark setting,

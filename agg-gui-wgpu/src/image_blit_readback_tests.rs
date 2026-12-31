@@ -115,3 +115,32 @@ fn arc_blit_is_exact_at_1_to_1() {
         "right source column must blit exactly"
     );
 }
+
+/// Under `CompOp::Plus` a picture adds its light to what is there, itself
+/// included, by every image call; its clear parts add nothing.
+#[test]
+fn plus_adds_the_picture_to_what_is_behind_it() {
+    let solid = |c: [u8; 4]| Arc::new(c.repeat(4));
+    let (red, clear) = (solid([100, 60, 0, 255]), solid([200, 200, 200, 0]));
+    let corners = |x: f64| [(x, 0.0), (x + 8.0, 0.0), (x + 8.0, 8.0), (x, 8.0)];
+    let Some(data) = render(|ctx| {
+        ctx.clear(Color::rgba(0.0, 0.0, 1.0, 1.0));
+        ctx.set_blend_mode(agg_gui::CompOp::Plus);
+        ctx.draw_image_rgba_corners(&red, 2, 2, corners(0.0));
+        for _ in 0..2 {
+            ctx.draw_image_rgba_arc(&red, 2, 2, 16.0, 0.0, 8.0, 8.0);
+        }
+        ctx.draw_image_rgba(&red, 2, 2, 32.0, 0.0, 8.0, 8.0);
+        ctx.draw_image_rgba_corners(&clear, 2, 2, corners(48.0));
+        ctx.set_blend_mode(agg_gui::CompOp::SrcOver);
+        ctx.draw_image_rgba_corners(&red, 2, 2, corners(56.0));
+    }) else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    assert_eq!(at(&data, 4, 4), [100, 60, 255, 255], "added once");
+    assert_eq!(at(&data, 20, 4), [200, 120, 255, 255], "added twice");
+    assert_eq!(at(&data, 36, 4), [100, 60, 255, 255], "added from a slice");
+    assert_eq!(at(&data, 52, 4), [0, 0, 255, 255], "nothing to add");
+    assert_eq!(at(&data, 60, 4), [100, 60, 0, 255], "over it again");
+}

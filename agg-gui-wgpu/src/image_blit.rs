@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use agg_gui::draw_ctx::ImageSampling;
 use agg_gui::framebuffer::premultiply_rgba_inplace;
+use agg_gui::CompOp;
 
 use crate::texture_life::TextureLedger;
 use crate::{ArcTextureEntry, DrawCommand, WgpuGfxCtx};
@@ -52,6 +53,19 @@ pub(crate) fn texture_key(data: &[u8], w: u32, h: u32) -> u64 {
 }
 
 impl WgpuGfxCtx {
+    /// The multiplier for a picture's premultiplied texels. Under
+    /// `CompOp::Plus` its alpha is zero: the blend then takes nothing away
+    /// from the target, so the picture adds its light to it.
+    fn image_tint(&self) -> [f32; 4] {
+        let alpha = self.global_alpha as f32;
+        let covers = if self.blend_mode == CompOp::Plus {
+            0.0
+        } else {
+            alpha
+        };
+        [alpha, alpha, alpha, covers]
+    }
+
     /// Build a 6-vertex textured-quad vertex buffer from four explicit
     /// destination corners in local Y-up coordinates. Each corner is
     /// run through the current CTM. Order: bottom-left, bottom-right,
@@ -142,13 +156,13 @@ impl WgpuGfxCtx {
             (texture, view)
         };
 
-        let alpha = self.global_alpha as f32;
+        let tint = self.image_tint();
         self.commands.push(DrawCommand::Textured {
             verts,
             texture,
             view,
             nearest: false,
-            tint: [alpha; 4],
+            tint,
             clip: self.current_clip(),
         });
     }
@@ -290,13 +304,13 @@ impl WgpuGfxCtx {
             ImageSampling::Nearest => true,
             ImageSampling::Smooth => false,
         };
-        let alpha = self.global_alpha as f32;
+        let tint = self.image_tint();
         self.commands.push(DrawCommand::Textured {
             verts,
             texture,
             view,
             nearest: use_nearest,
-            tint: [alpha; 4],
+            tint,
             clip: self.current_clip(),
         });
     }
@@ -382,13 +396,13 @@ impl WgpuGfxCtx {
         // jagged, shimmering edges.  The linear sampler is valid for these
         // textures even without a mip chain: `mipmap_filter: Linear` just
         // clamps to the single available level.
-        let alpha = self.global_alpha as f32;
+        let tint = self.image_tint();
         self.commands.push(DrawCommand::Textured {
             verts,
             texture,
             view,
             nearest: false,
-            tint: [alpha; 4],
+            tint,
             clip: self.current_clip(),
         });
     }

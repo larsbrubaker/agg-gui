@@ -60,7 +60,8 @@ pub(crate) enum DrawCommand {
         nearest: bool,
         /// Premultiplied RGBA multiplier applied in the fragment shader to
         /// the premultiplied texel. `[1, 1, 1, 1]` is a straight blit;
-        /// `[a, a, a, a]` fades the image to alpha `a`. Snapshotted from the context's `global_alpha` at draw
+        /// `[a, a, a, a]` fades the image to alpha `a`,
+        /// `[a, a, a, 0]` adds it to the target. Snapshotted from the context's `global_alpha` at draw
         /// time so fades follow the standard `set_global_alpha` knob.
         tint: [f32; 4],
         clip: Option<[i32; 4]>,

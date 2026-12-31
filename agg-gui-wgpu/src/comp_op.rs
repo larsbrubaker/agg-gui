@@ -26,7 +26,8 @@
 //!
 //! The software renderer applies blend modes to solid fills, solid strokes
 //! and grayscale text; gradient fills, images and LCD text ignore the mode
-//! there, and do here too.
+//! there, and do here too. The one exception is a picture under `Plus`,
+//! which adds its light and needs no layer (`image_blit.rs`).
 //!
 //! Port of agg-sharp `RenderGl/Renderer/GpuCompOp.cs` (`ICompOpGraphics` on
 //! `Graphics2DGpu`), per draw call instead of per `DrawWithCompOp` block.
