@@ -10,6 +10,8 @@ use agg_rust::trans_affine::TransAffine;
 
 use crate::lcd_coverage::{rect_to_pixel_clip, LcdBuffer};
 
+/// Blit an image over the buffer, or with `add` add its light to it and leave
+/// the buffer's alpha.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_image_rgba(
     buffer: &mut LcdBuffer,
@@ -22,6 +24,7 @@ pub(super) fn draw_image_rgba(
     dst_h: f64,
     transform: &TransAffine,
     global_alpha: f32,
+    add: bool,
     clip: Option<(f64, f64, f64, f64)>,
 ) {
     if img_w == 0 || img_h == 0 || dst_w <= 0.0 || dst_h <= 0.0 {
@@ -81,6 +84,7 @@ pub(super) fn draw_image_rgba(
             let sb = (data[si + 2] as f32 / 255.0) * sa;
             let di = ((dy as usize) * buf_w_u + (dx as usize)) * 3;
 
+            let keep = if add { 1.0 } else { 1.0 - sa };
             let bc_r = color_plane[di] as f32 / 255.0;
             let bc_g = color_plane[di + 1] as f32 / 255.0;
             let bc_b = color_plane[di + 2] as f32 / 255.0;
@@ -88,9 +92,12 @@ pub(super) fn draw_image_rgba(
             let ba_g = alpha_plane[di + 1] as f32 / 255.0;
             let ba_b = alpha_plane[di + 2] as f32 / 255.0;
 
-            color_plane[di] = ((sr + bc_r * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-            color_plane[di + 1] = ((sg + bc_g * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-            color_plane[di + 2] = ((sb + bc_b * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            color_plane[di] = ((sr + bc_r * keep) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            color_plane[di + 1] = ((sg + bc_g * keep) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            color_plane[di + 2] = ((sb + bc_b * keep) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            if add {
+                continue;
+            }
             alpha_plane[di] = ((sa + ba_r * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             alpha_plane[di + 1] = ((sa + ba_g * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
             alpha_plane[di + 2] = ((sa + ba_b * (1.0 - sa)) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;

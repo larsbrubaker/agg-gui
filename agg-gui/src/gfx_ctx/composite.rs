@@ -49,12 +49,17 @@ pub(super) fn blit_origin(x: f64, y: f64, w: u32, h: u32, fw: i32, fh: i32) -> O
     Some((x as i32, y as i32))
 }
 
+/// Composite `src` onto `dst` with its bottom-left at (`dest_x`, `dest_y`):
+/// over it, or with `add` by adding its light and leaving the target's alpha.
+// Each argument is a distinct drawing/geometry input; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn composite_framebuffers(
     dst: &mut Framebuffer,
     src: &Framebuffer,
     dest_x: i32,
     dest_y: i32,
     alpha: f64,
+    add: bool,
     clip: Option<(f64, f64, f64, f64)>,
 ) {
     let src_w = src.width() as i32;
@@ -107,9 +112,9 @@ pub(super) fn composite_framebuffers(
             if sa < 1e-4 {
                 continue;
             } // fully transparent source — skip
-            let inv_sa = 1.0 - sa;
-            // Premultiplied SrcOver — same formula for all four channels.
-            for k in 0..4 {
+              // Premultiplied SrcOver — same formula for all four channels.
+            let (inv_sa, channels) = if add { (1.0, 3) } else { (1.0 - sa, 4) };
+            for k in 0..channels {
                 let s = src_px[si + k] as f32 * layer_alpha;
                 let d = dst_px[di + k] as f32;
                 dst_px[di + k] = (s + d * inv_sa).round().clamp(0.0, 255.0) as u8;

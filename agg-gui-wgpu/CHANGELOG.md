@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Added
+
+- Pictures (`draw_image_rgba`, `draw_image_rgba_arc`, `draw_image_rgba_corners` and the rest) drawn
+  under `CompOp::Plus` add their light to what is behind them, for fire and glows. They ignored the
+  blend mode.
+
 ## [0.13.0] - 2026-12-30
 
 ### Breaking
