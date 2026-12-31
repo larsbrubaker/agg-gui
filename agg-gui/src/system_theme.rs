@@ -9,28 +9,28 @@
 //! The reading comes from the `dark-light` crate behind the `system-theme`
 //! feature (default-on):
 //! - Windows: the `AppsUseLightTheme` registry value of the current user.
-//! - macOS: the current `NSAppearance` (AppKit), matched against the dark
-//!   and light appearance names.
+//! - macOS: the user's `AppleInterfaceStyle` default. An appearance the app
+//!   sets on itself does not change the answer.
 //! - Linux and the BSDs: the freedesktop portal's `color-scheme` over D-Bus
-//!   (a new session-bus connection on every call); without a portal answer,
-//!   the KDE `kdeglobals` file, or the GNOME-family theme name by spawning
-//!   the `dconf` command.
+//!   (a new session-bus connection on every call). It is the only source: a
+//!   desktop that runs no portal, or one too old to have the `ReadOne` call,
+//!   gives no answer.
 //! - wasm32: the page's `prefers-color-scheme` media query (`matchMedia`).
 //!
 //! There is no change notification: an app that wants to follow the user
 //! switching the OS theme while it runs polls. A synchronous call is cheap on
-//! Windows (one registry read, about 20 µs), macOS (an AppKit call) and in the
-//! browser, but on Linux it opens a D-Bus connection or spawns a process,
+//! Windows (one registry read, about 20 µs), macOS (a user defaults read,
+//! about 1 µs) and in the browser, but on Linux it opens a D-Bus connection,
 //! which can take milliseconds or, with a slow bus, far longer. So an app
 //! polling from its UI thread calls [`system_theme_cached`] instead: it
 //! answers at once from the last reading and, at most every
 //! [`SYSTEM_THEME_REFRESH`], starts a fresh reading on a background thread
-//! (Windows, Linux and the BSDs). macOS reads on the calling thread, because
-//! AppKit's current appearance belongs to the main thread; wasm32 reads
-//! directly too, `matchMedia` being cheap and threads unavailable.
+//! (Windows, Linux and the BSDs). macOS reads on the calling thread, a
+//! reading costing less than a thread would; wasm32 reads directly too,
+//! `matchMedia` being cheap and threads unavailable.
 //!
-//! An OS that reports no preference reads as Light, the OS default
-//! everywhere. Without the `system-theme` feature nothing is asked and the
+//! An OS that reports no preference, or cannot be asked, reads as Light, the
+//! OS default everywhere. Without the `system-theme` feature nothing is asked and the
 //! answer is always Dark, the crate's default palette, so a minimal build
 //! carries no OS-settings dependencies (on Linux `dark-light` brings zbus).
 //!
@@ -51,9 +51,18 @@ pub const SYSTEM_THEME_REFRESH: Duration = Duration::from_secs(2);
 /// [`system_theme_cached`].
 #[cfg(feature = "system-theme")]
 pub fn detect_system_theme() -> ThemePreference {
-    match dark_light::detect() {
-        dark_light::Mode::Dark => ThemePreference::Dark,
-        dark_light::Mode::Light | dark_light::Mode::Default => ThemePreference::Light,
+    theme_of(dark_light::detect())
+}
+
+/// The theme a reading of the OS stands for: Light unless the OS said Dark,
+/// so no preference and a failed reading are both the OS default.
+#[cfg(feature = "system-theme")]
+fn theme_of(reading: Result<dark_light::Mode, dark_light::Error>) -> ThemePreference {
+    match reading {
+        Ok(dark_light::Mode::Dark) => ThemePreference::Dark,
+        Ok(dark_light::Mode::Light | dark_light::Mode::Unspecified) | Err(_) => {
+            ThemePreference::Light
+        }
     }
 }
 
@@ -230,5 +239,19 @@ mod background {
             }
             assert_eq!(CALLS.load(Ordering::SeqCst), 2, "one reading per interval");
         }
+    }
+}
+
+#[cfg(all(test, feature = "system-theme"))]
+mod tests {
+    use super::*;
+    use dark_light::{Error, Mode};
+
+    #[test]
+    fn only_a_dark_reading_is_dark() {
+        assert_eq!(theme_of(Ok(Mode::Dark)), ThemePreference::Dark);
+        assert_eq!(theme_of(Ok(Mode::Light)), ThemePreference::Light);
+        assert_eq!(theme_of(Ok(Mode::Unspecified)), ThemePreference::Light);
+        assert_eq!(theme_of(Err(Error::Timeout)), ThemePreference::Light);
     }
 }

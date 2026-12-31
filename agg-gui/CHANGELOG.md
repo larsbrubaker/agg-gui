@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [0.11.2] - 2026-12-31
+
+### Security
+
+- Native builds no longer need the old `rsa`, `crypto-bigint`, `curve25519-dalek` and
+  `rustls-webpki`, which have known holes. They came with `fetch_bytes` and Markdown's remote
+  pictures. `rustls-rustcrypto` is 0.1.0-pre.0 (it was 0.0.2-alpha), pinned to exactly that
+  pre-release. `ureq` 3.6.1 is the oldest accepted, so that `rustls` is at least 0.23.48.
+- On Linux and the BSDs, the `system-theme` feature no longer brings zbus 4 and zvariant 4, which
+  have known holes: `dark-light` is 3 (it was 1). An app whose `Cargo.lock` already holds zbus 5
+  runs `cargo update -p zbus -p zvariant`, to be at 5.19.2 and 5.15.2 or later.
+
+### Changed
+
+- On Linux and the BSDs, `detect_system_theme` follows the desktop portal's light or dark setting,
+  which it could not read before. It no longer guesses from KDE's colors file or the GNOME theme's
+  name, so a desktop without a portal that has the Settings `ReadOne` call reads as Light.
+- On macOS, `detect_system_theme` reads the user's setting, so an appearance the app sets on itself
+  no longer changes the answer.
+
 ## [0.11.1] - 2026-12-31
 
 ### Fixed

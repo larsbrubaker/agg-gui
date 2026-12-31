@@ -1,6 +1,6 @@
 [package]
 name = "agg-gui"
-version = "0.11.1"
+version = "0.11.2"
 edition = "2021"
 # agg-rust (a path dependency) requires 1.88; wgpu 29 needs 1.87 and arboard 3.6 needs 1.71.
 rust-version = "1.88"
@@ -64,9 +64,10 @@ foldhash = { version = "0.2", default-features = false }
 bytemuck = { version = "1", optional = true, features = ["derive"] }
 # The OS light / dark setting for `ThemePreference::System` (`system_theme.rs`,
 # the `system-theme` feature): the registry on Windows, user defaults on macOS,
-# the freedesktop portal (zbus) on Linux, `matchMedia` on wasm32.
-# MIT OR Apache-2.0.
-dark-light = { version = "1", optional = true }
+# the freedesktop portal (zbus 5) on Linux, `matchMedia` on wasm32.
+# Its default feature is only the async change stream, which nothing here uses;
+# zbus keeps its own default executor without it. MIT OR Apache-2.0.
+dark-light = { version = "3", optional = true, default-features = false }
 
 [features]
 default        = ["reflect", "svg-text", "system-theme"]
@@ -117,9 +118,19 @@ system-theme   = ["dep:dark-light"]
 # aws-lc C or assembly, no `cc` build step).  Licenses: ureq and
 # rustls-rustcrypto MIT OR Apache-2.0; rustls Apache-2.0 OR ISC OR MIT;
 # webpki-roots CDLA-Permissive-2.0.
+#
+# ureq 3.6.1 is the floor because it is what asks for rustls 0.23.48, past the
+# known holes in older rustls, so a consumer's old lock cannot keep one of them.
+#
+# rustls-rustcrypto is pinned to one version (`=`): it is a pre-release, and a
+# plain "0.1.0-pre.0" also accepts every later pre-release and 0.1.x, which
+# would put TLS code nobody here has tried into every app at its next
+# `cargo update`. To move it, fetch from real servers (RSA and ECDSA chains,
+# TLS 1.2 and 1.3) and see bad certificates refused, then change the pin here
+# and in agg-gui-whistle together.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-rustls-rustcrypto = "0.0.2-alpha"
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls-rustcrypto = "=0.1.0-pre.0"
 
 # `clipboard::has_image` asks the pasteboard for a picture flavour without
 # reading it; the same crates (and versions) arboard already links.

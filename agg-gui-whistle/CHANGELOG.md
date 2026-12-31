@@ -8,6 +8,14 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Security
+
+- With `native-download`, builds no longer need the old `rsa`, `crypto-bigint`,
+  `curve25519-dalek` and `rustls-webpki`, which have known holes: `rustls-rustcrypto` is 0.1.0-pre.0 (it
+  was 0.0.2-alpha), pinned to exactly that pre-release, and `ureq` is at least 3.6.1.
+
 ## [0.1.1]
 
 ### Fixed

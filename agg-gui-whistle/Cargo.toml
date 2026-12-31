@@ -12,7 +12,7 @@
 #   module can't use; see that crate).
 [package]
 name = "agg-gui-whistle"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 # agg-rust (through agg-gui) requires 1.88.
 rust-version = "1.88"
@@ -47,8 +47,11 @@ whistle-rust = { path = "../../whistle-rust/crates/whistle-rust" }
 sha2 = "0.10"
 # The system microphone, in this workspace (../agg-mic). MIT.
 agg-mic = { path = "../agg-mic", optional = true }
-ureq = { version = "3.5", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-rustls-rustcrypto = { version = "0.0.2-alpha", optional = true }
+# The versions agg-gui's http_fetch uses, for the reasons its Cargo.toml gives:
+# the ureq floor keeps out rustls versions with known holes, and the
+# pre-release TLS provider is pinned (`=`) to the one that was tried.
+ureq = { version = "3.6.1", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
