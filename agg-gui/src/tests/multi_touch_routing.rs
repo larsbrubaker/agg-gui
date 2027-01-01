@@ -231,3 +231,22 @@ fn mark_subtree_dirty_traverses_gesture_counter_leaves() {
     };
     crate::widget::mark_subtree_dirty(&mut root);
 }
+
+/// A tap that lifts before anyone looks is gone from the active fingers, but
+/// not from the landings, and is given once.
+#[test]
+fn a_tap_between_two_polls_is_still_a_landing() {
+    let mut app = App::new(Box::new(GestureCounter::new(Rc::new(Cell::new(0)))));
+    app.layout(Size::new(300.0, 200.0));
+    // The registry is the process's: another test's fingers may be in it.
+    let (device, id) = (TouchDeviceId(77), TouchId(770_077));
+    app.on_touch_start(device, id, 40.0, 50.0, None);
+    app.on_touch_end(device, id);
+    let mine = |points: Vec<crate::touch_points::TouchPoint>| {
+        let mine = points.into_iter().filter(|p| p.id == id.0);
+        mine.map(|p| (p.pos.x, p.pos.y)).collect::<Vec<_>>()
+    };
+    assert!(mine(crate::touch_points::active()).is_empty());
+    assert_eq!(mine(crate::touch_points::take_landed()), [(40.0, 150.0)]);
+    assert!(mine(crate::touch_points::take_landed()).is_empty());
+}

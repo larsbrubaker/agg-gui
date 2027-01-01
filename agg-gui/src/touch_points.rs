@@ -9,6 +9,10 @@
 //! event; widgets poll [`active`] during paint/update and hit-test
 //! the points against their own controls.
 //!
+//! A quick tap can land and lift between two polls, when [`active`] never
+//! shows it. [`take_landed`] gives every finger that came down since the
+//! last call, lifted or not.
+//!
 //! Positions are in the same app-local coordinate space widgets see
 //! mouse events in (Y-up, keyboard-lift applied).
 //!
@@ -26,11 +30,31 @@ pub struct TouchPoint {
 }
 
 static POINTS: Mutex<Vec<TouchPoint>> = Mutex::new(Vec::new());
+static LANDED: Mutex<Vec<TouchPoint>> = Mutex::new(Vec::new());
+
+/// Landings kept for an app that never takes them; the oldest go first.
+const MOST_LANDED: usize = 64;
 
 /// App side: replace the published set (called after every touch
 /// start/move/end/cancel).
 pub fn publish(points: Vec<TouchPoint>) {
     *POINTS.lock().unwrap() = points;
+}
+
+/// App side: a finger came down.
+pub(crate) fn note_landed(point: TouchPoint) {
+    let mut landed = LANDED.lock().unwrap();
+    if landed.len() == MOST_LANDED {
+        landed.remove(0);
+    }
+    landed.push(point);
+}
+
+/// Widget side: where each finger came down since the last call, oldest
+/// first, also those that have lifted since. Fingers on the on-screen
+/// keyboard are left out.
+pub fn take_landed() -> Vec<TouchPoint> {
+    std::mem::take(&mut *LANDED.lock().unwrap())
 }
 
 /// Widget side: the currently-active fingers. Empty when no touch is

@@ -89,6 +89,7 @@ impl App {
         if self.keyboard_touch_start(device, id, screen_x, screen_y) {
             return;
         }
+        crate::touch_points::note_landed(crate::touch_points::TouchPoint { id: id.0, pos });
         let cmds = self
             .touch_mouse_emu
             .on_start_at(device, id, screen_x, screen_y, event_time);

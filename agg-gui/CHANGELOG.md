@@ -8,6 +8,11 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 
 ## [Unreleased]
 
+### Added
+
+- `touch_points::take_landed` gives every finger that came down since the last call, so that a
+  widget that polls `touch_points::active` once a frame does not miss a tap shorter than one.
+
 ### Fixed
 
 - A held Backspace on the on-screen keyboard deletes at the speed of Android's own keyboard: it
