@@ -36,7 +36,7 @@ pub(super) const FIELD: Rect = Rect {
     width: 300.0,
     height: 60.0,
 };
-const PHONES: [InputProfile; 2] = [InputProfile::MobileAndroid, InputProfile::MobileIOS];
+pub(super) const PHONES: [InputProfile; 2] = [InputProfile::MobileAndroid, InputProfile::MobileIOS];
 
 /// The profile lock, the keyboard enabled on `profile`, everything put back
 /// on drop.
@@ -73,6 +73,11 @@ impl Drop for KeyboardOn {
 
 fn frame_fb(app: &mut App) -> Framebuffer {
     app.layout(PHONE);
+    paint(app)
+}
+
+/// Paint without laying out, as a shell does when nothing asked for a layout.
+pub(super) fn paint(app: &mut App) -> Framebuffer {
     let mut fb = Framebuffer::new(PHONE.width as u32, PHONE.height as u32);
     let mut ctx = GfxCtx::new(&mut fb);
     app.paint(&mut ctx);

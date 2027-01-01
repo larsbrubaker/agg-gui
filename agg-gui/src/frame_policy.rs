@@ -9,7 +9,9 @@
 //! from a model), and the frame it asks for has to reach it there. That last
 //! case leaves the invalidation epoch alone, so retained layers stay valid
 //! and a widget that tells a change of its view alone from any other (a node
-//! editor's pan) still can.
+//! editor's pan) still can. So does the on-screen keyboard, which is not in
+//! the tree: a held Backspace deletes as a layout starts, so a frame lays out
+//! when its next repeat is due.
 //!
 //! [`Widget::needs_draw`]: crate::widget::Widget::needs_draw
 //!
@@ -124,10 +126,13 @@ impl LayoutTracker {
     }
 
     /// Whether a frame keyed `next` must lay `app` out: [`Self::needs_layout`],
-    /// or a widget in its tree asked to be drawn (see the module docs). What
-    /// the shells and [`Self::layout_if_needed`] decide by.
+    /// a widget in its tree asked to be drawn, or a key held on the on-screen
+    /// keyboard has a repeat due (see the module docs). What the shells and
+    /// [`Self::layout_if_needed`] decide by.
     pub fn needs_layout_for(&self, app: &App, next: LayoutKey) -> bool {
-        self.needs_layout(next) || app.root().needs_draw()
+        self.needs_layout(next)
+            || app.root().needs_draw()
+            || crate::widgets::on_screen_keyboard::repeat_is_due()
     }
 
     /// Record that the frame keyed `key` was laid out and painted. Record the

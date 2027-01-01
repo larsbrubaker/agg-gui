@@ -13,7 +13,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
 - A held Backspace on the on-screen keyboard deletes at the speed of Android's own keyboard: it
   starts after 400 ms (was 450), repeats 20 times a second (was at most 14, and fewer the slower
   the app's frames), and after 20 repeats deletes two characters each time. Word suggestions
-  wait until the key is let go, so searching for them no longer slows the deletion.
+  wait until the key is let go, so searching for them no longer slows the deletion. It keeps that
+  speed in a form where nothing else moves; there it deleted only when the caret blinked.
 
 ## [0.11.3] - 2026-12-31
 

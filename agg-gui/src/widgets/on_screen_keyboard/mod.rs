@@ -210,12 +210,12 @@ pub(crate) use autocorrect::{
 pub use caret_ops::on_haptic_tick;
 pub use enter_action::{EnterAction, TextInputHints};
 use layouts::{Layer, Layout};
-pub(crate) use pointer::is_repeating;
 use pointer::tick_key_repeat;
 pub use pointer::{
     cancel_press, contains_point, handle_software_keyboard_mouse_down,
     handle_software_keyboard_mouse_move, handle_software_keyboard_mouse_up, overlap_cancels_press,
 };
+pub(crate) use pointer::{is_repeating, repeat_is_due};
 use state::{with_state_mut, with_state_ref};
 pub use strip::{
     add_suggestion_vocabulary, current_suggestions, export_learned_words, import_learned_words,

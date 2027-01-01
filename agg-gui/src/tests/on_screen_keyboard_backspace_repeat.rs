@@ -10,8 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::on_screen_keyboard_strip::{
-    center, field, frame, painted_keys, tapped_open, type_word, KeyboardOn, FINGER,
+    center, field, frame, paint, painted_keys, tapped_open, type_word, KeyboardOn, FINGER, PHONE,
 };
+use crate::frame_policy::LayoutTracker;
 use crate::input_profile::InputProfile;
 use crate::widgets::on_screen_keyboard::{test_hook, KeyAction};
 use crate::App;
@@ -59,6 +60,29 @@ fn the_frame_rate_does_not_slow_a_held_backspace() {
     for frame_ms in [8, 16, 33, 90] {
         assert_eq!(deleted(frame_ms, 1000), 13, "a frame every {frame_ms} ms");
     }
+}
+
+/// The shells skip layout on a frame nothing in the tree asked for, and a
+/// form at rest asks for none: its held Backspace must still keep its rate.
+#[test]
+fn a_held_backspace_keeps_its_rate_when_the_shell_skips_layouts() {
+    let _clock = crate::clock::scoped_virtual(None);
+    let _on = KeyboardOn::new(InputProfile::MobileAndroid);
+    let (mut app, text) = hold(&"x".repeat(80), 16, 0);
+    let mut shell = LayoutTracker::new();
+    let mut layouts = 0;
+    let (mut t, step) = (0, 10);
+    while t < 1850 {
+        crate::clock::advance(Duration::from_millis(step));
+        t += step;
+        if shell.layout_if_needed(&mut app, PHONE) {
+            layouts += 1;
+        }
+        paint(&mut app);
+    }
+    assert_eq!(80 - text.borrow().len(), 40);
+    // The rate must not cost a layout on every one of the 185 frames.
+    assert!(layouts < 100, "{layouts} layouts");
 }
 
 #[test]

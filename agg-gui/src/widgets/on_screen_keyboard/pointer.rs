@@ -565,6 +565,14 @@ pub(super) fn tick_key_repeat() {
     }
 }
 
+/// Whether a held key's repeat is due. The repeat fires as `App::layout`
+/// starts, so a frame that finds one due lays out
+/// ([`crate::frame_policy::LayoutTracker::needs_layout_for`]).
+pub(crate) fn repeat_is_due() -> bool {
+    let now = crate::clock::now();
+    with_state_ref(|s| s.key_repeat.is_some_and(|r| r.next_at <= now))
+}
+
 /// Whether a held key has begun repeating and is still down.
 pub(crate) fn is_repeating() -> bool {
     with_state_ref(|s| s.key_repeat.is_some_and(|r| r.fired > 0))
