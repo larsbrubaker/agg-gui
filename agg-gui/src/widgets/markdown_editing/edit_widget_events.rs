@@ -363,6 +363,9 @@ impl Widget for RichMarkdownEditWidget {
     }
 
     fn paint(&mut self, ctx: &mut dyn DrawCtx) {
+        if self.focused {
+            crate::widgets::on_screen_keyboard::label_font::offer(&self.shared.fonts.regular);
+        }
         self.paint_document(ctx);
     }
 

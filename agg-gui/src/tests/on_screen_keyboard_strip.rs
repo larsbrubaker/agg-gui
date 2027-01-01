@@ -71,7 +71,7 @@ impl Drop for KeyboardOn {
     }
 }
 
-fn frame_fb(app: &mut App) -> Framebuffer {
+pub(super) fn frame_fb(app: &mut App) -> Framebuffer {
     app.layout(PHONE);
     paint(app)
 }
@@ -356,7 +356,7 @@ fn physical_keys_never_fill_the_strip() {
 }
 
 /// Pixels in `r` (Y-up) that differ from the colour at its left edge.
-fn inked(fb: &Framebuffer, r: Rect) -> usize {
+pub(super) fn inked(fb: &Framebuffer, r: Rect) -> usize {
     let w = fb.width() as usize;
     let px = fb.pixels();
     let at = |x: usize, y: usize| &px[(y * w + x) * 4..(y * w + x) * 4 + 4];

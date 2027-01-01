@@ -506,6 +506,10 @@ impl Widget for RichTextEdit {
     }
 
     fn paint(&mut self, ctx: &mut dyn crate::draw_ctx::DrawCtx) {
+        if self.focused {
+            let font = (self.resolver)(&Default::default());
+            crate::widgets::on_screen_keyboard::label_font::offer(&font);
+        }
         self.paint_content(ctx);
     }
 

@@ -15,6 +15,8 @@ Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps
   the app's frames), and after 20 repeats deletes two characters each time. Word suggestions
   wait until the key is let go, so searching for them no longer slows the deletion. It keeps that
   speed in a form where nothing else moves; there it deleted only when the caret blinked.
+- The on-screen keyboard's keys show their letters in an app that never calls `set_system_font`:
+  they are drawn in the focused text widget's own font. The keys came up blank there.
 
 ## [0.11.3] - 2026-12-31
 

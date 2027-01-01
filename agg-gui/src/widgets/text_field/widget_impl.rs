@@ -316,6 +316,9 @@ impl Widget for TextField {
         let h = self.bounds.height;
         let r = self.theme.border_radius.unwrap_or(6.0);
         let ins = self.text_insets();
+        if self.focused {
+            crate::widgets::on_screen_keyboard::label_font::offer(&self.font);
+        }
         // With an input-method composition the shown text has it spliced in
         // and the "selection" collapses to the composition's caret.
         let (raw_text, raw_cursor, raw_anchor, preedit_span) = if self.preedit.is_some() {

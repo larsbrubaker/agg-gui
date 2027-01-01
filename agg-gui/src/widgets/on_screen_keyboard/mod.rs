@@ -189,6 +189,7 @@ pub mod enter_action;
 pub mod events;
 mod hit;
 pub mod key;
+pub(crate) mod label_font;
 mod layout_paint;
 pub mod layouts;
 mod layouts_ios;
@@ -264,7 +265,7 @@ pub enum KeyboardInputMode {
 /// desktop builds) see no behavior change.
 ///
 /// The key labels are drawn in the app's UI font, the one installed with
-/// [`crate::font_settings::set_system_font`].
+/// [`crate::font_settings::set_system_font`], or the focused field's own.
 ///
 /// Recommended pattern in a platform shell:
 /// ```ignore
@@ -625,12 +626,10 @@ pub fn paint_software_keyboard(ctx: &mut dyn DrawCtx, viewport: crate::geometry:
     // scopes the font it sets to its own save/restore, so the context
     // reaches this point with no font (a GPU frame starts with none) and
     // text drawn now would silently draw nothing. The key labels use the
-    // app's UI font, the one installed with
-    // `font_settings::set_system_font`; a host that installed none keeps
-    // whatever font it left on the context. The save/restore keeps the
-    // labels' font from leaking into anything painted later.
+    // app's UI font, or the focused field's (`label_font.rs`). The
+    // save/restore keeps it from leaking into anything painted later.
     ctx.save();
-    if let Some(font) = crate::font_settings::current_system_font() {
+    if let Some(font) = label_font::current() {
         ctx.set_font(font);
     }
 
@@ -701,6 +700,7 @@ pub(crate) mod test_hook {
         });
         super::voice_session::reset();
         super::strip::reset();
+        super::label_font::reset();
         super::caret_ops::clear_listeners();
         super::caret_ops::clear();
     }
@@ -774,7 +774,7 @@ pub(crate) mod test_hook {
         let style = Style::for_profile(current_input_profile());
         let mut fb = crate::Framebuffer::new(4, 4);
         let mut ctx = crate::GfxCtx::new(&mut fb);
-        if let Some(font) = crate::font_settings::current_system_font() {
+        if let Some(font) = super::label_font::current() {
             ctx.set_font(font);
         }
         Some(super::paint::cap_font_size(

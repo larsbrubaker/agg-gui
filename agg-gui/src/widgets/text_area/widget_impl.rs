@@ -311,6 +311,9 @@ impl Widget for TextArea {
         let mut tt = pt::TextAreaPaintTiming::default();
         let mut t = pt::start();
 
+        if self.focused {
+            crate::widgets::on_screen_keyboard::label_font::offer(&self.font);
+        }
         let v = ctx.visuals();
         let w = self.inner_width() + self.padding * 2.;
 
