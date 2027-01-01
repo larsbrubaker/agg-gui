@@ -210,6 +210,7 @@ pub(crate) use autocorrect::{
 pub use caret_ops::on_haptic_tick;
 pub use enter_action::{EnterAction, TextInputHints};
 use layouts::{Layer, Layout};
+pub(crate) use pointer::is_repeating;
 use pointer::tick_key_repeat;
 pub use pointer::{
     cancel_press, contains_point, handle_software_keyboard_mouse_down,

@@ -76,11 +76,7 @@ pub fn handle_software_keyboard_mouse_down(
         // it (currently Backspace only).
         s.key_repeat = hit.and_then(|i| {
             s.last_painted_keys.get(i).and_then(|k| match k.action {
-                key::KeyAction::Backspace => Some(state::KeyRepeatState {
-                    key_index: i,
-                    pressed_at: crate::clock::now(),
-                    last_fired_at: None,
-                }),
+                key::KeyAction::Backspace => Some(state::KeyRepeatState::new(i)),
                 _ => None,
             })
         });
@@ -242,10 +238,7 @@ pub fn handle_software_keyboard_mouse_up(
         s.hold = None;
         let p = s.pressed_key_index.take();
         s.captured_pointer = false;
-        let repeat_fired = s
-            .key_repeat
-            .map(|r| r.last_fired_at.is_some())
-            .unwrap_or(false);
+        let repeat_fired = s.key_repeat.is_some_and(|r| r.fired > 0);
         s.key_repeat = None;
         (p, repeat_fired)
     });
@@ -543,11 +536,11 @@ pub(super) fn handle_layer_switch(target: Layer) {
 /// Advance the hold-to-repeat state machine. Called once per frame (at the
 /// start of `App::layout`, through [`super::tick_held_keys`]) so
 /// the cadence rides on the animation loop, which [`super::needs_draw`]
-/// keeps running while a repeat is held. When the held key has been down
-/// long enough we synthesize a `Backspace`.
+/// keeps running while a repeat is held. Synthesizes a `Backspace` for every
+/// repeat that came due since the last frame.
 pub(super) fn tick_key_repeat() {
     let now = crate::clock::now();
-    let action = with_state_mut(|s| {
+    let presses = with_state_mut(|s| {
         let repeat = s.key_repeat.as_mut()?;
         // Repeat is only valid while the user is still holding the key
         // (captured_pointer == true && pressed_key_index matches).
@@ -555,25 +548,24 @@ pub(super) fn tick_key_repeat() {
             s.key_repeat = None;
             return None;
         }
-        let held = now.duration_since(repeat.pressed_at);
-        let should_fire = match repeat.last_fired_at {
-            None => held >= state::KeyRepeatState::INITIAL_DELAY,
-            Some(t) => now.duration_since(t) >= state::KeyRepeatState::REPEAT_PERIOD,
-        };
-        if should_fire {
-            let key = s.last_painted_keys.get(repeat.key_index)?.action;
-            repeat.last_fired_at = Some(now);
-            return Some(key);
-        }
-        None
-    });
-    if let Some(action) = action {
-        if let key::KeyAction::Backspace = action {
-            push_synthetic_key(Key::Backspace, Modifiers::default());
-        }
+        // Only Backspace gets a tracker; the keys may have been laid out
+        // anew under a still finger since.
+        let action = s.last_painted_keys.get(repeat.key_index)?.action;
+        matches!(action, key::KeyAction::Backspace).then(|| repeat.take_due(now))
+    })
+    .unwrap_or(0);
+    for _ in 0..presses {
+        push_synthetic_key(Key::Backspace, Modifiers::default());
+    }
+    if presses > 0 {
         // The field changed: draw it. (Frames keep coming between repeats
         // because `needs_draw` is true while a repeat is held, not because
         // of this request, which the next paint clears as it starts.)
         crate::animation::request_draw();
     }
+}
+
+/// Whether a held key has begun repeating and is still down.
+pub(crate) fn is_repeating() -> bool {
+    with_state_ref(|s| s.key_repeat.is_some_and(|r| r.fired > 0))
 }

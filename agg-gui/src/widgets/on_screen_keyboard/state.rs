@@ -65,7 +65,7 @@ pub struct KeyboardState {
     /// window expires.
     pub last_shift_tap: Option<Instant>,
     /// State machine for the held key (currently only Backspace). When
-    /// set we keep firing the key every `repeat_period` after an
+    /// set we keep firing the key every [`KeyRepeatState::PERIOD`] after an
     /// initial delay, until the pointer releases / leaves.
     pub key_repeat: Option<KeyRepeatState>,
     /// Set by [`super::dismiss`] when the user taps the keyboard's
@@ -126,19 +126,55 @@ pub struct KeyRepeatState {
     /// Index into `last_painted_keys`. We re-check the key still exists
     /// and is still under the pointer each tick.
     pub key_index: usize,
-    /// When the user pressed the key down. `held_for` = now - pressed_at.
-    pub pressed_at: Instant,
-    /// When we last fired a synthetic key for this hold. `None` = never
-    /// fired; the first fire happens after `initial_delay` elapses.
-    pub last_fired_at: Option<Instant>,
+    /// When the next repeat is due: [`Self::INITIAL_DELAY`] after the
+    /// press, then every [`Self::PERIOD`]. It advances by whole periods, not
+    /// from the frame that fired, so the rate doesn't depend on the frame rate.
+    pub next_at: Instant,
+    /// Repeats fired so far in this hold.
+    pub fired: u32,
 }
 
+/// The timing is the Android Open Source Project keyboard's (LatinIME's
+/// `config_key_repeat_start_timeout`, `config_key_repeat_interval` and
+/// `DELETE_ACCELERATE_AT`), so a held Backspace feels like the phone's own.
 impl KeyRepeatState {
     /// How long the user must hold before the first repeat fires.
-    pub const INITIAL_DELAY: Duration = Duration::from_millis(450);
-    /// Period between subsequent repeats. Constant for now; we could
-    /// ramp it down for an accelerating delete-line feel later.
-    pub const REPEAT_PERIOD: Duration = Duration::from_millis(70);
+    pub const INITIAL_DELAY: Duration = Duration::from_millis(400);
+    /// Time between repeats.
+    pub const PERIOD: Duration = Duration::from_millis(50);
+    /// Repeats after which each one deletes two characters.
+    pub const ACCELERATE_AFTER: u32 = 20;
+    /// The most lateness a frame makes up for: a slow frame fires every
+    /// repeat it covered, but a stall doesn't delete a burst the user
+    /// couldn't see coming.
+    pub const MAX_CATCH_UP: Duration = Duration::from_millis(200);
+
+    /// A hold of the key at `key_index` that starts now.
+    pub fn new(key_index: usize) -> Self {
+        Self {
+            key_index,
+            next_at: crate::clock::now() + Self::INITIAL_DELAY,
+            fired: 0,
+        }
+    }
+
+    /// Fire every repeat due by `now`: how many key presses they make.
+    pub fn take_due(&mut self, now: Instant) -> usize {
+        if now.saturating_duration_since(self.next_at) > Self::MAX_CATCH_UP {
+            self.next_at = now - Self::MAX_CATCH_UP;
+        }
+        let mut presses = 0;
+        while self.next_at <= now {
+            presses += if self.fired >= Self::ACCELERATE_AFTER {
+                2
+            } else {
+                1
+            };
+            self.fired += 1;
+            self.next_at += Self::PERIOD;
+        }
+        presses
+    }
 }
 
 /// Maximum gap between two Shift taps to count as a double-tap →

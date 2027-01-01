@@ -25,7 +25,9 @@
 //! physical keyboard, platform text and dictation clear the strip instead
 //! ([`clear`]), and nothing fills it while the keyboard is down or a
 //! dictation runs. The engine is asked only when the word before the caret
-//! changes. No word (just after a space) leaves the strip blank: there is
+//! changes, and not while a held Backspace repeats: a search costs up to a
+//! few milliseconds on a phone, and nobody reads words that change 20 times
+//! a second. The strip is blank then and fills when the hold ends. No word (just after a space) leaves the strip blank: there is
 //! no next-word prediction.
 //!
 //! ## Slot order

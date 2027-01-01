@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Because the crate is pre-1.0, breaking changes are released in `0.MINOR.0` bumps.
 
+## [Unreleased]
+
+### Fixed
+
+- A held Backspace on the on-screen keyboard deletes at the speed of Android's own keyboard: it
+  starts after 400 ms (was 450), repeats 20 times a second (was at most 14, and fewer the slower
+  the app's frames), and after 20 repeats deletes two characters each time. Word suggestions
+  wait until the key is let go, so searching for them no longer slows the deletion.
+
 ## [0.11.3] - 2026-12-31
 
 ### Added

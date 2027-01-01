@@ -150,8 +150,8 @@ fn a_held_backspace_right_after_a_correction_deletes_as_usual() {
     assert_eq!(*text.borrow(), "the ");
     let at = key(|a| matches!(a, KeyAction::Backspace));
     FINGER.down(&mut app, at.x, at.y);
-    // The first repeat fires at 450 ms.
-    wait(&mut app, Duration::from_millis(480));
+    // The first repeat fires at 400 ms.
+    wait(&mut app, Duration::from_millis(420));
     FINGER.up(&mut app);
     frame(&mut app);
     assert_eq!(

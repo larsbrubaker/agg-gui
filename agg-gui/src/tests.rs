@@ -148,6 +148,7 @@ mod multi_touch_routing;
 mod on_screen_keyboard;
 mod on_screen_keyboard_autocorrect;
 mod on_screen_keyboard_autocorrect_edges;
+mod on_screen_keyboard_backspace_repeat;
 mod on_screen_keyboard_cursor;
 mod on_screen_keyboard_cursor_edges;
 mod on_screen_keyboard_cursor_editors;

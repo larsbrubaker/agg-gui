@@ -305,7 +305,7 @@ fn a_held_backspace_repeat_is_in_the_field_before_it_is_laid_out() {
     let _clock = crate::clock::scoped_virtual(None);
     let mut phone = android("abc", 3);
     let _finger = Finger::down(&mut phone, backspace());
-    wait(&mut phone, Duration::from_millis(400));
+    wait(&mut phone, Duration::from_millis(350));
     crate::clock::advance(Duration::from_millis(60));
     // Layout alone, as a frame starts: the repeat is due and is delivered.
     let size = phone.size;
